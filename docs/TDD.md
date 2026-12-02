@@ -517,6 +517,8 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 
 | Method & Path | Purpose | Auth |
 | :--- | :--- | :--- |
+| `GET /api/v1/health` | Liveness: the process is up and reports its version. Touches no other service. | Public |
+| `GET /api/v1/health/ready` | Readiness: `200` when the database answers within 3 seconds, `503` otherwise. RabbitMQ joins the check in W2-01. The failure reason is logged, never returned. | Public |
 | `GET /api/v1/auth/config` | Returns active auth mode (`dev` or `prod`) and Google client metadata so the frontend renders the appropriate login UI. | Public |
 | `POST /api/v1/auth/dev/login` | Enabled **only** when `AUTH_MODE=dev`. Validates simple email/password or dev test user and sets HTTP-only JWT cookie. | Public (Dev only) |
 | `GET /api/v1/auth/google/login` & `/callback` | Enabled when `AUTH_MODE=prod`. Runs OAuth 2.0 Authorization Code + PKCE flow, verifies Google ID token, upserts user, and sets HTTP-only cookie. | Public (Prod only) |
@@ -555,6 +557,12 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 | **Route Registration** | `/auth/dev/login` and `/auth/dev/register` registered; Google OAuth routes disabled. | `/auth/google/login` and `/auth/google/callback` registered; dev login routes return `404` (never mounted in FastAPI router). |
 | **User Provisioning** | Local seed script or dev signup endpoint. | Just-In-Time (JIT) provisioning keyed on verified Google `sub` claim (`email_verified == true` enforced). |
 | **Production Safety Gate** | App startup asserts `ENVIRONMENT != "production"` if `AUTH_MODE == "dev"` (fail-closed startup check). | Requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and 256-bit `JWT_SECRET_KEY`. |
+
+**Error model.** Every error response is an RFC 9457 problem document with media type `application/problem+json`: `type` (always `about:blank`), `title` (the HTTP reason phrase), `status`, an optional `detail` for people, and `code`, a stable snake-case name for the frontend to switch on (`not_found`, `validation_failed`, `duplicate_email`, …). Validation errors add `errors`, one `{loc, msg, type}` per invalid field; the submitted values are never echoed, because they may contain a password. Unhandled exceptions become a bare `500` with `code: internal_error`, and the traceback goes to the log only. Route code raises `ApiError(status, code, detail)` from `app/api/errors.py`.
+
+**CORS and documentation.** The API allows the origins in `CORS_ORIGINS` (comma-separated, default `http://localhost:5173`) with credentials, because authentication uses cookies; a `*` is refused at start-up since browsers reject it with credentials. The interactive documentation (`/api/v1/docs`, `/api/v1/openapi.json`) exists only when `ENVIRONMENT=development`.
+
+**Start-up checks.** The settings (`app/settings.py`) are loaded when Uvicorn imports `app.main`, and every violation is reported at once, after which the process exits with status 1 before listening on a port. Besides the safety gate in the table above, `ENVIRONMENT=production` requires `DATABASE_URL` to be set explicitly, so a deployment cannot fall back to the development database. Empty values, which Compose passes for unset optional variables, count as unset.
 
 Authorization is enforced on every FastAPI dependency (`require_project_owner`) so users can only access thesis files, Neo4j workspaces, and audit traces belonging to projects they own.
 
@@ -882,6 +890,7 @@ services:
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       AUTH_MODE: ${AUTH_MODE:-dev}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}

@@ -269,7 +269,7 @@ Local endpoints. Every port is bound to `127.0.0.1`, so only this machine can re
 | PostgreSQL | `127.0.0.1:15432` by default; override with `POSTGRES_HOST_PORT` | yes |
 | Neo4j browser | http://localhost:7474 (user `neo4j`) | yes |
 | RabbitMQ management | http://localhost:15672 | yes |
-| API | http://localhost:8000 | from W1-08 |
+| API | http://localhost:8000, interactive docs at `/api/v1/docs` in development | on the host: `uv run uvicorn app.main:app --reload`; in Compose from a later task |
 | Frontend | http://localhost:5173 | from W1-14 |
 
 The first start downloads the images and the Neo4j APOC plugin, which needs internet access and takes a few minutes. Later starts take under a minute.
@@ -281,7 +281,8 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LITELLM_BASE_URL`, `LITELLM_API_KEY` | The LiteLLM server that serves all models (required) |
 | `MODEL_FAST`, `MODEL_STRONG`, `MODEL_EMBEDDING` | Model identifiers per tier (optional; defaults are `openai/gpt-6-luna`, `openai/gpt-6.1-terra` and `baai/bge-m3`, as named on the server) |
 | `AUTH_MODE`, `ENVIRONMENT` | Selecting dev or prod authentication |
-| `JWT_SECRET_KEY` | Signing session tokens |
+| `JWT_SECRET_KEY` | Signing session tokens (at least 32 bytes when `AUTH_MODE=prod`) |
+| `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated (optional; default `http://localhost:5173`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |

@@ -124,6 +124,7 @@ The Python projects (`backend/` and the three MCP servers) form one uv workspace
 | Type-check Python | `uv run mypy` |
 | Apply the database migrations | `uv run alembic -c backend/alembic.ini upgrade head` |
 | Check that models and migrations agree | `uv run alembic -c backend/alembic.ini check` |
+| Run the API on the host | `uv run uvicorn app.main:app --reload` (port 8000, docs at `/api/v1/docs`) |
 | Draft a migration from changed models | `uv run alembic -c backend/alembic.ini revision --autogenerate --rev-id 0003 -m "<what changes>"` |
 | Add a dependency to one project | `uv add --package citeguard-backend <name>` |
 | Add a development tool for everyone | `uv add --dev <name>` |

@@ -19,6 +19,7 @@ uv run ruff format                                  # format
 uv run mypy                                         # type-check (strict)
 uv run alembic -c backend/alembic.ini upgrade head  # apply the migrations (needs PostgreSQL running)
 uv run alembic -c backend/alembic.ini check         # fail if models and migrations differ
+uv run uvicorn app.main:app --reload                # API on :8000, docs at /api/v1/docs
 uv add --package citeguard-backend <name>           # add a dependency to one project
 
 docker compose up -d --wait                         # data services, waits for health checks

@@ -1,0 +1,89 @@
+"""API configuration, read from environment variables (names are case-insensitive).
+
+The settings fail closed: a configuration that would be unsafe in production is
+rejected when the settings are loaded, so the API never starts with it
+(TDD §8, "Production Safety Gate").
+"""
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BeforeValidator, SecretStr, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from app.db.session import DEFAULT_DATABASE_URL
+
+# 256 bits, the minimum for the HS256 signing key (TDD §8).
+MIN_JWT_SECRET_BYTES = 32
+
+
+def _split_comma(value: Any) -> Any:
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return value
+
+
+def _empty_is_none(value: Any) -> Any:
+    # Compose passes unset optional variables as "" (`${GOOGLE_CLIENT_ID:-}`).
+    return None if value == "" else value
+
+
+CommaSeparated = Annotated[list[str], NoDecode, BeforeValidator(_split_comma)]
+OptionalStr = Annotated[str | None, BeforeValidator(_empty_is_none)]
+OptionalSecret = Annotated[SecretStr | None, BeforeValidator(_empty_is_none)]
+
+
+class Settings(BaseSettings):
+    # No .env file: Docker Compose reads it and passes the values in, and tests
+    # must not depend on a developer's local file.
+    model_config = SettingsConfigDict(extra="ignore")
+
+    environment: Literal["development", "production"] = "development"
+    auth_mode: Literal["dev", "prod"] = "dev"
+    database_url: str = DEFAULT_DATABASE_URL
+    # Browser origins allowed to call the API with cookies, comma-separated.
+    cors_origins: CommaSeparated = ["http://localhost:5173"]
+
+    jwt_secret_key: OptionalSecret = None
+    google_client_id: OptionalStr = None
+    google_client_secret: OptionalSecret = None
+    google_redirect_uri: OptionalStr = None
+
+    @model_validator(mode="after")
+    def fail_closed(self) -> "Settings":
+        problems: list[str] = []
+        if self.auth_mode == "dev" and self.environment == "production":
+            problems.append(
+                "AUTH_MODE=dev is refused when ENVIRONMENT=production: "
+                "development login would let anyone register"
+            )
+        if self.auth_mode == "prod":
+            missing = [
+                name.upper()
+                for name in (
+                    "google_client_id",
+                    "google_client_secret",
+                    "google_redirect_uri",
+                    "jwt_secret_key",
+                )
+                if getattr(self, name) is None
+            ]
+            if missing:
+                problems.append(f"AUTH_MODE=prod needs {', '.join(missing)}")
+            elif len(self.jwt_secret_value.encode()) < MIN_JWT_SECRET_BYTES:
+                problems.append(
+                    f"JWT_SECRET_KEY must be at least {MIN_JWT_SECRET_BYTES} bytes (256 bits)"
+                )
+        if self.environment == "production" and self.database_url == DEFAULT_DATABASE_URL:
+            problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
+        if "*" in self.cors_origins:
+            problems.append(
+                "CORS_ORIGINS must list origins explicitly: browsers reject '*' "
+                "for requests with cookies"
+            )
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    @property
+    def jwt_secret_value(self) -> str:
+        return self.jwt_secret_key.get_secret_value() if self.jwt_secret_key else ""

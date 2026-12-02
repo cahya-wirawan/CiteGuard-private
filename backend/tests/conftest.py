@@ -17,6 +17,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from app.db.session import create_engine, create_session_factory, database_url
+from app.settings import Settings
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -86,3 +87,16 @@ async def sessions(migrated_database: URL) -> AsyncIterator[async_sessionmaker[A
         yield create_session_factory(engine)
     finally:
         await engine.dispose()
+
+
+# Variables the API settings read. DATABASE_URL is not cleared: the database
+# fixtures above use it to find the server.
+API_ENVIRONMENT = [name.upper() for name in Settings.model_fields if name != "database_url"]
+
+
+@pytest.fixture
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """No API setting comes from the developer's shell or the CI runner."""
+    for name in API_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
