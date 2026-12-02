@@ -1,0 +1,138 @@
+[
+  {
+    "text": "Citation auditing has a long history in scholarly communication \\cite{okafor2019}.",
+    "line_start": 6,
+    "line_end": 6,
+    "cite_keys": [
+      "okafor2019"
+    ],
+    "section": "Related Work"
+  },
+  {
+    "text": "Early tools only checked that every key resolved to an entry.",
+    "line_start": 7,
+    "line_end": 7,
+    "cite_keys": [],
+    "section": "Related Work"
+  },
+  {
+    "text": "Later systems compared claims with the cited text \\cite{lindqvist2021,okafor2019}.",
+    "line_start": 8,
+    "line_end": 8,
+    "cite_keys": [
+      "lindqvist2021",
+      "okafor2019"
+    ],
+    "section": "Related Work"
+  },
+  {
+    "text": "Dense retrievers reach 71.3% recall@10 on the Scholarly Claims benchmark \\cite{lindqvist2021}, while lexical retrieval reaches 64.8% on the same split \\cite{marsh2022}.",
+    "line_start": 14,
+    "line_end": 16,
+    "cite_keys": [
+      "lindqvist2021",
+      "marsh2022"
+    ],
+    "section": "Retrieval for Verification"
+  },
+  {
+    "text": "Hybrid retrieval combines both, e.g. by reciprocal rank fusion \\cite{marsh2022}.",
+    "line_start": 17,
+    "line_end": 18,
+    "cite_keys": [
+      "marsh2022"
+    ],
+    "section": "Retrieval for Verification"
+  },
+  {
+    "text": "Marsh et al. report that fusion helps most for numeric claims \\cite{marsh2022}.",
+    "line_start": 19,
+    "line_end": 19,
+    "cite_keys": [
+      "marsh2022"
+    ],
+    "section": "Retrieval for Verification"
+  },
+  {
+    "text": "Numeric claims are hard: a value of 94.2 in a thesis may come from a table that reports 91.8 instead \\cite{novak2020}.",
+    "line_start": 22,
+    "line_end": 23,
+    "cite_keys": [
+      "novak2020"
+    ],
+    "section": "Handling Numbers"
+  },
+  {
+    "text": "(See also \\cite{okafor2019} for a taxonomy of citation errors.)",
+    "line_start": 23,
+    "line_end": 24,
+    "cite_keys": [
+      "okafor2019"
+    ],
+    "section": "Handling Numbers"
+  },
+  {
+    "text": "Exact matching of quotes avoids these errors (cf. Fig. [fig:pipeline]).",
+    "line_start": 28,
+    "line_end": 28,
+    "cite_keys": [],
+    "section": "Handling Numbers"
+  },
+  {
+    "text": "The verification pipeline of \\cite{lindqvist2021}.",
+    "line_start": 33,
+    "line_end": 33,
+    "cite_keys": [
+      "lindqvist2021"
+    ],
+    "section": "Handling Numbers"
+  },
+  {
+    "text": "Three problems remain open:",
+    "line_start": 38,
+    "line_end": 38,
+    "cite_keys": [],
+    "section": "Open Problems"
+  },
+  {
+    "text": "quote grounding across page breaks \\cite{novak2020};",
+    "line_start": 40,
+    "line_end": 40,
+    "cite_keys": [
+      "novak2020"
+    ],
+    "section": "Open Problems"
+  },
+  {
+    "text": "drift in secondary citations \\cite{okafor2019};",
+    "line_start": 41,
+    "line_end": 41,
+    "cite_keys": [
+      "okafor2019"
+    ],
+    "section": "Open Problems"
+  },
+  {
+    "text": "scalability to whole theses.",
+    "line_start": 42,
+    "line_end": 42,
+    "cite_keys": [],
+    "section": "Open Problems"
+  },
+  {
+    "text": "Does any system address all three?",
+    "line_start": 44,
+    "line_end": 44,
+    "cite_keys": [],
+    "section": "Open Problems"
+  },
+  {
+    "text": "None that we know of \\cite{dubois2023}.",
+    "line_start": 44,
+    "line_end": 44,
+    "cite_keys": [
+      "dubois2023"
+    ],
+    "section": "Open Problems"
+  }
+]
