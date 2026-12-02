@@ -275,7 +275,7 @@ rag = LightRAG(
     vector_storage="PGVectorStorage",
     graph_storage="Neo4JStorage",
     doc_status_storage="PGDocStatusStorage",
-    workspace=project_id,  # Strict tenant/project isolation per thesis
+    workspace=project.lightrag_workspace,  # Strict tenant/project isolation per thesis
     embedding_func=litellm_embedding_func,  # Required: EmbeddingFunc, 1024 dimensions (MODEL_EMBEDDING)
     llm_model_func=fast_tier_complete,      # Required: entity/relation extraction (MODEL_FAST)
 )
@@ -536,7 +536,9 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | `POST /api/v1/auth/dev/register` | Enabled **only** when `AUTH_MODE=dev`. Creates a local email/password user. | Public (Dev only) |
 | `POST /api/v1/auth/refresh` | Exchanges a valid refresh-token cookie for a new 15-minute access token (rotating the refresh token). | Refresh cookie |
 | `POST /api/v1/auth/logout` | Revokes the refresh token and clears both cookies. Needs only the refresh cookie, so a user with an expired access token can still log out, and always answers `204`. | Refresh cookie |
-| `POST /api/v1/projects` | Creates a thesis project and provisions its isolated LightRAG/Neo4j workspace. | Authenticated |
+| `POST /api/v1/projects` | Creates a thesis project (`{title}`, 1 to 200 characters after trimming) owned by the caller and reserves its LightRAG workspace name `p<32 hex digits of the project ID>`: LightRAG's safe names are lowercase letters and digits, starting with a letter, at most 41 characters, which a hyphenated UUID is not. LightRAG creates the workspace's rows and Neo4j label on the first insert. Returns `201` with a `Location` header. | Authenticated |
+| `GET /api/v1/projects` | Lists the caller's projects, oldest first, as `{items: [...]}`. | Authenticated |
+| `GET /api/v1/projects/{id}` & `PATCH` | Returns the project (`id`, `title`, `created_at`); `PATCH` changes its title. | Owner |
 | `POST /api/v1/projects/{id}/papers` | Uploads reference PDF + `.bib` metadata, stores blob, publishes `ingest.paper.requested` to RabbitMQ. | Owner |
 | `POST /api/v1/projects/{id}/audits` | Uploads/selects `.tex`/`.md` section, creates `audit_runs` row (UUID v7), publishes `audit.chapter.requested` to RabbitMQ, returns `202 Accepted`. | Owner |
 | `GET /api/v1/audits/{run_id}/stream` | Server-Sent Events (SSE) stream relaying real-time per-claim verdicts, cache hits, and LangFuse trace URLs from RabbitMQ. | Owner |
@@ -586,7 +588,7 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 
 **Start-up checks.** The settings (`app/settings.py`) are loaded when Uvicorn imports `app.main`, and every violation is reported at once, after which the process exits with status 1 before listening on a port. Besides the safety gate in the table above, `ENVIRONMENT=production` requires `DATABASE_URL` to be set explicitly, so a deployment cannot fall back to the development database. Empty values, which Compose passes for unset optional variables, count as unset.
 
-Authorization is enforced on every FastAPI dependency (`require_project_owner`) so users can only access thesis files, Neo4j workspaces, and audit traces belonging to projects they own.
+Authorization is enforced on every FastAPI dependency (`require_project_owner`) so users can only access thesis files, Neo4j workspaces, and audit traces belonging to projects they own. Routes under `/projects/{project_id}` take the project through `OwnedProject` (`app/auth/deps.py`). A project that belongs to someone else answers the same `404` (`code: project_not_found`) as one that does not exist, so project IDs cannot be probed.
 
 ---
 

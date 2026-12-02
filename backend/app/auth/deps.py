@@ -1,6 +1,8 @@
-"""Who is calling: `CurrentUser` for routes that need a logged-in user."""
+"""Who is calling: `CurrentUser` for routes that need a logged-in user, and
+`OwnedProject` for routes under /projects/{project_id}."""
 
 import re
+import uuid
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -10,8 +12,8 @@ from app.api.deps import SessionDep
 from app.api.errors import ApiError
 from app.auth.sessions import ACCESS_COOKIE
 from app.auth.tokens import TokenExpired, TokenInvalid, TokenService
-from app.db.models import User
-from app.db.repositories import UserRepository
+from app.db.models import Project, User
+from app.db.repositories import ProjectRepository, UserRepository
 
 
 def get_tokens(request: Request) -> TokenService:
@@ -53,3 +55,20 @@ def normalize_email(value: str) -> str:
 
 
 Email = Annotated[str, AfterValidator(normalize_email)]
+
+
+async def require_project_owner(
+    project_id: uuid.UUID, user: CurrentUser, db: SessionDep
+) -> Project:
+    """The project in the path, if the caller owns it (TDD §8). Every project-scoped
+    route depends on this.
+
+    A project that exists but belongs to someone else answers the same 404 as one
+    that does not exist, so project IDs cannot be probed."""
+    project = await ProjectRepository(db).get_for_owner(project_id, user.id)
+    if project is None:
+        raise ApiError(404, "project_not_found", "No such project.")
+    return project
+
+
+OwnedProject = Annotated[Project, Depends(require_project_owner)]
