@@ -13,6 +13,7 @@ PACKAGES = [
     "latex-mcp",
     "corpus-rag-mcp",
     "academic-search-mcp",
+    "citeguard-mcp-common",
 ]
 
 
