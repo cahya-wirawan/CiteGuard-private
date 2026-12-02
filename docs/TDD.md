@@ -233,7 +233,9 @@ class ClaimVerificationVerdict(BaseModel):
 
 ## 4. MCP Tool Layer (3 Scoped Streamable HTTP Servers)
 
-All external capabilities are hosted as standalone **FastMCP** microservices communicating over **Streamable HTTP** (`/mcp`), authenticated with internal service bearer tokens (`Authorization: Bearer <token>`, one distinct token per server). In production, ADK `McpToolset` instances are initialized synchronously at module scope with explicit `tool_filter` lists to enforce least privilege. The return types named below are defined in `citeguard_contracts.tools`. `IndexStatus` maps `papers.ingest_status` to what the agent needs: `PENDING` is reported as `PROCESSING`, and a failed ingestion or a missing row as `MISSING`.
+All external capabilities are hosted as standalone **FastMCP** microservices communicating over **Streamable HTTP** (`/mcp`), authenticated with internal service bearer tokens (`Authorization: Bearer <token>`, one distinct token per server). In production, ADK `McpToolset` instances are initialized synchronously at module scope with explicit `tool_filter` lists to enforce least privilege. The return types named below are defined in `citeguard_contracts.tools`.
+
+**Server template.** All three servers are built from `citeguard-mcp-common` (module `citeguard_mcp`, in `mcp-servers/mcp-common/`). `create_server(name, version, token)` returns a FastMCP server whose MCP endpoint `/mcp` requires `Authorization: Bearer <MCP_SERVICE_TOKEN>`, compared in constant time, and answers `401` otherwise; `GET /health` answers `{status, service, version}` without a token, for the container health check. A server refuses to start when `MCP_SERVICE_TOKEN` is empty. Each server module exposes `build_server(token)`, to which its task adds the tools, and runs with `python -m <module>` on its port over Streamable HTTP. The images run as UID 10001 and probe `/health` with Python, because the slim base image has no `curl`. `IndexStatus` maps `papers.ingest_status` to what the agent needs: `PENDING` is reported as `PROCESSING`, and a failed ingestion or a missing row as `MISSING`.
 
 ### 4.1 `latex-mcp` (`http://latex-mcp:8001/mcp`)
 * **Isolation:** Project thesis files are bind-mounted **read-only** (`/data/projects:ro`). Every `file_path` / `bib_path` argument is resolved against `/data/projects/{project_id}` and rejected if the resolved path escapes that directory (`..`, absolute paths, symlinks), since these arguments are produced by an LLM.
@@ -685,6 +687,7 @@ citeguard/
 │   └── Dockerfile
 ├── contracts/                # Shared Pydantic schemas, package `citeguard-contracts`, module `citeguard_contracts`
 ├── mcp-servers/
+│   ├── mcp-common/           # Shared server template, package `citeguard-mcp-common`, module `citeguard_mcp`
 │   ├── latex-mcp/            # FastMCP :8001 (Streamable HTTP), module `latex_mcp`
 │   ├── corpus-rag-mcp/       # FastMCP :8002 (pgvector + Neo4j/LightRAG), module `corpus_rag_mcp`
 │   └── academic-search-mcp/  # FastMCP :8003 (OpenAlex / arXiv / S2), module `academic_search_mcp`
@@ -716,6 +719,7 @@ ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 COPY pyproject.toml uv.lock VERSION ./
 COPY backend/pyproject.toml backend/
 COPY contracts/pyproject.toml contracts/
+COPY mcp-servers/mcp-common/pyproject.toml mcp-servers/mcp-common/
 COPY mcp-servers/latex-mcp/pyproject.toml mcp-servers/latex-mcp/
 COPY mcp-servers/corpus-rag-mcp/pyproject.toml mcp-servers/corpus-rag-mcp/
 COPY mcp-servers/academic-search-mcp/pyproject.toml mcp-servers/academic-search-mcp/
@@ -741,7 +745,7 @@ EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
-The two `uv sync` steps and the non-root runtime stage were built and run during task W1-01, before `alembic` and `uvicorn` existed; those last lines are untested. The MCP server images follow the same pattern with `--package latex-mcp` and so on; every image also copies `contracts/citeguard_contracts`, because each depends on the shared contracts package.
+The two `uv sync` steps and the non-root runtime stage were built and run during task W1-01, before `alembic` and `uvicorn` existed; those last lines are untested. The MCP server images (`mcp-servers/<server>/Dockerfile`, task W1-11) follow the same pattern with `--package latex-mcp` and so on, and were built and run: they copy `contracts/citeguard_contracts` and `mcp-servers/mcp-common/citeguard_mcp` besides their own module, run `python -m <module>`, and declare a `HEALTHCHECK` on `/health`.
 
 The PDF parsers live in an optional dependency group, `[project.optional-dependencies] ingest`, in `backend/pyproject.toml`. Docling brings a deep-learning runtime and model files, so only the ingest worker's image installs it; the API and audit worker images stay small. No image contains a language or embedding model: all model calls go to the LiteLLM server (§6.3).
 

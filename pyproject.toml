@@ -47,6 +47,7 @@ mypy_path = [
     "mcp-servers/latex-mcp",
     "mcp-servers/corpus-rag-mcp",
     "mcp-servers/academic-search-mcp",
+    "mcp-servers/mcp-common",
 ]
 explicit_package_bases = true
 

@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
 dependencies = [
     "citeguard-contracts",
+    "citeguard-mcp-common",
 ]
 
 [build-system]
@@ -26,3 +27,4 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]
 
 [tool.uv.sources]
 citeguard-contracts = { workspace = true }
+citeguard-mcp-common = { workspace = true }
