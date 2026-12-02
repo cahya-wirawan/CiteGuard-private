@@ -7,7 +7,13 @@ import pytest
 from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ["citeguard-backend", "latex-mcp", "corpus-rag-mcp", "academic-search-mcp"]
+PACKAGES = [
+    "citeguard-backend",
+    "citeguard-contracts",
+    "latex-mcp",
+    "corpus-rag-mcp",
+    "academic-search-mcp",
+]
 
 
 @pytest.mark.parametrize("name", PACKAGES)

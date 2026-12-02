@@ -3,7 +3,9 @@ name = "academic-search-mcp"
 description = "FastMCP server for looking up papers in external scholarly indexes."
 requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
-dependencies = []
+dependencies = [
+    "citeguard-contracts",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -21,3 +23,6 @@ packages = ["academic_search_mcp"]
 # reaches the installed package on the next `uv sync`.
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]
+
+[tool.uv.sources]
+citeguard-contracts = { workspace = true }

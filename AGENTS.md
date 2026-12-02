@@ -4,7 +4,7 @@ This file gives AI coding agents the context they need to work in this repositor
 
 ## Repository state
 
-The repository holds the design documents and a **scaffold**: a uv workspace with four Python packages (`backend/` and three MCP servers), a Vite and React frontend, and their tooling. The MCP server packages and the frontend contain only a placeholder and a smoke test. `backend/` has the database layer: the SQLAlchemy models, the session factory and the repositories in `app/db/` (conventions in TDD §6.2), and the Alembic migrations in `backend/alembic/` (bootstrap `0001`, tables and indexes `0002`). `docker-compose.yml` starts the data services (PostgreSQL 18 with pgvector, Neo4j 5.26 with APOC, RabbitMQ 4.4); the application services are added by later tasks. No feature is implemented yet. CI (`.github/workflows/ci.yml`) runs the commands below on every pull request.
+The repository holds the design documents and a **scaffold**: a uv workspace with five Python packages (`backend/`, `contracts/` and three MCP servers), a Vite and React frontend, and their tooling. The MCP server packages and the frontend contain only a placeholder and a smoke test. `backend/` has the database layer: the SQLAlchemy models, the session factory and the repositories in `app/db/` (conventions in TDD §6.2), and the Alembic migrations in `backend/alembic/` (bootstrap `0001`, tables and indexes `0002`). `contracts/` holds the shared Pydantic schemas: the judge's verdict, extracted claims, the MCP tool results and the progress events. `docker-compose.yml` starts the data services (PostgreSQL 18 with pgvector, Neo4j 5.26 with APOC, RabbitMQ 4.4); the application services are added by later tasks. No feature is implemented yet. CI (`.github/workflows/ci.yml`) runs the commands below on every pull request.
 
 ## Commands
 
@@ -31,7 +31,7 @@ corepack pnpm typecheck                             # tsc
 corepack pnpm build                                 # production build
 ```
 
-- Workspace members and their modules: `citeguard-backend` (`app`), `latex-mcp` (`latex_mcp`), `corpus-rag-mcp` (`corpus_rag_mcp`), `academic-search-mcp` (`academic_search_mcp`). A new member needs a distinct module name, because all are installed into the same environment.
+- Workspace members and their modules: `citeguard-backend` (`app`), `citeguard-contracts` (`citeguard_contracts`), `latex-mcp` (`latex_mcp`), `corpus-rag-mcp` (`corpus_rag_mcp`), `academic-search-mcp` (`academic_search_mcp`). A new member needs a distinct module name, because all are installed into the same environment. A schema that crosses a process boundary (agent output, MCP tool result, RabbitMQ message) belongs in `citeguard_contracts`, not in the package that happens to produce it.
 - No manifest contains a version. Python packages read the root `VERSION` through hatchling (`dynamic = ["version"]`), and the frontend reads it in `vite.config.ts`. `tests/test_versions.py` checks this.
 - Images are built with the repository root as the build context (`context: .`, `dockerfile: backend/Dockerfile`), because the lock file and `VERSION` are at the root. The Dockerfile pattern is in TDD §11.2.
 - Mark a test that calls a real model or external API with `@pytest.mark.live`; CI runs `pytest -m "not live"`.
