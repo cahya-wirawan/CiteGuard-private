@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- `academic-search-mcp` tools (TDD §4.3): `lookup_paper_by_identifier` returns a paper's metadata, abstract, open-access PDF URL and citation count from OpenAlex, with Semantic Scholar and the arXiv API as fallbacks, and refuses anything that is not a DOI, arXiv ID, OpenAlex ID or Semantic Scholar ID; `search_candidate_citations` searches OpenAlex for papers that could support a claim. Requests are rate-limited per service and cached in memory.
 - `latex-mcp` tools (TDD §4.1): `parse_latex_section` splits a LaTeX chapter into sentences with their exact source lines, cited keys and section; `resolve_bibtex_key` reads one `.bib` entry with normalised title, authors, year, DOI, arXiv ID and the hash of its local PDF; `generate_latex_diff` proposes a change as a unified diff that applies with `git apply`, without writing the file. Every path must stay inside its project directory, and symlinks leading out are refused. New optional `PROJECTS_ROOT` for running `latex-mcp` outside Docker.
 - MCP server template (TDD §4): `latex-mcp`, `corpus-rag-mcp` and `academic-search-mcp` now run (`python -m latex_mcp` and so on, or their images from `mcp-servers/<server>/Dockerfile`) on ports 8001 to 8003, serving MCP over Streamable HTTP at `/mcp`. Every MCP request needs `Authorization: Bearer` with the server's `MCP_SERVICE_TOKEN` (`LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN` and `ACADEMIC_MCP_TOKEN` in Compose), and a server without a token refuses to start. `GET /health` needs no token, and the images run as a non-root user with a health check. The servers have no tools yet.
 - Projects API (TDD §7.1): `POST /api/v1/projects` creates a thesis project, `GET /api/v1/projects` lists the caller's projects, and `GET` and `PATCH /api/v1/projects/{id}` read and rename one. Users see only their own projects; another user's project answers `404`.
@@ -26,6 +27,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
+- `OPENALEX_API_KEY` replaces `OPENALEX_MAILTO`, which OpenAlex has ignored since February 2026. The key is optional: without it, OpenAlex allows about 100 searches a day.
 - TDD §11.3: RabbitMQ 4.4 instead of 4.0, published ports bound to `127.0.0.1`, PostgreSQL published on host port 15432, and start periods for the Neo4j and RabbitMQ health checks.
 - Technical Design Document baseline v1.6: the Python projects form one uv workspace with a single lock file, and every image is built with the repository root as its build context. The Dockerfile templates and the `build` entries of the compose file changed accordingly.
 - **New models, all served by the group's LiteLLM server, replace Gemini** (ADR 0001 accepted, TDD baseline v1.5). The fast tier is `gpt-6-luna`, the strong tier `gpt-6.1-terra`, and embeddings come from `bge-m3`, so vector columns are `vector(1024)` instead of `vector(768)`. `LITELLM_BASE_URL` and `LITELLM_API_KEY` replace `GOOGLE_API_KEY`, and `MODEL_FAST`, `MODEL_STRONG` and `MODEL_EMBEDDING` are new.

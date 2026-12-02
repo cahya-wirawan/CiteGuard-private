@@ -257,7 +257,12 @@ All external capabilities are hosted as standalone **FastMCP** microservices com
   * `get_paper_index_status(project_id: str, cite_key: str) -> IndexStatus` — Reports local ingestion status (`INDEXED | PROCESSING | MISSING`).
 
 ### 4.3 `academic-search-mcp` (`http://academic-search-mcp:8003/mcp`)
-* **Backing APIs:** OpenAlex, Semantic Scholar, and arXiv with token-bucket rate limiting and PostgreSQL/in-memory response caching.
+* **Backing APIs:** OpenAlex, Semantic Scholar, and arXiv with token-bucket rate limiting and an in-memory response cache (implemented in W1-13).
+* **Routing:** OpenAlex is the primary source. A DOI is looked up in OpenAlex and then in Semantic Scholar; an arXiv ID in OpenAlex through its arXiv DOI (`10.48550/arxiv.<id>`) and then in the arXiv API, which covers new preprints; an OpenAlex work ID in OpenAlex; a Semantic Scholar ID (40 hex digits or `CorpusId:<n>`) in Semantic Scholar. Searches run in OpenAlex (`/works?search=…`, with `from_publication_date:<year_min>-01-01`), and `relevance` is each hit's `relevance_score` divided by the best one's.
+* **Identifier validation:** only a DOI (bare, `doi:` or a `doi.org` URL), an arXiv ID (new or old style, optionally `arXiv:`, a URL or a version suffix), an OpenAlex work ID or a Semantic Scholar ID is accepted. Anything with whitespace, and any other form, is refused before a request is made, with a pointer to `search_candidate_citations`. DOIs are lower-cased and arXiv versions removed.
+* **Keys and limits:** since February 2026 OpenAlex ignores `mailto` and meters usage by credit: lookups by identifier are free, a search costs 10 credits, and keyless use gets $0.10 a day, about 100 searches. The optional `OPENALEX_API_KEY` (free) raises that tenfold, and `SEMANTIC_SCHOLAR_API_KEY` gives a dedicated rate instead of the shared keyless pool. Keys are sent as headers, never in URLs. The token buckets allow 8 requests per second to OpenAlex without a key (25 with one), 1 per second to Semantic Scholar and 1 every 3 seconds to arXiv; callers wait for a token. A `429`, `401`/`403`, other error status, timeout or connection failure becomes a tool error naming the service, and is not cached.
+* **Cache:** per process, at most 2,048 responses, keyed by URL and query; successful answers are kept for 24 hours and "not found" for 1 hour. Only scholarly metadata is cached, never model output.
+* **Tests:** recorded responses (cassettes) in `mcp-servers/academic-search-mcp/tests/cassettes/`, replayed without network access; `tests/record_cassettes.py` re-records them. Two exchanges are synthetic `404`s, marked as such, that stand in for an OpenAlex gap so that both fallbacks are exercised.
 * **Exposed Tools:**
   * `lookup_paper_by_identifier(identifier: str) -> ExternalPaperRecord` — Fetches authoritative abstract, open-access PDF URL, and citation metadata when a local PDF is missing.
   * `search_candidate_citations(claim_text: str, year_min: int | None = None, limit: int = 5) -> list[CandidateCitation]` — Restricted to `revision_patcher` for proposing stronger or primary citations.
@@ -910,7 +915,7 @@ services:
       dockerfile: mcp-servers/academic-search-mcp/Dockerfile
     environment:
       MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
-      OPENALEX_MAILTO: ${OPENALEX_MAILTO:-dev@citeguard.local}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
     networks: [internal]
 

@@ -6,6 +6,8 @@ dynamic = ["version"]
 dependencies = [
     "citeguard-contracts",
     "citeguard-mcp-common",
+    "defusedxml>=0.7.1",
+    "httpx>=0.29.0",
 ]
 
 [build-system]
