@@ -291,6 +291,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
 | `DATABASE_URL` | The database that the migrations and the database tests connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth |
+| `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty) |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
 | `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
