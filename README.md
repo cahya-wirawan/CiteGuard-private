@@ -229,7 +229,7 @@ citeguard/
 └── docker-compose.yml
 ```
 
-The scaffold exists: the Python workspace, the four Python packages and the frontend project are in place with their tooling, each containing only a placeholder, except that `backend/` has the database models (`backend/app/db/`) and the Alembic migrations (`backend/alembic/`). `docker-compose.yml` starts the data services only. The other subdirectories of `backend/app/` and `benchmarks/` do not exist yet.
+The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication and the projects API; the frontend has the login and project pages. `docker-compose.yml` starts the data services only. The other subdirectories of `backend/app/` and `benchmarks/` do not exist yet.
 
 ## Development
 
@@ -272,7 +272,7 @@ Local endpoints. Every port is bound to `127.0.0.1`, so only this machine can re
 | Neo4j browser | http://localhost:7474 (user `neo4j`) | yes |
 | RabbitMQ management | http://localhost:15672 | yes |
 | API | http://localhost:8000, interactive docs at `/api/v1/docs` in development | on the host: `uv run uvicorn app.main:app --reload`; in Compose from a later task |
-| Frontend | http://localhost:5173 | from W1-14 |
+| Frontend | http://localhost:5173 | on the host: `corepack pnpm dev` in `frontend/`, which forwards `/api` to the API; in Compose from a later task |
 
 The first start downloads the images and the Neo4j APOC plugin, which needs internet access and takes a few minutes. Later starts take under a minute.
 
@@ -286,6 +286,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `JWT_SECRET_KEY` | Signing session tokens (at least 32 bytes when `AUTH_MODE=prod`) |
 | `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated (optional; default `http://localhost:5173`) |
 | `FRONTEND_URL` | Where the browser is sent after Google login (optional; default `http://localhost:5173`) |
+| `API_PROXY_TARGET` | Where the Vite dev server forwards `/api` (optional, host development only; default `http://127.0.0.1:8000`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |

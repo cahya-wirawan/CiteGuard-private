@@ -1,0 +1,141 @@
+/* Design tokens for the "Editorial Scholarly Studio" language (TDD §9.2).
+   Components use the semantic names (bg-background, text-muted-foreground,
+   border-border, bg-status-supported, font-serif, …), never raw colours, so the
+   palette can change here alone. The names follow shadcn/ui's conventions, so
+   components added later with `shadcn add` pick them up. */
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/source-serif-4";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Dark mode follows the operating system. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+:root {
+  /* Warm archival paper canvas, white cards, stone borders. */
+  --background: #faf8f5;
+  --foreground: #1c1917;
+  --card: #ffffff;
+  --card-foreground: #1c1917;
+  --popover: #ffffff;
+  --popover-foreground: #1c1917;
+  /* Ink blue for primary actions: quiet, and readable on paper. */
+  --primary: #23324d;
+  --primary-foreground: #faf8f5;
+  --secondary: #f2efe9;
+  --secondary-foreground: #292524;
+  --muted: #f2efe9;
+  --muted-foreground: #6b645c;
+  --accent: #ece7de;
+  --accent-foreground: #292524;
+  --destructive: #a8432f;
+  --destructive-foreground: #ffffff;
+  --border: #e7e5e4;
+  --input: #d6d3d1;
+  --ring: #5b6f94;
+  --radius: 0.5rem;
+
+  /* Verdict colours: muted, accessible accents (text on the soft background). */
+  --status-supported: #2f6f4f;
+  --status-supported-soft: #e3f0e8;
+  --status-partial: #8a5a12;
+  --status-partial-soft: #f7ecd6;
+  --status-contradicted: #a8432f;
+  --status-contradicted-soft: #f7e3dd;
+  --status-not-found: #55606e;
+  --status-not-found-soft: #e8ebef;
+  --status-cached: #5b4b8a;
+  --status-cached-soft: #ebe7f5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Deep charcoal-slate with warm off-white ink. */
+    --background: #111318;
+    --foreground: #ede8e0;
+    --card: #181b22;
+    --card-foreground: #ede8e0;
+    --popover: #181b22;
+    --popover-foreground: #ede8e0;
+    --primary: #c9d4ea;
+    --primary-foreground: #111318;
+    --secondary: #232731;
+    --secondary-foreground: #ede8e0;
+    --muted: #1f232b;
+    --muted-foreground: #a39c92;
+    --accent: #262a34;
+    --accent-foreground: #ede8e0;
+    --destructive: #e08b76;
+    --destructive-foreground: #111318;
+    --border: #2b303a;
+    --input: #3a404c;
+    --ring: #8a9dc4;
+
+    --status-supported: #7cc3a0;
+    --status-supported-soft: #1b2e25;
+    --status-partial: #e0b467;
+    --status-partial-soft: #33291a;
+    --status-contradicted: #e08b76;
+    --status-contradicted-soft: #3a221d;
+    --status-not-found: #a7b0bc;
+    --status-not-found-soft: #252a32;
+    --status-cached: #b4a6e3;
+    --status-cached-soft: #29243a;
+  }
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", ui-serif, Georgia, serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-status-supported: var(--status-supported);
+  --color-status-supported-soft: var(--status-supported-soft);
+  --color-status-partial: var(--status-partial);
+  --color-status-partial-soft: var(--status-partial-soft);
+  --color-status-contradicted: var(--status-contradicted);
+  --color-status-contradicted-soft: var(--status-contradicted-soft);
+  --color-status-not-found: var(--status-not-found);
+  --color-status-not-found-soft: var(--status-not-found-soft);
+  --color-status-cached: var(--status-cached);
+  --color-status-cached-soft: var(--status-cached-soft);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+}

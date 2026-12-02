@@ -615,12 +615,20 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
   * `react-force-graph-2d` (or `@xyflow/react`) — Interactive Neo4j/LightRAG citation-and-metric lineage graph modal/drawer.
   * `recharts` — Benchmark & telemetry dashboards (verdict distribution, cache hit rate, latency p50/p95).
 
+**Implementation (W1-14).**
+* **Same origin.** The browser calls the API at `/api/v1` on the frontend's own origin, so the session cookies are first-party and no CORS request is made. `pnpm dev` forwards `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8000`); in the image, `frontend/nginx.conf` forwards it to `backend-api:8000`, resolving the name per request so nginx starts before the API exists, with buffering off for SSE. `CORS_ORIGINS` stays for clients on other origins.
+* **API client** (`src/lib/api.ts`): problem documents become `ApiError` with the `code`; a failed connection becomes `NetworkError`. A `401` with `access_token_expired` triggers one `POST /auth/refresh`, shared by every request waiting on it, and one retry; a failed refresh ends the session. React Query holds server state; queries do not retry `4xx` answers.
+* **Routes:** `/login` (dev: email and password, prod: a link to `login_url`, plus the Google callback's `?error=` codes), `/register` (dev only), `/projects` (list oldest first, create), `/projects/:id` (placeholder until W2-15). Logged-out visitors are sent to `/login` and returned to the page they asked for, which must be a path inside the app.
+* **shadcn/ui** uses the Radix base (`components.json`, style `radix-nova`). The CLI's dependency step fails under pnpm 11, so the components in `src/components/ui/` were written by hand in the form `shadcn add` produces; retry the CLI when adding components.
+* **Fonts** are bundled from Fontsource (Inter, Source Serif 4, JetBrains Mono), so no page loads a font from a third-party CDN.
+
 ### 9.2 Aesthetic Direction: "Editorial Scholarly Studio"
 
 Rather than a generic dark-neon developer dashboard, CiteGuard adopts an **Editorial Scholarly Studio** design language optimized for long reading and writing sessions:
 * **Palette:** Warm archival paper canvas (`#FAF8F5`) with crisp pure-white elevated cards (`#FFFFFF`) and subtle stone borders (`#E7E5E4`) in Light Mode; deep charcoal-slate (`#111318`) with warm off-white ink in Dark Mode.
 * **Typography:** High-legibility sans-serif (`Inter` / `Geist`) for UI chrome, academic serif (`Newsreader` or `Source Serif 4`) for quoted paper passages, and `JetBrains Mono` for LaTeX source, BibTeX keys, and unified diffs.
 * **Semantic Status Tokens:** Muted, accessible accents rather than harsh primaries—Emerald (`SUPPORTED`), Amber (`PARTIALLY_SUPPORTED`), Crimson/Terracotta (`CONTRADICTED`), and Slate (`NOT_FOUND`), paired with an instant "Cached" bolt badge on warm-memory hits.
+* **Tokens:** defined once in `frontend/src/index.css` as CSS variables with shadcn/ui's names (`background`, `card`, `border`, `primary`, `muted`, …) plus `status-supported`, `status-partial`, `status-contradicted`, `status-not-found` and `status-cached`, each with a `-soft` background, exposed as Tailwind colours (`bg-status-supported-soft text-status-supported`). The primary colour is ink blue (`#23324D`). Dark mode follows `prefers-color-scheme`. Components use the token names, never raw colours.
 
 ### 9.3 Primary Views & Layout
 1. **3-Pane Audit Workbench (Core Workspace):**
@@ -777,6 +785,8 @@ COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /build/frontend/dist /usr/share/nginx/html
 EXPOSE 80
 ```
+
+This image was built and checked in W1-14. `frontend/nginx.conf` serves the build, answers client-side routes with `index.html`, caches `/assets/` for a year, and forwards `/api/` to `backend-api:8000`. The `frontend` service joins `docker-compose.yml` together with `backend-api`.
 
 ### 11.3 Reference `docker-compose.yml` (Development Defaults)
 

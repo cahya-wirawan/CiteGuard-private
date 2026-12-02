@@ -1,0 +1,166 @@
+/**
+ * The API client (TDD §7.1, §8). The API is served from the same origin under
+ * /api/v1: the Vite dev server and nginx both forward /api to backend-api, so the
+ * session cookies are first-party and no CORS request is made.
+ *
+ * Errors are RFC 9457 problem documents; `ApiError.code` is the stable name to
+ * switch on. An expired access token (401 `access_token_expired`) triggers one
+ * POST /auth/refresh, shared by every request that hit it at the same time, and the
+ * request is retried once.
+ */
+
+export const API_BASE = "/api/v1";
+
+export interface FieldError {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: string | undefined;
+  readonly errors: FieldError[];
+
+  constructor(status: number, code: string, detail?: string, errors: FieldError[] = []) {
+    super(detail ?? code);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+    this.errors = errors;
+  }
+}
+
+/** Raised when the request never got an HTTP answer (offline, API down). */
+export class NetworkError extends Error {
+  constructor() {
+    super("The CiteGuard API could not be reached.");
+    this.name = "NetworkError";
+  }
+}
+
+export interface User {
+  id: string;
+  email: string;
+  display_name: string | null;
+  auth_provider: "dev_local" | "google";
+}
+
+export interface AuthConfig {
+  auth_mode: "dev" | "prod";
+  login_url: string;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  created_at: string;
+}
+
+interface Problem {
+  code?: unknown;
+  detail?: unknown;
+  errors?: unknown;
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  let problem: Problem = {};
+  try {
+    problem = (await response.json()) as Problem;
+  } catch {
+    // Not JSON, for example an HTML error page from a proxy.
+  }
+  return new ApiError(
+    response.status,
+    typeof problem.code === "string" ? problem.code : `http_${response.status}`,
+    typeof problem.detail === "string" ? problem.detail : undefined,
+    Array.isArray(problem.errors) ? (problem.errors as FieldError[]) : [],
+  );
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json, application/problem+json");
+  if (init.body !== undefined) headers.set("Content-Type", "application/json");
+  try {
+    return await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: "same-origin" });
+  } catch {
+    throw new NetworkError();
+  }
+}
+
+let refreshing: Promise<boolean> | null = null;
+
+/** POST /auth/refresh once for everyone waiting; true when a new session was issued. */
+function refreshSession(): Promise<boolean> {
+  refreshing ??= send("/auth/refresh", { method: "POST" })
+    .then((response) => response.ok)
+    .catch(() => false)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response = await send(path, init);
+  if (response.status === 401) {
+    const error = await toApiError(response.clone());
+    if (error.code === "access_token_expired") {
+      if (!(await refreshSession())) {
+        throw new ApiError(401, "not_authenticated", "Your session has ended. Log in again.");
+      }
+      response = await send(path, init);
+    }
+  }
+  if (!response.ok) throw await toApiError(response);
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+const json = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+
+export const api = {
+  authConfig: () => request<AuthConfig>("/auth/config"),
+
+  /** The logged-in user, or null when there is no valid session. */
+  me: async (): Promise<User | null> => {
+    try {
+      return await request<User>("/auth/me");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return null;
+      throw error;
+    }
+  },
+
+  /** Dev mode only. `loginUrl` comes from GET /auth/config. */
+  login: (loginUrl: string, email: string, password: string) =>
+    request<User>(loginUrl.replace(API_BASE, ""), json({ email, password })),
+
+  register: (email: string, password: string, displayName?: string) =>
+    request<User>(
+      "/auth/dev/register",
+      json({ email, password, display_name: displayName || undefined }),
+    ),
+
+  logout: () => request<void>("/auth/logout", { method: "POST" }),
+
+  listProjects: async (): Promise<Project[]> =>
+    (await request<{ items: Project[] }>("/projects")).items,
+
+  getProject: (id: string) => request<Project>(`/projects/${encodeURIComponent(id)}`),
+
+  createProject: (title: string) => request<Project>("/projects", json({ title })),
+};
+
+/** A sentence for the person, for any error the API client throws. */
+export function describeError(error: unknown): string {
+  if (error instanceof NetworkError) return error.message;
+  if (error instanceof ApiError) {
+    if (error.code === "validation_failed" && error.errors[0]) return error.errors[0].msg;
+    return error.detail ?? `Something went wrong (${error.code}).`;
+  }
+  return "Something went wrong.";
+}
