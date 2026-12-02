@@ -84,8 +84,8 @@ The group chose LangFuse Cloud. The proposal had recommended self-hosting (optio
 
 These were open when the decision was taken and are part of task W1-04:
 
-- [ ] Confirm the environment variable the pinned Python SDK reads for the endpoint. LangFuse's pages name both `LANGFUSE_HOST` and `LANGFUSE_BASE_URL`.
-- [ ] Send a test trace from a script and from inside a container, and confirm it appears in the EU project.
+- [x] Confirm the environment variable the pinned Python SDK reads for the endpoint. LangFuse's pages name both `LANGFUSE_HOST` and `LANGFUSE_BASE_URL`. *Done in W1-04:* `langfuse==5.3.0` reads `LANGFUSE_BASE_URL`, then its `host` argument, then `LANGFUSE_HOST` (deprecated), defaulting to `https://cloud.langfuse.com`. CiteGuard keeps `LANGFUSE_HOST` as its only endpoint variable and passes it explicitly as `base_url` (`backend/app/tracing.py`), so `LANGFUSE_BASE_URL` has no effect.
+- [ ] Send a test trace from a script and from inside a container, and confirm it appears in the EU project. *W1-04:* the script is `python -m app.tracing_check`. Without keys it exits 0 and sends nothing, on the host and in the backend image. From inside the image it reaches `https://cloud.langfuse.com`, which refused made-up keys with HTTP 401. Seeing the span in the project needs the project's keys.
 - [ ] After the first real audit, count the units for one claim and redo the usage estimate above.
 - [ ] Decide which two members hold the Hobby seats.
 
