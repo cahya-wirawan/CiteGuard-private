@@ -479,6 +479,13 @@ class UUIDv7TimestampMixin:
     )
 ```
 
+`default=generate_uuidv7` fills `id` at flush, not when the object is constructed. Code that needs the ID earlier, for example to put it into a message or a trace before the row is written, passes `id=generate_uuidv7()` explicitly.
+
+**Repository layer (`app/db/repositories.py`).** One repository class per table wraps an `AsyncSession`. Repositories flush but never commit: the caller owns the transaction (`async with sessions() as session, session.begin():`), so several repository calls form one unit of work. Sessions come from `create_session_factory()` in `app/db/session.py` with `expire_on_commit=False`, because under asyncio an expired attribute would need an implicit query, which is not allowed. The enumerated text columns have `Literal` type aliases in `app/db/models.py` (`AuditStatus`, `ReviewState`, …), and the `CHECK` constraints are generated from them. Two behaviours that later tasks rely on:
+
+* `AuditRunRepository` changes a run's status only from the states that may precede it: `QUEUED → RUNNING → COMPLETED`, and `FAILED` from `QUEUED` or `RUNNING`. A late or repeated message (for example a dead-lettered one after the run completed) therefore cannot move a finished run back, and the method returns `False`. A failure's message is stored as `metrics_summary.error`, since `audit_runs` has no other column for it.
+* `VerifiedClaimCacheRepository.store` is an upsert on `(project_id, claim_fingerprint)`: when two workers verify the same claim at once, the later one replaces the entry instead of failing.
+
 ### 6.3 Alembic Migration Strategy
 * **Async Environment:** `backend/alembic/env.py` uses `async_engine_from_config` with `postgresql+asyncpg://`. It reads `DATABASE_URL` and, on the host, falls back to the development database on `127.0.0.1:15432`.
 * **Bootstrap Migration (`0001_init_extensions.py`):** Enables `CREATE EXTENSION IF NOT EXISTS vector;` and verifies PostgreSQL 18 `uuidv7()` availability. It also creates the `adk_sessions` and `lightrag` schemas and the `citeguard_lightrag` role (see Schema Separation). The tables and indexes follow in `0002_core_tables.py`.

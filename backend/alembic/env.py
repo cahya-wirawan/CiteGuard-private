@@ -1,7 +1,6 @@
 """Alembic environment: async engine, application tables in `public` only."""
 
 import asyncio
-import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -10,12 +9,10 @@ from alembic import context
 # pgvector registers the `vector` type for reflection.
 from app.db import models  # noqa: F401
 from app.db.base import Base
+from app.db.session import database_url as default_database_url
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
-# The development database of docker-compose.yml, as seen from the host.
-DEFAULT_DATABASE_URL = "postgresql+asyncpg://citeguard:citeguard_dev@127.0.0.1:15432/citeguard"
 
 config = context.config
 
@@ -27,12 +24,8 @@ target_metadata = Base.metadata
 
 
 def database_url() -> str:
-    """An explicit `sqlalchemy.url` (set by tests) wins over DATABASE_URL."""
-    return (
-        config.get_main_option("sqlalchemy.url")
-        or os.environ.get("DATABASE_URL")
-        or DEFAULT_DATABASE_URL
-    )
+    """An explicit `sqlalchemy.url` (set by tests) wins over DATABASE_URL and its default."""
+    return config.get_main_option("sqlalchemy.url") or default_database_url()
 
 
 def run_migrations_offline() -> None:

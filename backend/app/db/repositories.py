@@ -1,0 +1,300 @@
+"""Repository layer: the queries the services need, one class per table.
+
+A repository wraps an `AsyncSession` and flushes but never commits (see
+`app.db.session`). Methods are added when a task needs them; the ones here are
+those the implementation plan already names: login lookups (W1-09), the
+ownership check (W1-10), ingestion status (W2-02), the claim cache (W2-06),
+audit run state (W2-11), the report (W2-12), patch review (W3-04) and author
+memories (W3-05).
+"""
+
+import uuid
+from collections.abc import Sequence
+from typing import Any
+
+from sqlalchemy import Float, func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.base import Base
+from app.db.models import (
+    AuditRun,
+    AuthorMemory,
+    ClaimAudit,
+    IngestStatus,
+    MemoryType,
+    Paper,
+    PaperChunk,
+    Project,
+    ReviewState,
+    RevisionPatch,
+    ThesisFile,
+    User,
+    VerifiedClaimCache,
+)
+
+
+class Repository[M: Base]:
+    model: type[M]
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def get(self, id: uuid.UUID) -> M | None:
+        return await self.session.get(self.model, id)
+
+    async def add(self, obj: M) -> M:
+        """Insert one row. Server defaults such as `created_at` are loaded on flush."""
+        self.session.add(obj)
+        await self.session.flush()
+        return obj
+
+    async def add_all(self, objs: Sequence[M]) -> Sequence[M]:
+        self.session.add_all(objs)
+        await self.session.flush()
+        return objs
+
+    async def delete(self, obj: M) -> None:
+        await self.session.delete(obj)
+        await self.session.flush()
+
+
+class UserRepository(Repository[User]):
+    model = User
+
+    async def get_by_email(self, email: str) -> User | None:
+        return await self.session.scalar(select(User).where(User.email == email))
+
+    async def get_by_external_sub(self, external_sub: str) -> User | None:
+        return await self.session.scalar(select(User).where(User.external_sub == external_sub))
+
+
+class ProjectRepository(Repository[Project]):
+    model = Project
+
+    async def get_for_owner(self, project_id: uuid.UUID, owner_id: uuid.UUID) -> Project | None:
+        """The project, or None if it does not exist or belongs to someone else."""
+        return await self.session.scalar(
+            select(Project).where(Project.id == project_id, Project.owner_id == owner_id)
+        )
+
+    async def list_for_owner(self, owner_id: uuid.UUID) -> Sequence[Project]:
+        # UUID v7 sorts by creation time.
+        result = await self.session.scalars(
+            select(Project).where(Project.owner_id == owner_id).order_by(Project.id)
+        )
+        return result.all()
+
+
+class ThesisFileRepository(Repository[ThesisFile]):
+    model = ThesisFile
+
+    async def get_by_path(self, project_id: uuid.UUID, relative_path: str) -> ThesisFile | None:
+        return await self.session.scalar(
+            select(ThesisFile).where(
+                ThesisFile.project_id == project_id, ThesisFile.relative_path == relative_path
+            )
+        )
+
+    async def list_for_project(self, project_id: uuid.UUID) -> Sequence[ThesisFile]:
+        result = await self.session.scalars(
+            select(ThesisFile)
+            .where(ThesisFile.project_id == project_id)
+            .order_by(ThesisFile.relative_path)
+        )
+        return result.all()
+
+
+class PaperRepository(Repository[Paper]):
+    model = Paper
+
+    async def get_by_cite_key(self, project_id: uuid.UUID, cite_key: str) -> Paper | None:
+        return await self.session.scalar(
+            select(Paper).where(Paper.project_id == project_id, Paper.cite_key == cite_key)
+        )
+
+    async def list_for_project(self, project_id: uuid.UUID) -> Sequence[Paper]:
+        result = await self.session.scalars(
+            select(Paper).where(Paper.project_id == project_id).order_by(Paper.cite_key)
+        )
+        return result.all()
+
+    async def set_ingest_status(self, paper_id: uuid.UUID, status: IngestStatus) -> bool:
+        """Returns False if the paper does not exist."""
+        return await _updated(
+            self.session, update(Paper).where(Paper.id == paper_id).values(ingest_status=status)
+        )
+
+
+class PaperChunkRepository(Repository[PaperChunk]):
+    model = PaperChunk
+
+    async def list_for_paper(self, paper_id: uuid.UUID) -> Sequence[PaperChunk]:
+        result = await self.session.scalars(
+            select(PaperChunk)
+            .where(PaperChunk.paper_id == paper_id)
+            .order_by(PaperChunk.chunk_index)
+        )
+        return result.all()
+
+
+class AuditRunRepository(Repository[AuditRun]):
+    """Status changes are guarded: each one applies only from the states that may
+    precede it, so that a late or repeated message cannot move a finished run back.
+    Each returns False when the run is missing or not in such a state."""
+
+    model = AuditRun
+
+    async def list_for_project(self, project_id: uuid.UUID) -> Sequence[AuditRun]:
+        result = await self.session.scalars(
+            select(AuditRun).where(AuditRun.project_id == project_id).order_by(AuditRun.id.desc())
+        )
+        return result.all()
+
+    async def mark_running(self, run_id: uuid.UUID, otel_trace_id: str | None = None) -> bool:
+        return await self._transition(
+            run_id,
+            ("QUEUED",),
+            status="RUNNING",
+            started_at=func.now(),
+            otel_trace_id=otel_trace_id,
+        )
+
+    async def mark_completed(self, run_id: uuid.UUID, metrics_summary: dict[str, Any]) -> bool:
+        return await self._transition(
+            run_id,
+            ("RUNNING",),
+            status="COMPLETED",
+            completed_at=func.now(),
+            metrics_summary=metrics_summary,
+        )
+
+    async def mark_failed(self, run_id: uuid.UUID, error: str) -> bool:
+        """The error goes into `metrics_summary.error`; the table has no other place for it."""
+        return await self._transition(
+            run_id,
+            ("QUEUED", "RUNNING"),
+            status="FAILED",
+            completed_at=func.now(),
+            metrics_summary={"error": error},
+        )
+
+    async def _transition(
+        self, run_id: uuid.UUID, from_states: tuple[str, ...], **values: Any
+    ) -> bool:
+        statement = (
+            update(AuditRun)
+            .where(AuditRun.id == run_id, AuditRun.status.in_(from_states))
+            .values(**values)
+        )
+        return await _updated(self.session, statement)
+
+
+class ClaimAuditRepository(Repository[ClaimAudit]):
+    model = ClaimAudit
+
+    async def list_for_run(self, audit_run_id: uuid.UUID) -> Sequence[ClaimAudit]:
+        """In document order."""
+        result = await self.session.scalars(
+            select(ClaimAudit)
+            .where(ClaimAudit.audit_run_id == audit_run_id)
+            .order_by(ClaimAudit.line_start, ClaimAudit.id)
+        )
+        return result.all()
+
+
+class RevisionPatchRepository(Repository[RevisionPatch]):
+    model = RevisionPatch
+
+    async def list_for_run(self, audit_run_id: uuid.UUID) -> Sequence[RevisionPatch]:
+        result = await self.session.scalars(
+            select(RevisionPatch)
+            .join(ClaimAudit, RevisionPatch.claim_audit_id == ClaimAudit.id)
+            .where(ClaimAudit.audit_run_id == audit_run_id)
+            .order_by(ClaimAudit.line_start, RevisionPatch.id)
+        )
+        return result.all()
+
+    async def set_review_state(self, patch_id: uuid.UUID, state: ReviewState) -> bool:
+        return await _updated(
+            self.session,
+            update(RevisionPatch).where(RevisionPatch.id == patch_id).values(review_state=state),
+        )
+
+
+class VerifiedClaimCacheRepository(Repository[VerifiedClaimCache]):
+    model = VerifiedClaimCache
+
+    async def lookup(
+        self, project_id: uuid.UUID, claim_fingerprint: str
+    ) -> VerifiedClaimCache | None:
+        return await self.session.scalar(
+            select(VerifiedClaimCache).where(
+                VerifiedClaimCache.project_id == project_id,
+                VerifiedClaimCache.claim_fingerprint == claim_fingerprint,
+            )
+        )
+
+    async def store(
+        self,
+        project_id: uuid.UUID,
+        claim_fingerprint: str,
+        doc_sha256: str,
+        cached_verdict: dict[str, Any],
+    ) -> VerifiedClaimCache:
+        """Insert or replace the entry. Two workers may verify the same claim at once;
+        the unique constraint makes the later one overwrite instead of failing."""
+        statement = insert(VerifiedClaimCache).values(
+            project_id=project_id,
+            claim_fingerprint=claim_fingerprint,
+            doc_sha256=doc_sha256,
+            cached_verdict=cached_verdict,
+        )
+        statement = statement.on_conflict_do_update(
+            constraint="uq_verified_claim_cache_project_id_claim_fingerprint",
+            set_={
+                "doc_sha256": statement.excluded.doc_sha256,
+                "cached_verdict": statement.excluded.cached_verdict,
+                "verified_at": func.now(),
+            },
+        )
+        entry: VerifiedClaimCache | None = await self.session.scalar(
+            statement.returning(VerifiedClaimCache),
+            execution_options={"populate_existing": True},
+        )
+        assert entry is not None
+        return entry
+
+
+class AuthorMemoryRepository(Repository[AuthorMemory]):
+    model = AuthorMemory
+
+    async def list_for_project(
+        self, project_id: uuid.UUID, memory_type: MemoryType | None = None
+    ) -> Sequence[AuthorMemory]:
+        statement = select(AuthorMemory).where(AuthorMemory.project_id == project_id)
+        if memory_type is not None:
+            statement = statement.where(AuthorMemory.memory_type == memory_type)
+        result = await self.session.scalars(statement.order_by(AuthorMemory.id))
+        return result.all()
+
+    async def nearest(
+        self,
+        project_id: uuid.UUID,
+        embedding: Sequence[float],
+        limit: int = 5,
+        memory_type: MemoryType | None = None,
+    ) -> Sequence[tuple[AuthorMemory, float]]:
+        """The closest memories by cosine distance (0 = same direction), closest first."""
+        distance = AuthorMemory.embedding.op("<=>", return_type=Float)(list(embedding))
+        statement = select(AuthorMemory, distance).where(AuthorMemory.project_id == project_id)
+        if memory_type is not None:
+            statement = statement.where(AuthorMemory.memory_type == memory_type)
+        result = await self.session.execute(statement.order_by(distance).limit(limit))
+        return [(memory, float(d)) for memory, d in result]
+
+
+async def _updated(session: AsyncSession, statement: Any) -> bool:
+    # synchronize_session="fetch" keeps objects already loaded in the session in step.
+    result = await session.execute(statement, execution_options={"synchronize_session": "fetch"})
+    return bool(getattr(result, "rowcount", 0))
