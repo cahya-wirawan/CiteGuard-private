@@ -1,6 +1,7 @@
 """Application factory. `app.main` builds the application from the environment;
 tests call `create_app` with their own settings."""
 
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,6 +12,9 @@ from pydantic import ValidationError
 import app as app_package
 from app.api import health
 from app.api.errors import install_error_handlers
+from app.auth import routes as auth_routes
+from app.auth.strategies import build_strategy
+from app.auth.tokens import TokenService
 from app.db.session import create_engine, create_session_factory
 from app.settings import Settings
 
@@ -41,7 +45,13 @@ def create_app(settings: Settings) -> FastAPI:
         openapi_url=f"{API_PREFIX}/openapi.json" if docs else None,
     )
     api.state.settings = settings
+    # Without JWT_SECRET_KEY (allowed in dev mode only), sessions are signed
+    # with a per-process key and end when the API restarts.
+    secret = settings.jwt_secret_value or secrets.token_urlsafe(32)
+    api.state.tokens = TokenService(secret)
+    strategy = build_strategy(settings, secret)
     install_error_handlers(api)
+    strategy.install(api)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -53,6 +63,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     v1 = APIRouter(prefix=API_PREFIX)
     v1.include_router(health.router)
+    v1.include_router(
+        auth_routes.build_router(strategy, secure=settings.environment == "production")
+    )
     api.include_router(v1)
     return api
 

@@ -241,3 +241,17 @@ class AuthorMemory(UUIDv7TimestampMixin, Base):
     memory_type: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+
+
+class RefreshToken(UUIDv7TimestampMixin, Base):
+    """One issued refresh token (TDD §8). Only its SHA-256 is stored, so a database
+    leak does not yield usable tokens. Refreshing revokes the row and issues a new one."""
+
+    __tablename__ = "refresh_tokens"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

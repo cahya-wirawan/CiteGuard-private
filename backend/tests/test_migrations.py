@@ -23,6 +23,7 @@ LIGHTRAG_PASSWORD = os.environ.get("LIGHTRAG_DB_PASSWORD") or "citeguard_lightra
 
 TABLES = {
     "users",
+    "refresh_tokens",
     "projects",
     "thesis_files",
     "papers",

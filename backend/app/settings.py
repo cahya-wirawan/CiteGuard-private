@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_DATABASE_URL
     # Browser origins allowed to call the API with cookies, comma-separated.
     cors_origins: CommaSeparated = ["http://localhost:5173"]
+    # Where the browser goes after Google login, and where errors are shown.
+    frontend_url: str = "http://localhost:5173"
 
     jwt_secret_key: OptionalSecret = None
     google_client_id: OptionalStr = None

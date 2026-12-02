@@ -52,7 +52,7 @@ explicit_package_bases = true
 
 # asyncpg ships no type information.
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*"]
+module = ["asyncpg", "asyncpg.*", "authlib", "authlib.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
