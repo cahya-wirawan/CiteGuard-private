@@ -122,6 +122,9 @@ The Python projects (`backend/` and the three MCP servers) form one uv workspace
 | Lint Python | `uv run ruff check` (add `--fix` to apply safe fixes) |
 | Format Python | `uv run ruff format` |
 | Type-check Python | `uv run mypy` |
+| Apply the database migrations | `uv run alembic -c backend/alembic.ini upgrade head` |
+| Check that models and migrations agree | `uv run alembic -c backend/alembic.ini check` |
+| Draft a migration from changed models | `uv run alembic -c backend/alembic.ini revision --autogenerate --rev-id 0003 -m "<what changes>"` |
 | Add a dependency to one project | `uv add --package citeguard-backend <name>` |
 | Add a development tool for everyone | `uv add --dev <name>` |
 | Install frontend dependencies | `corepack pnpm install` in `frontend/` |
@@ -143,7 +146,7 @@ These commands were run on the scaffold in task W1-01. Notes:
 
 The compose stack contains the data services only (PostgreSQL, Neo4j, RabbitMQ). Each later task adds its own service to `docker-compose.yml`, following TDD §11.3. PostgreSQL is reachable from the host at `127.0.0.1:15432`; if that port is taken, set `POSTGRES_HOST_PORT` in `.env`.
 
-Not available yet, and added by a later task: database migrations (`uv run alembic upgrade head` in `backend/`, from W1-05).
+The migration commands need PostgreSQL (`docker compose up -d --wait postgres`). They connect to `DATABASE_URL`, and without it to the development database on `127.0.0.1:15432`. The migration tests create and drop their own database on that server, so they do not touch your data; if no server is reachable they are skipped locally, and they fail in CI.
 
 ## Code rules specific to this project
 
@@ -160,6 +163,8 @@ General good practice is assumed. These are the rules that are particular to Cit
 
 - One migration per pull request. Never edit a migration that is already on `main`; add a new one.
 - Every migration has a working downgrade.
+- A migration and `backend/app/db/models.py` change together. Draft the migration with `--autogenerate`, then read and tidy it: autogenerate does not see check constraints or server defaults. Revision ids are running numbers (`0003`, `0004`, …).
+- Migrations do not import from `app`: a migration describes the schema at one point in time, and the models keep changing.
 - If two branches add migrations at the same time, the second to merge rebases and re-points its `down_revision`.
 
 ### Agents and tools

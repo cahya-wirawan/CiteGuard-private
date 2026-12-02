@@ -4,7 +4,7 @@ This file gives AI coding agents the context they need to work in this repositor
 
 ## Repository state
 
-The repository holds the design documents and a **scaffold**: a uv workspace with four Python packages (`backend/` and three MCP servers), a Vite and React frontend, and their tooling. Each package contains only a placeholder and a smoke test. `docker-compose.yml` starts the data services (PostgreSQL 18 with pgvector, Neo4j 5.26 with APOC, RabbitMQ 4.4); the application services are added by later tasks. No feature is implemented yet, and there is no database migration yet. CI (`.github/workflows/ci.yml`) runs the commands below on every pull request.
+The repository holds the design documents and a **scaffold**: a uv workspace with four Python packages (`backend/` and three MCP servers), a Vite and React frontend, and their tooling. The MCP server packages and the frontend contain only a placeholder and a smoke test. `backend/` has the database layer: the SQLAlchemy models in `app/db/` and the Alembic migrations in `backend/alembic/` (bootstrap `0001`, tables and indexes `0002`). `docker-compose.yml` starts the data services (PostgreSQL 18 with pgvector, Neo4j 5.26 with APOC, RabbitMQ 4.4); the application services are added by later tasks. No feature is implemented yet. CI (`.github/workflows/ci.yml`) runs the commands below on every pull request.
 
 ## Commands
 
@@ -17,6 +17,8 @@ uv run pytest backend/tests/test_x.py::test_name    # one test
 uv run ruff check                                   # lint (--fix for safe fixes)
 uv run ruff format                                  # format
 uv run mypy                                         # type-check (strict)
+uv run alembic -c backend/alembic.ini upgrade head  # apply the migrations (needs PostgreSQL running)
+uv run alembic -c backend/alembic.ini check         # fail if models and migrations differ
 uv add --package citeguard-backend <name>           # add a dependency to one project
 
 docker compose up -d --wait                         # data services, waits for health checks
@@ -34,6 +36,7 @@ corepack pnpm build                                 # production build
 - Images are built with the repository root as the build context (`context: .`, `dockerfile: backend/Dockerfile`), because the lock file and `VERSION` are at the root. The Dockerfile pattern is in TDD §11.2.
 - Mark a test that calls a real model or external API with `@pytest.mark.live`; CI runs `pytest -m "not live"`.
 - mypy runs in strict mode over every member. A new workspace member is added to `mypy_path` in the root `pyproject.toml` and gets a `py.typed` marker.
+- Alembic reads `DATABASE_URL` and falls back to the development database on `127.0.0.1:15432`. A schema change is a new migration plus the matching change in `backend/app/db/models.py`; `backend/tests/test_migrations.py` runs `alembic check` and fails when the two differ. Those tests create a throwaway database on the running PostgreSQL; without one they are skipped locally and fail in CI.
 - CI fails a pull request that does not change `CHANGELOG.md`, unless it has the `skip-changelog` label.
 - From the host, PostgreSQL is at `127.0.0.1:15432` (`POSTGRES_HOST_PORT`), not 5432. Inside the compose network it is `postgres:5432`. All published ports bind to `127.0.0.1`.
 - When a new environment variable is added, add it to `.env.example`, the compose file in TDD §11.3 and the README table.
