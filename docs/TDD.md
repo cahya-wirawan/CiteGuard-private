@@ -324,6 +324,7 @@ PostgreSQL 18 serves as the single relational, vector, and session backbone, lev
 ```mermaid
 erDiagram
     USERS ||--o{ PROJECTS : owns
+    USERS ||--o{ REFRESH_TOKENS : holds
     PROJECTS ||--o{ THESIS_FILES : contains
     PROJECTS ||--o{ PAPERS : indexes
     PROJECTS ||--o{ AUDIT_RUNS : triggers
@@ -340,6 +341,15 @@ erDiagram
         text auth_provider "dev_local | google"
         text external_sub UK "Google OIDC sub"
         text password_hash "Nullable in prod"
+        timestamptz created_at
+    }
+
+    REFRESH_TOKENS {
+        uuid id PK "DEFAULT uuidv7()"
+        uuid user_id FK
+        text token_hash UK "SHA-256 of the token"
+        timestamptz expires_at
+        timestamptz revoked_at
         timestamptz created_at
     }
 
@@ -490,7 +500,7 @@ class UUIDv7TimestampMixin:
 
 ### 6.3 Alembic Migration Strategy
 * **Async Environment:** `backend/alembic/env.py` uses `async_engine_from_config` with `postgresql+asyncpg://`. It reads `DATABASE_URL` and, on the host, falls back to the development database on `127.0.0.1:15432`.
-* **Bootstrap Migration (`0001_init_extensions.py`):** Enables `CREATE EXTENSION IF NOT EXISTS vector;` and verifies PostgreSQL 18 `uuidv7()` availability. It also creates the `adk_sessions` and `lightrag` schemas and the `citeguard_lightrag` role (see Schema Separation). The tables and indexes follow in `0002_core_tables.py`.
+* **Bootstrap Migration (`0001_init_extensions.py`):** Enables `CREATE EXTENSION IF NOT EXISTS vector;` and verifies PostgreSQL 18 `uuidv7()` availability. It also creates the `adk_sessions` and `lightrag` schemas and the `citeguard_lightrag` role (see Schema Separation). The tables and indexes follow in `0002_core_tables.py`, and `refresh_tokens` (§8) in `0003_refresh_tokens.py`.
 * **Index Definitions:** Creates `HNSW` cosine-similarity indexes (`vector_cosine_ops`) on `paper_chunks.embedding` and `author_memories.embedding`, a `GIN` index on the generated column `paper_chunks.content_tsv`, and a unique composite index on `verified_claim_cache(project_id, claim_fingerprint)`.
 * **Schema Separation:** Application tables live in the `public` schema, ADK `DatabaseSessionService` tables in `adk_sessions`, and LightRAG KV/vector tables in `lightrag`, preventing Alembic autogenerate drift. Neither library has a schema option, so separation is done through the connection `search_path`: `DatabaseSessionService(db_url, connect_args={"server_settings": {"search_path": "adk_sessions"}})` (extra keyword arguments are passed to `create_async_engine`), and LightRAG connects as a dedicated PostgreSQL role whose default path is set once with `ALTER ROLE citeguard_lightrag SET search_path = lightrag, public` (`public` stays on the path so the `vector` type resolves). The bootstrap migration creates both schemas and that role, and `alembic/env.py` sets `include_schemas=False` so autogenerate only inspects `public`. The role's password comes from `LIGHTRAG_DB_PASSWORD`; the migration falls back to the development password of the compose file and refuses to do so when `ENVIRONMENT=production`. A PostgreSQL role belongs to the server, not to one database, so the migration reuses an existing role, and the downgrade keeps the role when another database on the server still depends on it. The role gets `USAGE` and `CREATE` on `lightrag` and `USAGE` on `public`, and no privilege on any application table.
 * **Constraints beyond the diagram:** The diagram in §6.1 lists columns only. The migration adds: `created_at` on every table (from `UUIDv7TimestampMixin`); `CHECK` constraints for every enumerated text column; `ON DELETE CASCADE` from a project to everything it owns, and from a parent row to its children; uniqueness of `(project_id, relative_path)` in `thesis_files`, `(project_id, cite_key)` in `papers` and `(paper_id, chunk_index)` in `paper_chunks`; and the grounding rule of §3.3 as a `CHECK` on `claim_audits` (only `NOT_FOUND` may have no `exact_source_quote`). Both `embedding` columns are `NOT NULL`. `content_tsv` uses the `english` text search configuration, so queries must use it too.
@@ -519,12 +529,13 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Liveness: the process is up and reports its version. Touches no other service. | Public |
 | `GET /api/v1/health/ready` | Readiness: `200` when the database answers within 3 seconds, `503` otherwise. RabbitMQ joins the check in W2-01. The failure reason is logged, never returned. | Public |
-| `GET /api/v1/auth/config` | Returns active auth mode (`dev` or `prod`) and Google client metadata so the frontend renders the appropriate login UI. | Public |
+| `GET /api/v1/auth/config` | Returns the active auth mode (`dev` or `prod`) and its `login_url` (a POST target in dev mode, a browser redirect in prod mode) so the frontend renders the appropriate login UI. | Public |
+| `GET /api/v1/auth/me` | Returns the logged-in user (`id`, `email`, `display_name`, `auth_provider`). | Authenticated |
 | `POST /api/v1/auth/dev/login` | Enabled **only** when `AUTH_MODE=dev`. Validates simple email/password or dev test user and sets HTTP-only JWT cookie. | Public (Dev only) |
 | `GET /api/v1/auth/google/login` & `/callback` | Enabled when `AUTH_MODE=prod`. Runs OAuth 2.0 Authorization Code + PKCE flow, verifies Google ID token, upserts user, and sets HTTP-only cookie. | Public (Prod only) |
 | `POST /api/v1/auth/dev/register` | Enabled **only** when `AUTH_MODE=dev`. Creates a local email/password user. | Public (Dev only) |
 | `POST /api/v1/auth/refresh` | Exchanges a valid refresh-token cookie for a new 15-minute access token (rotating the refresh token). | Refresh cookie |
-| `POST /api/v1/auth/logout` | Revokes the refresh token and clears both cookies. | Authenticated |
+| `POST /api/v1/auth/logout` | Revokes the refresh token and clears both cookies. Needs only the refresh cookie, so a user with an expired access token can still log out, and always answers `204`. | Refresh cookie |
 | `POST /api/v1/projects` | Creates a thesis project and provisions its isolated LightRAG/Neo4j workspace. | Authenticated |
 | `POST /api/v1/projects/{id}/papers` | Uploads reference PDF + `.bib` metadata, stores blob, publishes `ingest.paper.requested` to RabbitMQ. | Owner |
 | `POST /api/v1/projects/{id}/audits` | Uploads/selects `.tex`/`.md` section, creates `audit_runs` row (UUID v7), publishes `audit.chapter.requested` to RabbitMQ, returns `202 Accepted`. | Owner |
@@ -557,6 +568,17 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 | **Route Registration** | `/auth/dev/login` and `/auth/dev/register` registered; Google OAuth routes disabled. | `/auth/google/login` and `/auth/google/callback` registered; dev login routes return `404` (never mounted in FastAPI router). |
 | **User Provisioning** | Local seed script or dev signup endpoint. | Just-In-Time (JIT) provisioning keyed on verified Google `sub` claim (`email_verified == true` enforced). |
 | **Production Safety Gate** | App startup asserts `ENVIRONMENT != "production"` if `AUTH_MODE == "dev"` (fail-closed startup check). | Requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and 256-bit `JWT_SECRET_KEY`. |
+
+**Sessions.** Both strategies end in the same session, implemented in `backend/app/auth/`:
+
+* `access_token`: an HS256 JWT signed with `JWT_SECRET_KEY` (claims `sub`, `iss=citeguard`, `typ=access`, `iat`, `exp`), valid 15 minutes, cookie path `/`.
+* `refresh_token`: 256 random bits, valid 14 days, cookie path `/api/v1/auth`, so it is sent only to the auth routes. The `refresh_tokens` table stores its SHA-256, never the token. `POST /auth/refresh` revokes the presented token and issues a new pair; presenting a token that was already revoked means it was copied, and every session of that user is revoked.
+* A missing or invalid access token answers `401` with `code: not_authenticated` (show the login page); an expired one answers `401` with `code: access_token_expired` (call `POST /auth/refresh`, then retry).
+* Without `JWT_SECRET_KEY`, which only dev mode allows, the API signs with a random per-process key, so sessions end when it restarts.
+
+**Dev mode.** Emails are trimmed and lower-cased; passwords have 8 to 128 characters (the upper bound caps the Argon2 work per request). A wrong password and an unknown email give the same `401` (`code: invalid_credentials`) and take the same time, because an unknown email is checked against a dummy hash. Hashes are rehashed at login when the Argon2 parameters change. `uv run python -m app.auth.seed [--password …]` creates the demo account `researcher@citeguard.local` (password `citeguard-demo` by default) or resets its password; it refuses to run unless `AUTH_MODE=dev`.
+
+**Prod mode.** Authlib's Starlette client registers Google from its discovery document with `code_challenge_method=S256`. The state, nonce and PKCE verifier live in a signed cookie (`citeguard_oauth`, 10 minutes, path `/api/v1/auth/google`). After the callback the browser is redirected (`303`) to `FRONTEND_URL` with the session cookies set, or to `FRONTEND_URL/login?error=<code>` (`google_login_failed`, `email_not_verified`, `email_in_use`). A Google account is matched on `sub`; a new `sub` whose email already belongs to another account is refused rather than linked. The flow is verified end to end in W4-06.
 
 **Error model.** Every error response is an RFC 9457 problem document with media type `application/problem+json`: `type` (always `about:blank`), `title` (the HTTP reason phrase), `status`, an optional `detail` for people, and `code`, a stable snake-case name for the frontend to switch on (`not_found`, `validation_failed`, `duplicate_email`, …). Validation errors add `errors`, one `{loc, msg, type}` per invalid field; the submitted values are never echoed, because they may contain a password. Unhandled exceptions become a bare `500` with `code: internal_error`, and the traceback goes to the log only. Route code raises `ApiError(status, code, detail)` from `app/api/errors.py`.
 
@@ -891,6 +913,7 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       AUTH_MODE: ${AUTH_MODE:-dev}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}

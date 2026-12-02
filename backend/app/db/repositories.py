@@ -26,6 +26,7 @@ from app.db.models import (
     Paper,
     PaperChunk,
     Project,
+    RefreshToken,
     ReviewState,
     RevisionPatch,
     ThesisFile,
@@ -292,6 +293,38 @@ class AuthorMemoryRepository(Repository[AuthorMemory]):
             statement = statement.where(AuthorMemory.memory_type == memory_type)
         result = await self.session.execute(statement.order_by(distance).limit(limit))
         return [(memory, float(d)) for memory, d in result]
+
+
+class RefreshTokenRepository(Repository[RefreshToken]):
+    model = RefreshToken
+
+    async def get_by_hash(
+        self, token_hash: str, *, for_update: bool = False
+    ) -> RefreshToken | None:
+        """With for_update, the row stays locked until the transaction ends, so two
+        concurrent refreshes with the same token cannot both rotate it."""
+        statement = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        if for_update:
+            statement = statement.with_for_update()
+        return await self.session.scalar(statement)
+
+    async def revoke(self, token_id: uuid.UUID) -> bool:
+        """False if the token is missing or was already revoked."""
+        return await _updated(
+            self.session,
+            update(RefreshToken)
+            .where(RefreshToken.id == token_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=func.now()),
+        )
+
+    async def revoke_all_for_user(self, user_id: uuid.UUID) -> int:
+        result = await self.session.execute(
+            update(RefreshToken)
+            .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=func.now()),
+            execution_options={"synchronize_session": "fetch"},
+        )
+        return int(getattr(result, "rowcount", 0))
 
 
 async def _updated(session: AsyncSession, statement: Any) -> bool:

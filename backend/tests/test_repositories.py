@@ -8,6 +8,7 @@ memory.
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from app.db.models import (
     Paper,
     PaperChunk,
     Project,
+    RefreshToken,
     RevisionPatch,
     ThesisFile,
     User,
@@ -32,6 +34,7 @@ from app.db.repositories import (
     PaperChunkRepository,
     PaperRepository,
     ProjectRepository,
+    RefreshTokenRepository,
     Repository,
     RevisionPatchRepository,
     ThesisFileRepository,
@@ -187,6 +190,15 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             memory_type="SUPPRESSION",
             content="Do not flag rounding to one decimal.",
             embedding=vector(0.25),
+        ),
+    ),
+    "refresh_tokens": (
+        RefreshTokenRepository,
+        lambda g: RefreshToken(
+            user_id=g.user.id,
+            token_hash="c" * 64,
+            expires_at=datetime(2030, 1, 1, tzinfo=UTC),
+            revoked_at=datetime(2029, 6, 1, tzinfo=UTC),
         ),
     ),
 }

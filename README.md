@@ -181,6 +181,8 @@ Reference PDFs and external abstracts are treated as untrusted input, since a pa
 
 Both modes issue the same internal JWT in `HttpOnly` cookies. Every project-scoped route checks that the caller owns the project.
 
+In `dev` mode, `uv run python -m app.auth.seed` creates the demo account `researcher@citeguard.local` with the password `citeguard-demo` (run it again to reset the password, or pass `--password`).
+
 ## Observability
 
 API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.
@@ -283,6 +285,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `AUTH_MODE`, `ENVIRONMENT` | Selecting dev or prod authentication |
 | `JWT_SECRET_KEY` | Signing session tokens (at least 32 bytes when `AUTH_MODE=prod`) |
 | `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated (optional; default `http://localhost:5173`) |
+| `FRONTEND_URL` | Where the browser is sent after Google login (optional; default `http://localhost:5173`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
