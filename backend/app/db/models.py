@@ -7,7 +7,7 @@ the two, and `backend/tests/test_migrations.py` runs it.
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, get_args
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -35,8 +35,21 @@ EMBEDDING_DIMENSIONS = 1024
 TEXT_SEARCH_CONFIG = "english"
 
 
-def _one_of(column: str, *values: str) -> str:
-    return f"{column} IN ({', '.join(repr(v) for v in values)})"
+# The values of each enumerated text column. The CHECK constraints are built
+# from them, so code typed with these aliases cannot write a value the
+# database rejects.
+AuthProvider = Literal["dev_local", "google"]
+ContentType = Literal["tex", "md", "bib"]
+IngestStatus = Literal["PENDING", "INDEXED", "FAILED"]
+AuditStatus = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED"]
+# EntailmentStatus of TDD §3.3.
+VerdictStatus = Literal["SUPPORTED", "PARTIALLY_SUPPORTED", "CONTRADICTED", "NOT_FOUND"]
+ReviewState = Literal["PENDING", "ACCEPTED", "DISMISSED"]
+MemoryType = Literal["ADVISOR_RULE", "SUPPRESSION", "STYLE_PREF"]
+
+
+def _one_of(column: str, values: Any) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in get_args(values))})"
 
 
 def _hnsw_cosine(name: str, column: str) -> Index:
@@ -51,7 +64,7 @@ def _hnsw_cosine(name: str, column: str) -> Index:
 class User(UUIDv7TimestampMixin, Base):
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint(_one_of("auth_provider", "dev_local", "google"), name="auth_provider"),
+        CheckConstraint(_one_of("auth_provider", AuthProvider), name="auth_provider"),
     )
 
     email: Mapped[str] = mapped_column(Text, unique=True)
@@ -80,7 +93,7 @@ class ThesisFile(UUIDv7TimestampMixin, Base):
         UniqueConstraint(
             "project_id", "relative_path", name="uq_thesis_files_project_id_relative_path"
         ),
-        CheckConstraint(_one_of("content_type", "tex", "md", "bib"), name="content_type"),
+        CheckConstraint(_one_of("content_type", ContentType), name="content_type"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -97,9 +110,7 @@ class Paper(UUIDv7TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("project_id", "cite_key", name="uq_papers_project_id_cite_key"),
         Index("ix_papers_project_id_doc_sha256", "project_id", "doc_sha256"),
-        CheckConstraint(
-            _one_of("ingest_status", "PENDING", "INDEXED", "FAILED"), name="ingest_status"
-        ),
+        CheckConstraint(_one_of("ingest_status", IngestStatus), name="ingest_status"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -133,11 +144,7 @@ class PaperChunk(UUIDv7TimestampMixin, Base):
 
 class AuditRun(UUIDv7TimestampMixin, Base):
     __tablename__ = "audit_runs"
-    __table_args__ = (
-        CheckConstraint(
-            _one_of("status", "QUEUED", "RUNNING", "COMPLETED", "FAILED"), name="status"
-        ),
-    )
+    __table_args__ = (CheckConstraint(_one_of("status", AuditStatus), name="status"),)
 
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
@@ -154,7 +161,7 @@ class ClaimAudit(UUIDv7TimestampMixin, Base):
     __tablename__ = "claim_audits"
     __table_args__ = (
         CheckConstraint(
-            _one_of("status", "SUPPORTED", "PARTIALLY_SUPPORTED", "CONTRADICTED", "NOT_FOUND"),
+            _one_of("status", VerdictStatus),
             name="status",
         ),
         # The grounding rule of ClaimVerificationVerdict (TDD §3.3), kept in
@@ -185,11 +192,7 @@ class ClaimAudit(UUIDv7TimestampMixin, Base):
 
 class RevisionPatch(UUIDv7TimestampMixin, Base):
     __tablename__ = "revision_patches"
-    __table_args__ = (
-        CheckConstraint(
-            _one_of("review_state", "PENDING", "ACCEPTED", "DISMISSED"), name="review_state"
-        ),
-    )
+    __table_args__ = (CheckConstraint(_one_of("review_state", ReviewState), name="review_state"),)
 
     claim_audit_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("claim_audits.id", ondelete="CASCADE"), index=True
@@ -225,7 +228,7 @@ class AuthorMemory(UUIDv7TimestampMixin, Base):
     __tablename__ = "author_memories"
     __table_args__ = (
         CheckConstraint(
-            _one_of("memory_type", "ADVISOR_RULE", "SUPPRESSION", "STYLE_PREF"),
+            _one_of("memory_type", MemoryType),
             name="memory_type",
         ),
         _hnsw_cosine("ix_author_memories_embedding_hnsw", "embedding"),
