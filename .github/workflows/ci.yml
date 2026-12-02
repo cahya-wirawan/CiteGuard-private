@@ -23,6 +23,23 @@ jobs:
     name: Python
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      # The database tests need a real PostgreSQL 18 with pgvector. Same image,
+      # credentials and host port as docker-compose.yml, so the tests' default
+      # connection works unchanged.
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: citeguard
+          POSTGRES_USER: citeguard
+          POSTGRES_PASSWORD: citeguard_dev
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U citeguard -d citeguard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       # setup-uv has no moving v10 tag, only exact releases, so pin the release.

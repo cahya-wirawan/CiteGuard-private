@@ -4,7 +4,7 @@
 
 CiteGuard reads a thesis chapter (`.tex` or `.md`), extracts every cited claim, and checks each one against the paper it cites. It reports claims the source does not support, numbers that drifted from the original, and citations that point at the wrong paper, then proposes a fix as a reviewable patch.
 
-> **Status: scaffold.** The design is complete and the repository scaffold exists (Python workspace, frontend project, tooling). No feature described below is implemented yet. See [docs/TDD.md](docs/TDD.md) for the full design and [Roadmap](#roadmap) for the build plan.
+> **Status: scaffold.** The design is complete and the repository scaffold exists (Python workspace, frontend project, tooling), together with the database schema and its migrations. No feature described below is implemented yet. See [docs/TDD.md](docs/TDD.md) for the full design and [Roadmap](#roadmap) for the build plan.
 
 ## Contents
 
@@ -227,7 +227,7 @@ citeguard/
 └── docker-compose.yml
 ```
 
-The scaffold exists: the Python workspace, the four Python packages and the frontend project are in place with their tooling, each containing only a placeholder. `docker-compose.yml` starts the data services only. The subdirectories of `backend/app/` and `benchmarks/` do not exist yet.
+The scaffold exists: the Python workspace, the four Python packages and the frontend project are in place with their tooling, each containing only a placeholder, except that `backend/` has the database models (`backend/app/db/`) and the Alembic migrations (`backend/alembic/`). `docker-compose.yml` starts the data services only. The other subdirectories of `backend/app/` and `benchmarks/` do not exist yet.
 
 ## Development
 
@@ -239,6 +239,9 @@ uv run pytest               # run the Python tests
 uv run ruff check           # lint
 uv run ruff format          # format
 uv run mypy                 # type-check
+
+docker compose up -d --wait postgres                # the migrations and their tests need PostgreSQL
+uv run alembic -c backend/alembic.ini upgrade head  # create or update the database schema
 
 cd frontend
 corepack pnpm install       # install the frontend dependencies
@@ -282,10 +285,11 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
+| `DATABASE_URL` | The database that the migrations and the database tests connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty) |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
-| `LIGHTRAG_DB_PASSWORD` | The LightRAG database role |
+| `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
 | `SEMANTIC_SCHOLAR_API_KEY`, `OPENALEX_MAILTO` | External scholarly APIs (optional) |
 
 The compose file in the TDD ships development defaults for most of these. Replace every one of them before any non-local deployment.
