@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 import app as app_package
-from app.api import health
+from app.api import health, projects
 from app.api.errors import install_error_handlers
 from app.auth import routes as auth_routes
 from app.auth.strategies import build_strategy
@@ -63,6 +63,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     v1 = APIRouter(prefix=API_PREFIX)
     v1.include_router(health.router)
+    v1.include_router(projects.router)
     v1.include_router(
         auth_routes.build_router(strategy, secure=settings.environment == "production")
     )
