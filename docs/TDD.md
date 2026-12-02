@@ -670,7 +670,9 @@ FastAPIInstrumentor.instrument_app(app)
 
 **Deployment.** Traces go to **LangFuse Cloud in the EU region** (`https://cloud.langfuse.com`), not to a self-hosted server ([ADR 0002](adr/0002-langfuse-deployment.md)). The services read `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. The group shares one LangFuse project, and its keys live only in each member's `.env`.
 
-* **Tracing is optional at start-up.** The snippet above runs only when both keys are set. Without them the service logs a warning and starts with tracing disabled, so CI and offline work need no LangFuse account. With keys set, a failed `auth_check()` still stops the service, because a benchmark run without traces has no token or latency data.
+* **Endpoint variable.** The pinned SDK (`langfuse==5.3.0`) reads `LANGFUSE_BASE_URL` first and keeps `LANGFUSE_HOST` only as a deprecated fallback. CiteGuard reads `LANGFUSE_HOST` alone and passes it to the client as `base_url`, so a stray `LANGFUSE_BASE_URL` cannot redirect traces. `app/tracing.py` (`start_tracing()`) builds the client; empty values count as unset, as Compose passes them.
+* **Checking the setup.** `python -m app.tracing_check`, on the host or in the backend image, sends one span named `citeguard.tracing_check` (two quota units, no thesis or user data) and prints its trace URL. It exits 0 when the span was sent or when both keys are empty (nothing is sent), and 1 when only one key is set, the keys are refused, or LangFuse is unreachable.
+* **Tracing is optional at start-up.** The snippet above runs only when both keys are set. Without them the service logs that tracing is off and starts without it; with only one of the two it logs a warning and also starts without tracing, so CI and offline work need no LangFuse account. With keys set, a failed `auth_check()` still stops the service, because a benchmark run without traces has no token or latency data.
 * **Trace content leaves the machine.** Spans carry thesis sentences, retrieved excerpts and model outputs. Unpublished drafts are audited with the keys unset unless their author agrees to cloud tracing.
 * **Quota.** The Hobby plan allows 50,000 units (traces, observations and scores) per month and keeps data for 30 days. Check the remaining quota before a benchmark session and export traces needed for the report when they are produced.
 
@@ -762,7 +764,7 @@ EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
-The two `uv sync` steps and the non-root runtime stage were built and run during task W1-01, before `alembic` and `uvicorn` existed; those last lines are untested. The MCP server images (`mcp-servers/<server>/Dockerfile`, task W1-11) follow the same pattern with `--package latex-mcp` and so on, and were built and run: they copy `contracts/citeguard_contracts` and `mcp-servers/mcp-common/citeguard_mcp` besides their own module, run `python -m <module>`, and declare a `HEALTHCHECK` on `/health`.
+The file is `backend/Dockerfile` (added in W1-04). The image was built and run in W1-04: it runs as UID 10001, `uvicorn` serves `/api/v1/health`, `alembic current` reaches the database, and `python -m app.tracing_check` runs inside it. The MCP server images (`mcp-servers/<server>/Dockerfile`, task W1-11) follow the same pattern with `--package latex-mcp` and so on, and were built and run: they copy `contracts/citeguard_contracts` and `mcp-servers/mcp-common/citeguard_mcp` besides their own module, run `python -m <module>`, and declare a `HEALTHCHECK` on `/health`.
 
 The PDF parsers live in an optional dependency group, `[project.optional-dependencies] ingest`, in `backend/pyproject.toml`. Docling brings a deep-learning runtime and model files, so only the ingest worker's image installs it; the API and audit worker images stay small. No image contains a language or embedding model: all model calls go to the LiteLLM server (§6.3).
 
