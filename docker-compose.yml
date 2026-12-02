@@ -1,0 +1,85 @@
+# CiteGuard development stack.
+#
+# This is the core of the stack from TDD §11.3: the three data services. The
+# MCP servers, the API, the workers and the frontend are added by the tasks
+# that build them. Start it with:
+#
+#   docker compose up -d --wait
+#
+# The ":-" fallbacks are development credentials for local use only. Ports
+# are published on 127.0.0.1, so they are reachable from this machine only.
+
+name: citeguard
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_DB: citeguard
+      POSTGRES_USER: citeguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-citeguard_dev}
+    ports:
+      # For migrations and database tests run from the host (`uv run ...`).
+      # 15432 rather than 5432, so it does not clash with a local PostgreSQL.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
+    volumes:
+      # PostgreSQL 18 images keep their data under a versioned subdirectory
+      # of /var/lib/postgresql, so the volume is mounted one level up.
+      - pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citeguard -d citeguard"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-citeguard_neo4j_dev}
+      # Downloaded on first start, so the first start needs internet access.
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+    ports:
+      - "127.0.0.1:7474:7474" # browser
+      - "127.0.0.1:7687:7687" # bolt
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1'"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks: [internal]
+
+  rabbitmq:
+    image: rabbitmq:4.4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-citeguard}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-citeguard_mq_dev}
+    ports:
+      - "127.0.0.1:15672:15672" # management UI
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks: [internal]
+
+volumes:
+  pg_data:
+  neo4j_data:
+  rabbitmq_data:
+
+networks:
+  # Service-to-service traffic. Every backend service joins it.
+  internal:
+    driver: bridge
+  # Traffic from the browser. Only backend-api and frontend join it.
+  edge:
+    driver: bridge

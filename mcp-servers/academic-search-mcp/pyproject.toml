@@ -1,0 +1,23 @@
+[project]
+name = "academic-search-mcp"
+description = "FastMCP server for looking up papers in external scholarly indexes."
+requires-python = ">=3.12,<3.13"
+dynamic = ["version"]
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# The single source of the version is the VERSION file at the repository root.
+[tool.hatch.version]
+path = "../../VERSION"
+pattern = "^(?P<version>\\S+)"
+
+[tool.hatch.build.targets.wheel]
+packages = ["academic_search_mcp"]
+
+# Rebuild the package metadata when VERSION changes, so that a version bump
+# reaches the installed package on the next `uv sync`.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]

@@ -1,0 +1,18 @@
+# Every image is built with the repository root as its build context, because
+# the Python projects share one lock file (uv.lock) and all read VERSION.
+# Keep the context small and free of local state.
+.git
+.github
+.venv
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+.ruff_cache
+.env
+.env.*
+!.env.example
+docs
+benchmarks/data
+benchmarks/results
+*.md

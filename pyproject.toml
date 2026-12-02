@@ -1,0 +1,57 @@
+# Workspace root. It is not a package itself: it ties the Python projects of
+# this repository to one lock file (uv.lock) and one virtual environment, and
+# holds the tool configuration they share.
+#
+#   uv sync --all-packages    install everything for development
+#   uv run pytest             run all Python tests
+#   uv run ruff check         lint
+#   uv run ruff format        format
+#
+# The project version is not set here. Every package reads it from VERSION.
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["backend", "mcp-servers/*"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Markdown is excluded so that code samples in the documents are left as written.
+extend-exclude = ["frontend", "*.md"]
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes, I import order, UP modern syntax, B likely bugs.
+select = ["E", "W", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+# Every workspace member and the shared tests and scripts.
+files = ["backend", "mcp-servers", "tests", "scripts"]
+# Each member's directory is a module root, so that backend/app is the module
+# `app` and not `backend.app`. A new member is added here.
+mypy_path = [
+    "backend",
+    "mcp-servers/latex-mcp",
+    "mcp-servers/corpus-rag-mcp",
+    "mcp-servers/academic-search-mcp",
+]
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "backend/tests", "mcp-servers"]
+# Several packages have a tests/ directory; importlib mode keeps test modules
+# with the same file name from colliding.
+addopts = ["--import-mode=importlib", "--strict-markers"]
+markers = [
+    "live: calls a real model or external API; skipped in CI, run by hand",
+]

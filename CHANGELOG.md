@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to CiteGuard are recorded in this file.
+
+The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). The versioning rules for this project are in [docs/VERSIONING.md](docs/VERSIONING.md).
+
+## [Unreleased]
+
+### Added
+
+- Continuous integration on every pull request and push to `main`: Python lint, format check, strict type check with mypy and tests; frontend type check, tests and build; and a check that `CHANGELOG.md` changed, which the `skip-changelog` label overrides.
+- `docker-compose.yml` with the data services: PostgreSQL 18 with pgvector, Neo4j 5.26 with APOC and RabbitMQ 4.4, each with a health check, on the `internal` network. Ports are bound to `127.0.0.1`, and PostgreSQL is published on host port 15432 (`POSTGRES_HOST_PORT`). A CI workflow starts the stack and waits for it to be healthy whenever the file changes.
+- Repository scaffold: a uv workspace with the `backend` and three MCP server packages, a Vite, React and TypeScript frontend managed with pnpm, `ruff`, `pytest` and `vitest` with one smoke test each, `.env.example` and a root `.dockerignore`. Every package reads its version from `VERSION`.
+- Agent instructions (`AGENTS.md`) for AI coding tools, with `CLAUDE.md` importing it so that every harness reads the same file.
+- Architecture decision records (`docs/adr/`) with a process and template, and three proposed records: model selection (0001), LangFuse deployment (0002) and PDF parsing libraries (0003).
+- Contributing guide (`CONTRIBUTING.md`) covering tasks and issues, branches, commit and pull-request rules, review pairs and project-specific code rules.
+- Evaluation protocol (`docs/EVALUATION.md`) defining the benchmark construction, labelling rules, metric definitions, ablation profiles, injection suite and reporting rules.
+- Implementation plan (`docs/IMPLEMENTATION_PLAN.md`) with per-week tasks, dependencies, milestones, cut order and risks.
+- Pull request template (`.github/PULL_REQUEST_TEMPLATE.md`) with the review checklist from the contributing guide.
+
+### Changed
+
+- TDD §11.3: RabbitMQ 4.4 instead of 4.0, published ports bound to `127.0.0.1`, PostgreSQL published on host port 15432, and start periods for the Neo4j and RabbitMQ health checks.
+- Technical Design Document baseline v1.6: the Python projects form one uv workspace with a single lock file, and every image is built with the repository root as its build context. The Dockerfile templates and the `build` entries of the compose file changed accordingly.
+- **New models, all served by the group's LiteLLM server, replace Gemini** (ADR 0001 accepted, TDD baseline v1.5). The fast tier is `gpt-6-luna`, the strong tier `gpt-6.1-terra`, and embeddings come from `bge-m3`, so vector columns are `vector(1024)` instead of `vector(768)`. `LITELLM_BASE_URL` and `LITELLM_API_KEY` replace `GOOGLE_API_KEY`, and `MODEL_FAST`, `MODEL_STRONG` and `MODEL_EMBEDDING` are new.
+- **Docling and pdfplumber are the PDF parsing libraries; PyMuPDF is dropped** because of its AGPL licence (ADR 0003 accepted, TDD baseline v1.4). Hidden PDF text is removed at ingestion by a pdfplumber-based visibility check, and the ingest worker gets its own image variant with an `ingest` dependency extra.
+- **LangFuse Cloud replaces the self-hosted LangFuse stack** (ADR 0002 accepted, TDD baseline v1.3). The compose file no longer contains LangFuse, ClickHouse, Redis or MinIO, `LANGFUSE_HOST` defaults to the EU cloud endpoint, and services start without tracing when the LangFuse keys are empty. The variables `LANGFUSE_ENCRYPTION_KEY`, `CLICKHOUSE_PASSWORD`, `REDIS_PASSWORD` and `MINIO_ROOT_PASSWORD` are no longer used.
+- Technical Design Document revised to architecture baseline v1.2:
+  - Paper ingestion is a dedicated `ingest-worker` service with a shared `paper_storage` volume. The earlier compose file had no consumer for the ingestion queue.
+  - The per-claim workflow has a new `UNGROUNDED` route for when the judge's quote still cannot be verified after 2 retries. Such claims are reported for manual review and never cached.
+  - `get_page_window` takes a `project_id`, MCP servers authenticate with `Authorization: Bearer`, and `latex-mcp` rejects paths outside the project directory.
+  - Added `auth/refresh`, `auth/logout` and `auth/dev/register` to the API table.
+  - Described how the `adk_sessions` and `lightrag` schemas are separated.
+
+### Fixed
+
+- Technical Design Document: corrected the ADK import path to `google.adk.workflow`, the LightRAG configuration (required `embedding_func`, `llm_model_func`, `initialize_storages()` and the `POSTGRES_*` / `NEO4J_USERNAME` environment variables), the backend Dockerfile (the virtualenv was built at a different path than it ran from) and the retry limit on RabbitMQ queues (quorum queues with `x-delivery-limit`).
+
+## [0.1.0] - 2026-11-27
+
+Design baseline. No runnable code yet.
+
+### Added
+
+- Technical Design Document (`docs/TDD.md`, architecture baseline v1.0) covering the agent workflow, MCP tool servers, data model, API, authentication, frontend, security, deployment and evaluation plan.
+- `README.md` with a project overview based on the design.
+- Semantic versioning policy (`docs/VERSIONING.md`), `VERSION` file, this changelog and the release helper `scripts/bump-version.sh`.
+
+[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/FHTW-AI25/CiteGuard/releases/tag/v0.1.0

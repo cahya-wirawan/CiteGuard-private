@@ -1,0 +1,127 @@
+# AGENTS.md
+
+This file gives AI coding agents the context they need to work in this repository. It is tool-neutral: `CLAUDE.md` imports it, and other harnesses read it directly. Keep it factual and short, and change it through a pull request like any other shared file.
+
+## Repository state
+
+The repository holds the design documents and a **scaffold**: a uv workspace with four Python packages (`backend/` and three MCP servers), a Vite and React frontend, and their tooling. Each package contains only a placeholder and a smoke test. `docker-compose.yml` starts the data services (PostgreSQL 18 with pgvector, Neo4j 5.26 with APOC, RabbitMQ 4.4); the application services are added by later tasks. No feature is implemented yet, and there is no database migration yet. CI (`.github/workflows/ci.yml`) runs the commands below on every pull request.
+
+## Commands
+
+Run Python commands from the repository root. All Python projects share one `uv.lock` and one `.venv`.
+
+```bash
+uv sync --all-packages                              # install everything
+uv run pytest                                       # all Python tests
+uv run pytest backend/tests/test_x.py::test_name    # one test
+uv run ruff check                                   # lint (--fix for safe fixes)
+uv run ruff format                                  # format
+uv run mypy                                         # type-check (strict)
+uv add --package citeguard-backend <name>           # add a dependency to one project
+
+docker compose up -d --wait                         # data services, waits for health checks
+docker compose down                                 # stop (--volumes also deletes the data)
+
+cd frontend
+corepack pnpm install                               # install
+corepack pnpm test                                  # vitest, single run
+corepack pnpm typecheck                             # tsc
+corepack pnpm build                                 # production build
+```
+
+- Workspace members and their modules: `citeguard-backend` (`app`), `latex-mcp` (`latex_mcp`), `corpus-rag-mcp` (`corpus_rag_mcp`), `academic-search-mcp` (`academic_search_mcp`). A new member needs a distinct module name, because all are installed into the same environment.
+- No manifest contains a version. Python packages read the root `VERSION` through hatchling (`dynamic = ["version"]`), and the frontend reads it in `vite.config.ts`. `tests/test_versions.py` checks this.
+- Images are built with the repository root as the build context (`context: .`, `dockerfile: backend/Dockerfile`), because the lock file and `VERSION` are at the root. The Dockerfile pattern is in TDD §11.2.
+- Mark a test that calls a real model or external API with `@pytest.mark.live`; CI runs `pytest -m "not live"`.
+- mypy runs in strict mode over every member. A new workspace member is added to `mypy_path` in the root `pyproject.toml` and gets a `py.typed` marker.
+- CI fails a pull request that does not change `CHANGELOG.md`, unless it has the `skip-changelog` label.
+- From the host, PostgreSQL is at `127.0.0.1:15432` (`POSTGRES_HOST_PORT`), not 5432. Inside the compose network it is `postgres:5432`. All published ports bind to `127.0.0.1`.
+- When a new environment variable is added, add it to `.env.example`, the compose file in TDD §11.3 and the README table.
+
+`docs/TDD.md` is the source of truth for architecture, schemas, tool signatures, API routes and the compose file. Read the relevant section before implementing a component, and update the TDD when an implementation deliberately diverges from it.
+
+`docs/IMPLEMENTATION_PLAN.md` gives the build order as task IDs (`W1-03`, `W2-10`, …) with dependencies and "done when" conditions. When asked to implement something, find its task there first and respect its dependencies and the cut order.
+
+`CONTRIBUTING.md` holds the group's workflow rules. The ones that affect how changes are made here: branches are named after the task ID (`w2-04-chunk-search`), commit subjects are lower case and imperative with no trailing full stop, pull requests are titled `W2-04: …` and squash-merged, prompts live in version-controlled files rather than inline in code, database tests use real PostgreSQL 18 (not SQLite), and CI tests never call a live model or external API.
+
+`docs/adr/` holds architecture decision records. Check the status before relying on one: a **Proposed** ADR is a recommendation, and the TDD still shows the old choice until it is **Accepted**. As of baseline v1.6 all three are Accepted: 0001 (OpenAI models and a local embedding model), 0002 (LangFuse Cloud, EU region, Hobby plan) and 0003 (Docling and pdfplumber). Each lists open checks under "Still to check" that belong to named tasks.
+
+## Versioning and changelog
+
+The project uses Semantic Versioning with one version for the whole repository, stored in `VERSION`. Rules, including what counts as a breaking change, are in `docs/VERSIONING.md`.
+
+- Add a line under `## [Unreleased]` in `CHANGELOG.md` in the same change as any user- or deployer-visible modification (Keep a Changelog headings).
+- Do not edit `VERSION` or released changelog sections by hand. Releases are cut with `scripts/bump-version.sh <major|minor|patch|X.Y.Z>`, which updates both files but does not commit or tag.
+- A new package manifest must read its version from `VERSION` like the existing ones, and a new Python package is added to the list in `tests/test_versions.py`.
+
+## What CiteGuard is
+
+A multi-agent system that audits Master's thesis drafts (`.tex` / `.md`) sentence by sentence against the cited literature, detecting unsupported claims, numeric drift and citation-key swaps. It is a course group project with four mandatory requirements that the design must keep satisfying (TDD §1): at least 3 agents, at least 3 tools plus constrained decoding, hybrid (short- and long-term) agent memory, and a security and observability pipeline.
+
+Non-goals: CiteGuard never mutates the thesis repository (it emits reviewable unified `.patch` diffs only) and does not compile LaTeX to PDF.
+
+## Stack and layout (TDD §11)
+
+- `backend/`: FastAPI API, Google ADK 2.x worker, SQLAlchemy 2.0 async models, Alembic. Python 3.12, managed with `uv` as a workspace member. The API and the `adk-worker` are the same image with different commands (`uvicorn app.main:app` vs `python -m app.workers.audit_worker`). The `ingest-worker` is built from the same Dockerfile with the `ingest` extra, which is the only place Docling and pdfplumber are installed. Do not add PyMuPDF (`fitz`): it is AGPL and was rejected in ADR 0003.
+- `mcp-servers/{latex-mcp,corpus-rag-mcp,academic-search-mcp}/`: three FastMCP servers over Streamable HTTP on ports 8001, 8002, 8003.
+- `frontend/`: Vite 6, React 19, strict TypeScript, Tailwind v4, shadcn/ui, managed with `pnpm`.
+- `benchmarks/`: synthetic corruption generator and ablation runner (`benchmarks/run_eval.py`).
+- `docker-compose.yml`: PostgreSQL 18 (`pgvector/pgvector:pg18`), Neo4j 5, RabbitMQ, the three MCP servers, `backend-api`, `adk-worker`, `frontend`.
+
+## Architecture in brief
+
+Request path: frontend → FastAPI (`/api/v1`) → RabbitMQ (`citeguard.commands`) → ADK worker → MCP servers → PostgreSQL / Neo4j. Progress flows back through the `citeguard.events` topic exchange (`audit.{run_id}.progress`) to an SSE endpoint. Failed messages dead-letter to `q.citeguard.dlq` after 3 retries and mark the `audit_runs` row `FAILED`.
+
+Per-claim ADK `Workflow` (TDD §3), mixing `LlmAgent`s with deterministic `FunctionNode`s:
+
+```
+claim_extractor → cache_router ─ CACHE_HIT ──────────────────────────────→ result_emitter
+                       └ CACHE_MISS → evidence_retriever → evidence_sanitizer
+                                      → faithfulness_judge → quote_verifier
+                                           ↑ RETRY_JUDGE (max 2) ┘
+                         quote_verifier ─ VERIFIED_OK → cache_writer → result_emitter
+                                        └ NEEDS_PATCH → revision_patcher → cache_writer
+                                        └ UNGROUNDED (retries exhausted) → result_emitter, never cached
+```
+
+`claim_extractor` runs once per chapter; the graph from `cache_router` onward is one workflow instance per claim. Nodes with several incoming edges must be plain nodes, not `JoinNode` (which waits for all predecessors). The import is `google.adk.workflow` (singular).
+
+Library facts verified against the released packages (google-adk 2.15, lightrag-hku 1.5): LightRAG takes its PostgreSQL and Neo4j connections from `POSTGRES_*` and `NEO4J_URI` / `NEO4J_USERNAME` / `NEO4J_PASSWORD` environment variables and needs `embedding_func`, `llm_model_func` and `await rag.initialize_storages()`. LangFuse is not in the compose stack: traces go to LangFuse Cloud (`LANGFUSE_HOST`, default `https://cloud.langfuse.com`), and services must start without tracing when `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` are empty, so tests and CI need no account. The Hobby plan has a monthly quota of 50,000 units, so do not add spans or scores casually. Paper ingestion is a separate `ingest-worker` service that writes to PostgreSQL and Neo4j directly; `corpus-rag-mcp` is read-only.
+
+## Design invariants
+
+These are load-bearing for the security model and the benchmark ablations. Do not relax them without updating the TDD.
+
+- **Least-privilege tools.** Each agent gets an explicit `tool_filter` list (table in TDD §3.2). `faithfulness_judge` has zero MCP tools, only the local constrained tool `record_audit_verdict`. `search_candidate_citations` is restricted to `revision_patcher`.
+- **Evidence is untrusted.** Retrieved text must pass through `evidence_sanitizer` (strip invisible Unicode, flag instruction-like strings, wrap in `<untrusted_evidence>`) before the judge sees it.
+- **Quote grounding is deterministic.** Every verdict other than `NOT_FOUND` requires `exact_source_quote` and `evidence_ref` (enforced by the `ClaimVerificationVerdict` validator) and `quote_verifier` checks the quote is verbatim in the retrieved chunks, retrying the judge at most twice.
+- **Constrained decoding.** The judge's `output_schema` and `record_audit_verdict` use strict Pydantic schemas (TDD §3.3), not prompt-instructed JSON.
+- **Thesis files are read-only.** `latex-mcp` mounts `/data/projects:ro`, and `generate_latex_diff` returns a diff without writing to disk.
+- **Claim cache key.** `claim_fingerprint = sha256(norm_claim || cite_key || doc_sha256)`, unique per `(project_id, claim_fingerprint)` in `verified_claim_cache`.
+- **UUID v7 everywhere.** Primary keys use PostgreSQL 18 `uuidv7()` as server default and `uuid_utils.uuid7()` in Python, through `UUIDv7TimestampMixin` (TDD §6.2).
+- **Schema separation.** App tables in `public`, ADK session tables in `adk_sessions`, LightRAG tables in `lightrag`, so Alembic autogenerate does not drift. LightRAG reuses the existing Postgres and Neo4j (no extra vector store), with `workspace=project_id` for tenant isolation.
+- **Auth strategy by `AUTH_MODE`.** `dev` mounts email/password routes, `prod` mounts Google OAuth (PKCE) routes. The other mode's routes are never registered. Startup fails closed if `AUTH_MODE=dev` with `ENVIRONMENT=production`. Every project-scoped route goes through `require_project_owner`.
+- **Network boundary.** MCP servers sit on the internal Docker network only and validate a service token. Services run as non-root.
+- **One trace per audit.** W3C `traceparent` is propagated through AMQP message properties so FastAPI, worker, ADK and MCP spans share a trace ID exported to LangFuse.
+
+## Models
+
+Decided in ADR 0001. Never hard-code a model name; read the tier from configuration. The values are the names the group's LiteLLM server exposes.
+
+- `MODEL_FAST` (default `openai/gpt-6-luna`): `claim_extractor`, `evidence_retriever`, LightRAG extraction and query keywords.
+- `MODEL_STRONG` (default `openai/gpt-6.1-terra`): `faithfulness_judge`, `revision_patcher`.
+- `MODEL_EMBEDDING` (default `baai/bge-m3`): 1024 dimensions, dense output only.
+
+Every model call, including embeddings, goes to the LiteLLM server at `LITELLM_BASE_URL` with `LITELLM_API_KEY`. ADK reaches it through its `LiteLlm` wrapper (`google.adk.models.lite_llm`, needs `google-adk[extensions]`), as `LiteLlm(model=f"litellm_proxy/{name}", api_base=..., api_key=...)`; the `litellm_proxy/` prefix selects the transport and the rest is the name on the server. There is no provider key in the project, no Gemini model and no `GOOGLE_API_KEY` (the `GOOGLE_CLIENT_*` variables are for Google login only). Do not add a library that loads a model inside a container, and do not add client-side response caching or model fallbacks: both would distort the evaluation.
+
+Embeddings are `vector(1024)` with HNSW cosine indexes.
+
+## Frontend direction
+
+The UI follows the "Editorial Scholarly Studio" language in TDD §9.2 (warm paper canvas, serif for quoted passages, mono for LaTeX and diffs, muted status colors), not a dark-neon developer dashboard. The core view is a 3-pane audit workbench (thesis viewer, evidence and lineage inspector, patch and memory panel).
+
+## Evaluation
+
+`docs/EVALUATION.md` is the binding protocol for `benchmarks/`: dataset format (`claims.jsonl`, joined to system output by file and line number), scoring rules, metric definitions and the ablation profile names (`full`, `mono`, `free-json`, `dense-only`, `no-cache`, `unsanitized`). Never tune prompts or thresholds against the frozen benchmark; use the development set. The quote normalisation must be one shared function used by both `quote_verifier` and the evaluator.
+
+The benchmark is a 180-claim suite (90 ground-truth, 90 controlled corruptions) run across a 5-axis ablation matrix (TDD §12). Each axis compares a control variant against the full system, so components such as the sanitizer, the claim cache, hybrid retrieval and constrained decoding need to be switchable per run (`ablation_profile` span attribute).
