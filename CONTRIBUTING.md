@@ -140,7 +140,7 @@ These commands were run on the scaffold in task W1-01. Notes:
 
 - **pnpm comes from corepack.** `corepack pnpm …` runs the pnpm version pinned in `frontend/package.json`, so everyone uses the same one. After `corepack enable pnpm` you can type plain `pnpm`.
 - **Commit both lock files.** `uv.lock` and `frontend/pnpm-lock.yaml` change whenever a dependency changes, and the images are built from them.
-- **Package names.** The workspace members are `citeguard-backend`, `latex-mcp`, `corpus-rag-mcp` and `academic-search-mcp`. Their top-level modules are `app`, `latex_mcp`, `corpus_rag_mcp` and `academic_search_mcp`.
+- **Package names.** The workspace members are `citeguard-backend`, `citeguard-contracts`, `latex-mcp`, `corpus-rag-mcp` and `academic-search-mcp`. Their top-level modules are `app`, `citeguard_contracts`, `latex_mcp`, `corpus_rag_mcp` and `academic_search_mcp`. `citeguard-contracts` is the shared contracts package; the backend and every MCP server depend on it.
 - **Tests that need a live model or external API** are marked `@pytest.mark.live`.
 - **Environment variables.** Copy `.env.example` to `.env`. You need `LITELLM_BASE_URL` and your own `LITELLM_API_KEY` from the server's administrator.
 

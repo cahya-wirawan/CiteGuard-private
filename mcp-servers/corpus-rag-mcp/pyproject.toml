@@ -3,7 +3,9 @@ name = "corpus-rag-mcp"
 description = "FastMCP server for hybrid search over the ingested papers."
 requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
-dependencies = []
+dependencies = [
+    "citeguard-contracts",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -21,3 +23,6 @@ packages = ["corpus_rag_mcp"]
 # reaches the installed package on the next `uv sync`.
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]
+
+[tool.uv.sources]
+citeguard-contracts = { workspace = true }

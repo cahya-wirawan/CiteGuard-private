@@ -175,6 +175,8 @@ Notes on ADK graph semantics that this design relies on:
 
 To satisfy the mandatory constrained-decoding requirement, both `faithfulness_judge` (`output_schema`) and the critical persistence tool `record_audit_verdict` enforce strict Pydantic schemas compiled to JSON Schema grammars by the model provider.
 
+These schemas, the claim extractor's `ExtractedClaimBatch`, the MCP tool results of §4 and the progress events of §7.2 live in the shared package `citeguard_contracts` (`contracts/`), which the backend and every MCP server depend on. Every model there forbids unknown fields, so its JSON schema has `additionalProperties: false`. An `ExtractedClaim` audits exactly one `cite_key`: a sentence citing several papers yields one claim per key, because the claim fingerprint and the benchmark's extraction recall are both per key.
+
 Constrained decoding guarantees the JSON shape only. The cross-field rule in `validate_grounding` below is not expressible in the grammar, so it runs after decoding; a validation failure is treated like a failed quote check and counts against the same 2-retry budget.
 
 ```python
@@ -231,7 +233,7 @@ class ClaimVerificationVerdict(BaseModel):
 
 ## 4. MCP Tool Layer (3 Scoped Streamable HTTP Servers)
 
-All external capabilities are hosted as standalone **FastMCP** microservices communicating over **Streamable HTTP** (`/mcp`), authenticated with internal service bearer tokens (`Authorization: Bearer <token>`, one distinct token per server). In production, ADK `McpToolset` instances are initialized synchronously at module scope with explicit `tool_filter` lists to enforce least privilege.
+All external capabilities are hosted as standalone **FastMCP** microservices communicating over **Streamable HTTP** (`/mcp`), authenticated with internal service bearer tokens (`Authorization: Bearer <token>`, one distinct token per server). In production, ADK `McpToolset` instances are initialized synchronously at module scope with explicit `tool_filter` lists to enforce least privilege. The return types named below are defined in `citeguard_contracts.tools`. `IndexStatus` maps `papers.ingest_status` to what the agent needs: `PENDING` is reported as `PROCESSING`, and a failed ingestion or a missing row as `MISSING`.
 
 ### 4.1 `latex-mcp` (`http://latex-mcp:8001/mcp`)
 * **Isolation:** Project thesis files are bind-mounted **read-only** (`/data/projects:ro`). Every `file_path` / `bib_path` argument is resolved against `/data/projects/{project_id}` and rejected if the resolved path escapes that directory (`..`, absolute paths, symlinks), since these arguments are produced by an LLM.
@@ -536,7 +538,7 @@ Using `aio-pika` (or `FastStream` with RabbitMQ broker), messaging follows an ex
 | :--- | :--- | :--- | :--- |
 | `citeguard.commands` | `direct` (durable) | `audit.chapter.requested` | Routes to `q.audit.chapter` (prefetch=2, manual `ack`, dead-lettered to `citeguard.dlx` after 3 retries). |
 | `citeguard.commands` | `direct` (durable) | `ingest.paper.requested` | Routes to `q.ingest.paper` (prefetch=4), consumed by the dedicated `ingest-worker` service, which parses the PDF with Docling, removes hidden text found by the pdfplumber visibility check, and writes `paper_chunks` (`pgvector`) and LightRAG/Neo4j directly. `corpus-rag-mcp` is read-only and exposes no ingestion tool. |
-| `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`) consumed by FastAPI SSE endpoints. |
+| `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`, `RUN_FAILED`) consumed by FastAPI SSE endpoints. Each event is JSON with a `type` discriminator, the `run_id`, a `seq` that counts 0, 1, 2, … per run (for replay and de-duplication), and a timezone-aware `emitted_at` (`citeguard_contracts.events`). `RUN_COMPLETED` and `RUN_FAILED` end a run. |
 | `citeguard.dlx` | `direct` (durable) | `dlq` | Both command queues are declared as **quorum queues** with `x-delivery-limit: 3` and `x-dead-letter-exchange: citeguard.dlx`, which is what enforces "3 retries" (classic queues do not count redeliveries). Captures poison messages in `q.citeguard.dlq` and marks the corresponding `audit_runs` row `FAILED` with error diagnostics. |
 
 ---
@@ -649,6 +651,7 @@ citeguard/
 │   ├── alembic.ini
 │   ├── tests/
 │   └── Dockerfile
+├── contracts/                # Shared Pydantic schemas, package `citeguard-contracts`, module `citeguard_contracts`
 ├── mcp-servers/
 │   ├── latex-mcp/            # FastMCP :8001 (Streamable HTTP), module `latex_mcp`
 │   ├── corpus-rag-mcp/       # FastMCP :8002 (pgvector + Neo4j/LightRAG), module `corpus_rag_mcp`
@@ -680,6 +683,7 @@ ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 # The workspace has one lock file, and uv needs every member's manifest to read it.
 COPY pyproject.toml uv.lock VERSION ./
 COPY backend/pyproject.toml backend/
+COPY contracts/pyproject.toml contracts/
 COPY mcp-servers/latex-mcp/pyproject.toml mcp-servers/latex-mcp/
 COPY mcp-servers/corpus-rag-mcp/pyproject.toml mcp-servers/corpus-rag-mcp/
 COPY mcp-servers/academic-search-mcp/pyproject.toml mcp-servers/academic-search-mcp/
@@ -689,6 +693,7 @@ ARG UV_EXTRAS=""
 # Step 1, cached until a manifest or the lock changes: third-party packages only.
 RUN uv sync --frozen --no-dev --no-install-workspace --package citeguard-backend ${UV_EXTRAS}
 # Step 2: the application, installed into the virtualenv as a normal package.
+COPY contracts/citeguard_contracts contracts/citeguard_contracts
 COPY backend/app backend/app
 RUN uv sync --frozen --no-dev --no-editable --package citeguard-backend ${UV_EXTRAS}
 
@@ -704,7 +709,7 @@ EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
-The two `uv sync` steps and the non-root runtime stage were built and run during task W1-01, before `alembic` and `uvicorn` existed; those last lines are untested. The MCP server images follow the same pattern with `--package latex-mcp` and so on.
+The two `uv sync` steps and the non-root runtime stage were built and run during task W1-01, before `alembic` and `uvicorn` existed; those last lines are untested. The MCP server images follow the same pattern with `--package latex-mcp` and so on; every image also copies `contracts/citeguard_contracts`, because each depends on the shared contracts package.
 
 The PDF parsers live in an optional dependency group, `[project.optional-dependencies] ingest`, in `backend/pyproject.toml`. Docling brings a deep-learning runtime and model files, so only the ingest worker's image installs it; the API and audit worker images stay small. No image contains a language or embedding model: all model calls go to the LiteLLM server (§6.3).
 
