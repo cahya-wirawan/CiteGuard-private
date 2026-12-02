@@ -295,7 +295,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty) |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
 | `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
-| `SEMANTIC_SCHOLAR_API_KEY`, `OPENALEX_MAILTO` | External scholarly APIs (optional) |
+| `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
 The compose file in the TDD ships development defaults for most of these. Replace every one of them before any non-local deployment.
 

@@ -20,6 +20,7 @@ async def test_unauthenticated_call_is_rejected() -> None:
 
 async def test_authenticated_tools_list_succeeds() -> None:
     async with asgi_server(build_server(TOKEN)) as served, served.client(auth=TOKEN) as client:
-        assert await client.list_tools() == []
+        names = {tool.name for tool in await client.list_tools()}
+        assert names == {"lookup_paper_by_identifier", "search_candidate_citations"}
         assert client.server_info is not None
         assert (client.server_info.name, client.server_info.version) == (NAME, __version__)
