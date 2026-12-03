@@ -1,4 +1,4 @@
-"""Read-only access to `papers` and `paper_chunks` (TDD §4.2, §5.0).
+"""Read-only access to `projects`, `papers` and `paper_chunks` (TDD §4.2, §5.0).
 
 Every connection runs with `default_transaction_read_only=on`, so this server
 cannot change the corpus even through a bug: writes belong to the ingest worker.
@@ -88,6 +88,14 @@ class ChunkRow:
     page_number: int
     chunk_index: int
     content: str
+
+
+@dataclass(frozen=True)
+class ChunkSource:
+    paper_id: uuid.UUID
+    cite_key: str
+    doc_sha256: str
+    page_number: int
 
 
 def pg_dsn(url: str) -> str:
@@ -197,6 +205,39 @@ class CorpusStore:
             "SELECT max(page_number) FROM paper_chunks WHERE paper_id = $1", paper_id
         )
         return int(value or 0)
+
+    async def workspace(self, project_id: uuid.UUID) -> str | None:
+        """The project's LightRAG workspace, which also scopes its typed Neo4j nodes."""
+        value = await (await self.pool()).fetchval(
+            "SELECT lightrag_workspace FROM projects WHERE id = $1", project_id
+        )
+        return str(value) if value is not None else None
+
+    async def chunk_sources(
+        self, project_id: uuid.UUID, contents: Sequence[str]
+    ) -> dict[str, ChunkSource]:
+        """Where each of these chunk texts comes from in the project's papers.
+
+        LightRAG's chunks are the papers' `paper_chunks.content`, word for word (TDD
+        §5.1), so a chunk it retrieves is found again by its text.
+        """
+        if not contents:
+            return {}
+        rows = await (await self.pool()).fetch(
+            "SELECT DISTINCT ON (c.content) c.content, p.id AS paper_id, p.cite_key, "
+            "p.doc_sha256, c.page_number "
+            "FROM paper_chunks c JOIN papers p ON p.id = c.paper_id "
+            "WHERE p.project_id = $1 AND c.content = ANY($2::text[]) "
+            "ORDER BY c.content, p.id, c.chunk_index",
+            project_id,
+            list(contents),
+        )
+        return {
+            row["content"]: ChunkSource(
+                row["paper_id"], row["cite_key"], row["doc_sha256"], row["page_number"]
+            )
+            for row in rows
+        }
 
 
 def _collapse(text: str) -> str:

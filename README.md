@@ -139,10 +139,9 @@ External capabilities live in three standalone [FastMCP](https://github.com/jlow
 **`corpus-rag-mcp`** (port 8002) searches the indexed papers.
 
 - `search_paper_chunks` fuses BM25 and dense embeddings with Reciprocal Rank Fusion over one cited paper. Lexical matching matters here because claims often hinge on exact metrics and p-values.
+- `query_lightrag_graph` queries LightRAG and the typed Neo4j graph across all the project's papers: the results papers report, conflicting numbers between papers, and which paper cites which.
 - `get_page_window` returns neighbouring pages for claims that span a page break or a table, and `get_paper_index_status` says whether a paper is indexed.
 - Every call is scoped by project and the database connection is read-only.
-- `query_lightrag_graph` queries LightRAG over Neo4j for multi-hop lineage and contradictions.
-- `get_page_window` fetches neighbouring pages when a claim spans a table or page break.
 - `get_paper_index_status` reports whether a paper is indexed, processing or missing.
 
 **`academic-search-mcp`** (port 8003) wraps OpenAlex, Semantic Scholar and arXiv with rate limiting and caching.
@@ -307,7 +306,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
 | `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_DATABASE`, `NEO4J_URI`, `NEO4J_USERNAME` | LightRAG's and the knowledge graph's connections in the ingest worker and `corpus-rag-mcp`, where `POSTGRES_PASSWORD` is the `citeguard_lightrag` role's (set by Compose; a host-run worker defaults to the development services on `127.0.0.1`; `POSTGRES_PASSWORD` and `NEO4J_PASSWORD` are required when `ENVIRONMENT=production`) |
-| `LIGHTRAG_WORKING_DIR` | LightRAG's state directory in the ingest worker (optional; default `/tmp/citeguard-lightrag`; need not persist) |
+| `LIGHTRAG_WORKING_DIR` | LightRAG's state directory in the ingest worker and `corpus-rag-mcp` (optional; default `/tmp/citeguard-lightrag`; need not persist) |
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
 The compose file in the TDD ships development defaults for most of these. Replace every one of them before any non-local deployment.

@@ -21,12 +21,16 @@ COPY contracts/citeguard_contracts contracts/citeguard_contracts
 COPY mcp-servers/mcp-common/citeguard_mcp mcp-servers/mcp-common/citeguard_mcp
 COPY mcp-servers/corpus-rag-mcp/corpus_rag_mcp mcp-servers/corpus-rag-mcp/corpus_rag_mcp
 RUN uv sync --frozen --no-dev --no-editable --package corpus-rag-mcp
+# The tiktoken encoding LightRAG counts tokens with (o200k, via gpt-4o-mini), baked
+# in so that nothing is downloaded at run time (as in the ingest worker's image).
+RUN /app/.venv/bin/lightrag-download-cache --cache-dir /app/tiktoken-cache --models gpt-4o-mini
 
 FROM python:3.12-slim AS runtime
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+COPY --from=builder /app/tiktoken-cache /app/tiktoken-cache
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 TIKTOKEN_CACHE_DIR=/app/tiktoken-cache
 USER app
 EXPOSE 8002
 # GET /health needs no token. The slim image has no curl, so Python asks.
