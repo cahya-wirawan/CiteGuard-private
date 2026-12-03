@@ -252,6 +252,8 @@ corepack pnpm typecheck     # type-check
 corepack pnpm dev           # development server on http://localhost:5173
 ```
 
+The PDF parser Docling (with a CPU build of PyTorch, about 1.8 GB installed) is in the backend's `ingest` extra, which `uv sync --all-packages` leaves out. To work on ingestion, install it with `uv sync --all-packages --extra ingest`; the Docling tests then run too, and `uv run python -m app.ingest.check paper.pdf` shows how a PDF is parsed, cleaned of hidden text and chunked. A later plain `uv sync --all-packages` removes the extra again.
+
 `corepack` runs the pnpm version pinned in `frontend/package.json`. After `corepack enable pnpm`, plain `pnpm` works too. More detail is in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup).
 
 ## Running it
@@ -294,6 +296,8 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `RABBITMQ_URL` | The broker the API publishes to (optional on the host; defaults to the development broker on `127.0.0.1:15673`; required when `ENVIRONMENT=production`) |
 | `PAPER_STORAGE_DIR` | Where the API stores uploaded reference PDFs (optional; default `/data/papers`, the `paper_storage` volume in Compose) |
 | `PAPER_MAX_MB` | The largest reference PDF accepted, in megabytes (optional; default 50) |
+| `HIDDEN_TEXT_FILTER` | The ingest worker removes PDF text a reader cannot see (optional; default `true`; `false` only for the `unsanitized` ablation corpus) |
+| `HIDDEN_TEXT_MIN_FONT_PT`, `HIDDEN_TEXT_COLOR_TOLERANCE` | Thresholds of that check: smallest visible font size in points, and how close (per RGB channel, 0 to 1) a text colour may be to its background before it counts as hidden (optional; defaults 2.0 and 0.1) |
 | `DATABASE_URL` | The database that the migrations and the database tests connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth |
 | `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |

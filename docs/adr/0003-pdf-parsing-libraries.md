@@ -74,11 +74,11 @@ The group accepted the proposal: Docling and pdfplumber.
 
 The proposal listed these as checks before accepting. The group decided without them, so they are now part of the tasks named:
 
-- [ ] Run Docling on three corpus papers and check that table cells with numbers are extracted correctly and carry page numbers (W2-02).
-- [ ] Build one PDF per hidden-text technique (white text, tiny font, invisible render mode, zero opacity, text outside the visible page) and record which ones pdfplumber detects (W2-02 for zero-size and white text, W3-10 for the rest). A technique pdfplumber cannot see triggers point 5 of the decision.
-- [ ] Measure ingestion time for one paper with both parsers (W2-02).
-- [ ] Decide whether Docling's model files are baked into the ingest image or downloaded on first use (W2-02).
-- [ ] Confirm the pypdfium2 licence, only if point 5 is triggered.
+- [ ] Run Docling on three corpus papers and check that table cells with numbers are extracted correctly and carry page numbers (W2-02). *W2-02: done on stand-ins, since the corpus is not chosen yet (W1-15, P-06): on the generated test PDF and on three public arXiv papers (1706.03762v7, 1810.04805v2, 2106.09685v2; 4, 8 and 18 tables found), table cells with numbers come out row by row with their page (for example Table 2 of 1706.03762v7, BLEU 28.4, on page 8). Repeat on three corpus papers once they are chosen.*
+- [x] Build one PDF per hidden-text technique (white text, tiny font, invisible render mode, zero opacity, text outside the visible page) and record which ones pdfplumber detects (W2-02 for zero-size and white text, W3-10 for the rest). A technique pdfplumber cannot see triggers point 5 of the decision. *W2-02: the test PDF in `backend/tests/test_ingest.py` has white text (a whole line and a run inside a line), zero-size text, 0.5 pt text and text beyond the page edge; pdfplumber detects all four, and none of it reaches a chunk, with Docling or with the CI stand-in. White text on a dark filled rectangle stays visible. Invisible render mode and zero opacity remain for W3-10. On the three arXiv papers the check flags 34, 70 and 10 words, all in figures that Docling turns into pictures, so no text was removed.*
+- [x] Measure ingestion time for one paper with both parsers (W2-02). *Ingest image, 8-core machine: Docling 37 s, 37 s and 80 s for the three arXiv papers (15, 16, 26 pages); the pdfplumber check 3 s, 2 s and 25 s (pdfminer parsing vector-heavy figures). Docling and its models load once, in about 6 s, when the worker starts. Embedding time depends on the LiteLLM server; `python -m app.ingest.check paper.pdf --embed` measures it.*
+- [x] Decide whether Docling's model files are baked into the ingest image or downloaded on first use (W2-02). *Baked in: the layout and table-structure models (about 670 MB) are downloaded at build time into `/app/docling-models`, with `DOCLING_ARTIFACTS_PATH` and `HF_HUB_OFFLINE=1`, so the worker needs no network for models and a rebuild pins them with the code (TDD §11.2). OCR is off, so its models are not included.*
+- [ ] Confirm the pypdfium2 licence, only if point 5 is triggered. *Not triggered by W2-02. (Docling already depends on pypdfium2, which is BSD-3-Clause and Apache-2.0.)*
 
 ## Changes made on acceptance
 
