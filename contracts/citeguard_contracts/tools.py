@@ -12,6 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Sha256 = Annotated[str, Field(min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")]
 
+# The request header that binds an MCP connection to one project. The audit
+# worker sends the run's project in it; a server that sees it refuses a tool
+# call whose `project_id` argument (written by an agent) names another project.
+PROJECT_HEADER = "X-CiteGuard-Project-Id"
+
 
 class _Result(BaseModel):
     model_config = ConfigDict(extra="forbid")

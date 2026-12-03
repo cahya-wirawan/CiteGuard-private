@@ -43,6 +43,10 @@ UNGROUNDED: Final = "UNGROUNDED"
 
 # Session state keys.
 TASK: Final = "claim_task"
+# The run's scope, read by the MCP header provider (app.agents.mcp). The
+# claim_extractor session holds these two keys as well.
+PROJECT_ID: Final = "project_id"
+ABLATION_PROFILE: Final = "ablation_profile"
 FINGERPRINT: Final = "claim_fingerprint"
 VERDICT: Final = "verdict"
 PATCH: Final = "patch"
@@ -89,7 +93,11 @@ class ClaimTask(_Model):
 
 def initial_state(task: ClaimTask) -> dict[str, Any]:
     """The session state to start a claim's workflow with."""
-    return {TASK: task.model_dump(mode="json")}
+    return {
+        TASK: task.model_dump(mode="json"),
+        PROJECT_ID: str(task.project_id),
+        ABLATION_PROFILE: task.ablation_profile.value,
+    }
 
 
 class SanitizedChunk(_Model):
