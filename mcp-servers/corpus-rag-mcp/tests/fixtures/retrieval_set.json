@@ -1,0 +1,81 @@
+{
+  "_comment": "Fictional papers and queries for the W2-04 retrieval test. Every name, dataset and number is invented. Chunks are as the ingest worker stores them (page from 1, chunk_index from 0). Queries are thesis-style paraphrases with exact numbers; gold_page and gold_quote follow docs/EVALUATION.md (Recall@5: a top-5 chunk on gold_page that contains gold_quote).",
+  "papers": [
+    {
+      "cite_key": "lindqvist2025",
+      "doc_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "title": "Sparse Retrieval Adapters for Reading Comprehension",
+      "chunks": [
+        [1, "Sparse Retrieval Adapters for Reading Comprehension\nWe introduce sparse retrieval adapters (SRA), small modules inserted between the encoder layers of a reader model that learn which retrieved passages to attend to. On three reading comprehension benchmarks SRA improves exact match over a dense-retrieval baseline while adding fewer than 2% parameters."],
+        [1, "Introduction\nReading comprehension systems that consult retrieved passages often fail when the passage that contains the answer ranks low. Earlier work addressed this with larger retrievers or re-rankers. We take a cheaper route: the reader itself learns to weight passages. Our contributions are an adapter architecture, a training objective that couples retrieval and reading, and an analysis of when the adapter helps."],
+        [2, "Related work\nRetrieval-augmented readers were popularised by fusion-in-decoder models, which encode each passage separately and fuse them in the decoder. Adapter methods insert small trainable layers into a frozen backbone. Sparse attention over passages has been studied for long documents but rarely combined with adapters."],
+        [2, "Our method differs from re-ranking because the adapter is trained end to end with the reader and needs no separate relevance labels. It differs from fusion-in-decoder because passages that the adapter scores low are dropped before the decoder, which reduces decoding cost."],
+        [3, "Method\nEach adapter has a down-projection to 64 dimensions, a gating unit and an up-projection. The gate produces one weight per retrieved passage, and passages whose weight falls below a threshold of 0.15 are masked from the following layers. Adapters are placed after every second encoder layer."],
+        [3, "Training objective\nWe minimise the reader's answer loss plus a sparsity penalty on the passage gates, weighted by lambda = 0.02. Without the penalty the gates stay close to uniform and no passage is dropped. The retriever is frozen; only adapters and the reader's output layer are trained."],
+        [4, "Experimental setup\nWe evaluate on ReadSet, QuillQA and Harbor-RC. ReadSet has 41,200 training questions and 3,900 test questions; QuillQA has 18,750 training and 2,100 test questions; Harbor-RC has 9,300 training and 1,450 test questions. For each question the frozen retriever returns 20 passages."],
+        [4, "Backbones are Tern-base (220M parameters) and Tern-large (770M parameters). The dense-retrieval baseline uses the same backbone and passages but no adapters. We report exact match (EM) and token-level F1 on the test sets, averaged over three seeds."],
+        [5, "Hyperparameters\nTern-base is trained with a learning rate of 3e-5, batch size 32 and 4 epochs; Tern-large with a learning rate of 1e-5, batch size 16 and 3 epochs. Adapter weights use a learning rate of 5e-4 in both cases. Warm-up covers the first 6% of steps, followed by linear decay."],
+        [5, "All runs use AdamW with weight decay 0.01 and gradient clipping at 1.0. Training Tern-large with adapters on ReadSet takes 11.5 hours on four accelerators; the baseline takes 10.8 hours."],
+        [6, "Main results\nTable 2: Exact match and F1 on the test sets (mean of three seeds).\nModel | ReadSet EM | ReadSet F1 | QuillQA EM | QuillQA F1\nTern-base baseline | 71.9 | 79.6 | 63.4 | 70.2\nTern-base + SRA | 74.6 | 81.8 | 65.1 | 71.7\nTern-large baseline | 78.3 | 85.0 | 69.8 | 76.5\nTern-large + SRA | 81.4 | 87.3 | 72.2 | 78.9"],
+        [6, "Table 3: Exact match and F1 on Harbor-RC (mean of three seeds).\nModel | Harbor-RC EM | Harbor-RC F1\nTern-base baseline | 58.2 | 66.7\nTern-base + SRA | 61.0 | 68.9\nTern-large baseline | 64.5 | 72.8\nTern-large + SRA | 66.3 | 74.1"],
+        [6, "SRA improves exact match on every benchmark and for both backbones. The largest gain is on ReadSet with Tern-large, 3.1 points EM, and the smallest on QuillQA with Tern-base, 1.7 points EM. Improvements over three seeds are significant on ReadSet and Harbor-RC (paired bootstrap, p < 0.01) and on QuillQA (p = 0.03)."],
+        [7, "Ablations\nTable 4: Ablations with Tern-base on ReadSet (EM).\nVariant | EM\nFull SRA | 74.6\nNo sparsity penalty | 72.4\nGate threshold 0.05 | 73.8\nGate threshold 0.30 | 73.1\nAdapters in every layer | 74.2\nAdapter dimension 16 | 73.0\nAdapter dimension 256 | 74.7"],
+        [7, "Removing the sparsity penalty costs 2.2 points EM, more than any other change, which shows that dropping passages is where most of the gain comes from. A larger adapter dimension of 256 matches the full model at four times the adapter parameters, so we keep 64."],
+        [7, "Placing adapters after every layer instead of every second layer does not help (74.2 versus 74.6 EM) and increases training time by 18%."],
+        [8, "Analysis: number of passages\nWith 10 retrieved passages instead of 20, the gain of SRA over the baseline shrinks from 2.7 to 1.2 points EM for Tern-base on ReadSet. With 40 passages it grows to 3.4 points, because more distractors can be dropped. On average the gate keeps 6.3 of 20 passages."],
+        [8, "Analysis: answer position\nWhen the answer-bearing passage is ranked first by the retriever, SRA and the baseline perform alike (88.1 versus 87.9 EM). When it is ranked between 11 and 20, SRA reaches 52.6 EM against 41.3 for the baseline, an improvement of 11.3 points."],
+        [8, "These results suggest the adapter mainly helps when the retriever ranks the right passage low, which is the failure case that motivated the method."],
+        [9, "Efficiency\nBecause dropped passages skip the decoder, SRA decodes 1.9 times faster than the baseline with Tern-large and 20 passages, and peak memory falls from 21.4 GB to 14.8 GB. The adapters add 4.1M parameters to Tern-base and 9.6M to Tern-large."],
+        [9, "Error analysis\nWe annotated 200 errors of Tern-large + SRA on ReadSet. In 38% the gate dropped the answer-bearing passage, in 27% the answer was in a kept passage but extracted incorrectly, in 21% the question was ambiguous, and in 14% the gold answer was wrong."],
+        [10, "Limitations\nThe threshold of the gate is fixed during training. A learned threshold could adapt to questions whose answers span several passages, which currently account for most dropped-answer errors. We also evaluated English benchmarks only."],
+        [10, "Conclusion\nSparse retrieval adapters let a reader drop distracting passages and improve exact match by 1.7 to 3.1 points across three benchmarks while decoding faster. Code and trained adapters will be released."]
+      ]
+    },
+    {
+      "cite_key": "okafor2024",
+      "doc_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "title": "Calibrated Readers for Open-Domain Question Answering",
+      "chunks": [
+        [1, "Calibrated Readers for Open-Domain Question Answering\nWe study calibration of retrieval-augmented readers. On ReadSet, Tern-large reaches 81.4 EM after temperature scaling, and expected calibration error drops from 0.142 to 0.038."],
+        [2, "Temperature scaling uses a single temperature of 1.7 fitted on 2,000 held-out questions. A learning rate of 3e-5 is used for fine-tuning all readers."],
+        [3, "Table 1: Calibration on ReadSet.\nModel | EM | ECE\nTern-base | 71.9 | 0.121\nTern-large | 81.4 | 0.038"]
+      ]
+    }
+  ],
+  "other_project_papers": [
+    {
+      "cite_key": "lindqvist2025",
+      "doc_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "title": "A paper with the same cite key in another project",
+      "chunks": [
+        [1, "Tern-large with sparse retrieval adapters reaches 81.4 EM on ReadSet with a learning rate of 3e-5 and a gate threshold of 0.15."]
+      ]
+    }
+  ],
+  "queries": [
+    {"query": "With sparse retrieval adapters, Tern-large reaches 81.4 EM on ReadSet.", "gold_page": 6, "gold_quote": "Tern-large + SRA | 81.4 | 87.3"},
+    {"query": "The Tern-base baseline obtains an F1 of 79.6 on ReadSet.", "gold_page": 6, "gold_quote": "Tern-base baseline | 71.9 | 79.6"},
+    {"query": "On QuillQA, adding SRA to Tern-base gives 65.1 EM.", "gold_page": 6, "gold_quote": "Tern-base + SRA | 74.6 | 81.8 | 65.1"},
+    {"query": "Tern-large with SRA scores 66.3 EM on Harbor-RC.", "gold_page": 6, "gold_quote": "Tern-large + SRA | 66.3 | 74.1"},
+    {"query": "The Harbor-RC F1 of the Tern-base baseline is 66.7.", "gold_page": 6, "gold_quote": "Tern-base baseline | 58.2 | 66.7"},
+    {"query": "Tern-base was fine-tuned with a learning rate of 3e-5 and a batch size of 32.", "gold_page": 5, "gold_quote": "learning rate of 3e-5, batch size 32 and 4 epochs"},
+    {"query": "Adapter weights were trained with a learning rate of 5e-4.", "gold_page": 5, "gold_quote": "Adapter weights use a learning rate of 5e-4"},
+    {"query": "The sparsity penalty on the passage gates is weighted by 0.02.", "gold_page": 3, "gold_quote": "weighted by lambda = 0.02"},
+    {"query": "Passages whose gate weight is below 0.15 are masked out.", "gold_page": 3, "gold_quote": "a threshold of 0.15 are masked"},
+    {"query": "Dropping the sparsity penalty lowers EM to 72.4.", "gold_page": 7, "gold_quote": "No sparsity penalty | 72.4"},
+    {"query": "An adapter dimension of 16 yields 73.0 EM on ReadSet.", "gold_page": 7, "gold_quote": "Adapter dimension 16 | 73.0"},
+    {"query": "Adapters in every layer make training 18% slower.", "gold_page": 7, "gold_quote": "increases training time by 18%"},
+    {"query": "With 40 retrieved passages the gain of SRA grows to 3.4 EM points.", "gold_page": 8, "gold_quote": "With 40 passages it grows to 3.4 points"},
+    {"query": "On average the gate keeps 6.3 of the 20 passages.", "gold_page": 8, "gold_quote": "the gate keeps 6.3 of 20 passages"},
+    {"query": "When the answer passage ranks 11 to 20, SRA reaches 52.6 EM versus 41.3 for the baseline.", "gold_page": 8, "gold_quote": "SRA reaches 52.6 EM against 41.3 for the baseline"},
+    {"query": "SRA cuts peak memory from 21.4 GB to 14.8 GB.", "gold_page": 9, "gold_quote": "peak memory falls from 21.4 GB to 14.8 GB"},
+    {"query": "The adapters add 9.6M parameters to Tern-large.", "gold_page": 9, "gold_quote": "9.6M to Tern-large"},
+    {"query": "In 38% of the analysed errors the gate dropped the passage containing the answer.", "gold_page": 9, "gold_quote": "In 38% the gate dropped the answer-bearing passage"},
+    {"query": "ReadSet contains 41,200 training questions.", "gold_page": 4, "gold_quote": "ReadSet has 41,200 training questions"},
+    {"query": "Harbor-RC has 1,450 test questions.", "gold_page": 4, "gold_quote": "9,300 training and 1,450 test questions"},
+    {"query": "The QuillQA improvement is significant with p = 0.03.", "gold_page": 6, "gold_quote": "on QuillQA (p = 0.03)"},
+    {"query": "Training Tern-large with adapters on ReadSet takes 11.5 hours.", "gold_page": 5, "gold_quote": "takes 11.5 hours on four accelerators"},
+    {"query": "SRA decodes 1.9 times faster than the baseline.", "gold_page": 9, "gold_quote": "SRA decodes 1.9 times faster"},
+    {"query": "Tern-large is trained for 3 epochs with batch size 16 and learning rate 1e-5.", "gold_page": 5, "gold_quote": "learning rate of 1e-5, batch size 16 and 3 epochs"}
+  ]
+}
