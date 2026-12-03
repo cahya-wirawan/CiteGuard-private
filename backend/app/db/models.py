@@ -249,6 +249,26 @@ class VerifiedClaimCache(UUIDv7TimestampMixin, Base):
     )
 
 
+class ExtractionCache(UUIDv7TimestampMixin, Base):
+    """The claims `claim_extractor` found in one version of a chapter (W2-13),
+    keyed by the hash of what the extractor reads and of the extractor itself
+    (`app.audit.extraction_cache`). Only the latest entry per chapter and
+    section is kept."""
+
+    __tablename__ = "extraction_cache"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "cache_key", name="uq_extraction_cache_project_id_cache_key"
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    cache_key: Mapped[str] = mapped_column(Text)
+    file_path: Mapped[str] = mapped_column(Text)
+    section_heading: Mapped[str | None] = mapped_column(Text)
+    extraction: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class AuthorMemory(UUIDv7TimestampMixin, Base):
     __tablename__ = "author_memories"
     __table_args__ = (

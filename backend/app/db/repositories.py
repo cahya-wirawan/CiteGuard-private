@@ -4,15 +4,15 @@ A repository wraps an `AsyncSession` and flushes but never commits (see
 `app.db.session`). Methods are added when a task needs them; the ones here are
 those the implementation plan already names: login lookups (W1-09), the
 ownership check (W1-10), ingestion status (W2-02), the claim cache (W2-06),
-audit run state (W2-11), the report (W2-12), patch review (W3-04) and author
-memories (W3-05).
+audit run state (W2-11), the report (W2-12), the extraction cache (W2-13),
+patch review (W3-04) and author memories (W3-05).
 """
 
 import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Float, func, select, update
+from sqlalchemy import Float, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,7 @@ from app.db.models import (
     AuditRun,
     AuthorMemory,
     ClaimAudit,
+    ExtractionCache,
     IngestStatus,
     MemoryType,
     Paper,
@@ -298,6 +299,49 @@ class VerifiedClaimCacheRepository(Repository[VerifiedClaimCache]):
         )
         assert entry is not None
         return entry
+
+
+class ExtractionCacheRepository(Repository[ExtractionCache]):
+    model = ExtractionCache
+
+    async def lookup(self, project_id: uuid.UUID, cache_key: str) -> ExtractionCache | None:
+        return await self.session.scalar(
+            select(ExtractionCache).where(
+                ExtractionCache.project_id == project_id, ExtractionCache.cache_key == cache_key
+            )
+        )
+
+    async def store(
+        self,
+        project_id: uuid.UUID,
+        cache_key: str,
+        file_path: str,
+        section_heading: str | None,
+        extraction: dict[str, Any],
+    ) -> None:
+        """Insert or replace the entry, and delete the chapter's older entries
+        (same file and section under another key): they can no longer match."""
+        await self.session.execute(
+            delete(ExtractionCache).where(
+                ExtractionCache.project_id == project_id,
+                ExtractionCache.file_path == file_path,
+                ExtractionCache.section_heading.is_not_distinct_from(section_heading),
+                ExtractionCache.cache_key != cache_key,
+            )
+        )
+        statement = insert(ExtractionCache).values(
+            project_id=project_id,
+            cache_key=cache_key,
+            file_path=file_path,
+            section_heading=section_heading,
+            extraction=extraction,
+        )
+        await self.session.execute(
+            statement.on_conflict_do_update(
+                constraint="uq_extraction_cache_project_id_cache_key",
+                set_={"extraction": statement.excluded.extraction},
+            )
+        )
 
 
 class AuthorMemoryRepository(Repository[AuthorMemory]):

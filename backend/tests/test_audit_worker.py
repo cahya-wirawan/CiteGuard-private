@@ -139,7 +139,7 @@ def contradicted(task: ClaimTask) -> ClaimResult:
 
 
 def not_found(task: ClaimTask) -> ClaimResult:
-    """The paper is not indexed: never cached, a citation-only patch."""
+    """The paper is not indexed: a citation-only patch."""
     patch = PatchContract(file_path=None, line_start=task.claim.line_start,
                           line_end=task.claim.line_end, candidate_citations=[CANDIDATE],
                           rationale="Cite an indexed paper instead.")  # fmt: skip

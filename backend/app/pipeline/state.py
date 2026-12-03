@@ -99,8 +99,8 @@ class ClaimTask(_Model):
     claim: ExtractedClaim
     doc_sha256: Sha256 | None = Field(
         ...,
-        description="Hash of the cited paper in this project; None when the paper "
-        "is not in the corpus, in which case the claim is never cached",
+        description="Hash of the cited paper in this project; None while the paper "
+        "is not indexed, in which case the claim is cached under an empty hash",
     )
     ablation_profile: AblationProfile = AblationProfile.FULL
     file_path: str | None = Field(
@@ -113,10 +113,11 @@ class ClaimTask(_Model):
     def cite_key(self) -> str:
         return self.claim.cite_key
 
-    def fingerprint(self) -> str | None:
-        if self.doc_sha256 is None:
-            return None
-        return claim_fingerprint(self.claim.claim_text, self.cite_key, self.doc_sha256)
+    def fingerprint(self) -> str:
+        """The claim cache key. A claim whose paper is not indexed is keyed with
+        an empty document hash: its verdict (no evidence, so `NOT_FOUND`) is
+        cached too, and the key changes once the paper is indexed."""
+        return claim_fingerprint(self.claim.claim_text, self.cite_key, self.doc_sha256 or "")
 
 
 def initial_state(task: ClaimTask) -> dict[str, Any]:

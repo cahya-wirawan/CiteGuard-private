@@ -53,7 +53,6 @@ from app.audit.pipeline import ClaimRunError, cited_paper_hash
 from app.db import models
 from app.db.base import generate_uuidv7
 from app.db.repositories import AuditRunRepository
-from app.pipeline.fingerprint import claim_fingerprint
 from app.pipeline.state import ClaimResult, ClaimTask
 
 logger = logging.getLogger(__name__)
@@ -105,9 +104,8 @@ def safe_error(error: BaseException) -> str:
 
 
 def stored_fingerprint(task: ClaimTask, result: ClaimResult) -> str:
-    """`claim_audits.claim_fingerprint`: the cache key, or, for a claim whose
-    paper is not indexed (never cached), the key with an empty document hash."""
-    return result.claim_fingerprint or claim_fingerprint(task.claim.claim_text, task.cite_key, "")
+    """`claim_audits.claim_fingerprint`: the cache key."""
+    return result.claim_fingerprint or task.fingerprint()
 
 
 class ChapterAuditor:

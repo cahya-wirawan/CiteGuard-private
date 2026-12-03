@@ -31,15 +31,26 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from app.agents.claim_extractor import ExtractionRequest, GroundedClaims
 from app.agents.mcp import McpEndpoint, tool_result
 from app.agents.models import litellm_model
 from app.audit.__main__ import Outcome, parse_args, render, run, select_claim
 from app.audit.__main__ import main as audit_main
 from app.audit.chapter import ChapterAuditor
 from app.audit.chapter import Outcome as RunOutcome
+from app.audit.extraction_cache import (
+    CachedExtractor,
+    ChapterSnapshot,
+    LatexChapterReader,
+    MemoryExtractionCache,
+    SqlExtractionCache,
+    extraction_key,
+    extractor_version,
+)
 from app.audit.pipeline import AgentConfig, ClaimExtraction, ClaimPipeline, cited_paper_hash
 from app.audit.settings import AuditSettings
 from app.db.models import AuditRun, Paper, PaperChunk, Project, User, VerifiedClaimCache
+from app.db.models import ExtractionCache as ExtractionCacheRow
 from app.db.repositories import AuditRunRepository, ClaimAuditRepository, RevisionPatchRepository
 from app.pipeline.cache import MemoryClaimCache, SqlClaimCache
 from app.workers.audit_worker import Pipelines
@@ -49,6 +60,8 @@ from citeguard_contracts import (
     CandidateCitation,
     ExternalPaperRecord,
     ExtractedClaim,
+    ExtractedClaimBatch,
+    RawSegment,
 )
 from citeguard_mcp.server import create_server
 from corpus_rag_mcp.embeddings import DIMENSIONS
@@ -332,12 +345,13 @@ async def test_one_claim_end_to_end_then_from_the_cache(world: World) -> None:
     (row,) = await world.cache_rows()
     assert row.project_id == world.project and row.doc_sha256 == DOC
 
-    # The same claim again: only the extractor runs; the verdict comes from the cache.
-    fast = scripted(FAST, extraction(world))
+    # The same claim again: no model call. The claims come from the extraction
+    # cache, the verdict from the claim cache.
+    fast = scripted(FAST, [])
     strong = scripted(STRONG, [])
     code, out, err = await audit(world, fast, strong, "--cite-key", KEY, "--json")
     assert (code, err) == (0, "")
-    assert fast.steps == [] and strong.calls == 0
+    assert fast.calls == 0 and strong.calls == 0
     result = json.loads(out)["result"]
     assert result["cache_hit"] is True and result["verdict"]["status"] == "SUPPORTED"
     assert result["verdict"]["exact_source_quote"] == PASSAGE
@@ -606,44 +620,67 @@ async def chapter_run(world: World) -> uuid.UUID:
 
 
 async def audit_chapter(
-    world: World, fast: ScriptedLlm, strong: ScriptedLlm
+    world: World,
+    fast: ScriptedLlm,
+    strong: ScriptedLlm,
+    profile: AblationProfile = AblationProfile.FULL,
+    expect: RunOutcome = RunOutcome.COMPLETED,
 ) -> tuple[uuid.UUID, Recorder]:
+    """One run as the audit worker assembles it, with both caches in PostgreSQL."""
     config = world.config(fast, strong)
-    extraction = ClaimExtraction(config)
+    extraction = ClaimExtraction(config, cache=SqlExtractionCache(world.sessions))
     pipelines = Pipelines(config, SqlClaimCache(world.sessions))
     recorder = Recorder()
     run_id = await chapter_run(world)
     request = AuditChapterRequested(audit_run_id=run_id, project_id=world.project,
-                                    file_path=CHAPTER, requested_at=datetime.now(UTC))  # fmt: skip
+                                    file_path=CHAPTER, ablation_profile=profile,
+                                    requested_at=datetime.now(UTC))  # fmt: skip
     try:
         auditor = ChapterAuditor(world.sessions, extraction, pipelines, recorder, concurrency=3)
-        assert await auditor.audit(request) is RunOutcome.COMPLETED
+        assert await auditor.audit(request) is expect
     finally:
         await extraction.close()
         await pipelines.close()
     return run_id, recorder
 
 
-async def test_a_whole_chapter_through_the_worker_with_the_real_agents(world: World) -> None:
+def novak_patch(rationale: str = "Cite an indexed source for the table values.") -> list[Step]:
+    return [
+        call("search_candidate_citations", claim_text="Tables may report 91.8 instead."),
+        say({"rationale": rationale, "recommended_citations": [CANDIDATE.doi]}),
+    ]
+
+
+def cold_models(world: World) -> tuple[RoutedLlm, RoutedLlm]:
+    """The models of a run with nothing cached: 8 fast and 6 strong calls."""
     fast = RoutedLlm(steps=chapter_extraction(world), stands_in_for=FAST,
                      scripts={KEY: retrieval(world), OKAFOR: empty_retrieval(world, OKAFOR),
                               NOVAK: empty_retrieval(world, NOVAK)})  # fmt: skip
-    novak_patch = [
-        call("search_candidate_citations", claim_text="Tables may report 91.8 instead."),
-        say({"rationale": "Cite an indexed source for the table values.",
-             "recommended_citations": [CANDIDATE.doi]}),
-    ]  # fmt: skip
     strong = RoutedLlm(stands_in_for=STRONG, scripts={
         KEY: [verdict(world, "SUPPORTED")],
         OKAFOR: [not_found_verdict(OKAFOR),
                  say({"rationale": "Nothing to propose.", "recommended_citations": []})],
-        NOVAK: [not_found_verdict(NOVAK), *novak_patch],
+        NOVAK: [not_found_verdict(NOVAK), *novak_patch()],
     })  # fmt: skip
+    return fast, strong
+
+
+def uncalled() -> tuple[RoutedLlm, RoutedLlm]:
+    """Models that fail the run if they are asked anything."""
+    return RoutedLlm(stands_in_for=FAST), RoutedLlm(stands_in_for=STRONG)
+
+
+def all_used(*models: RoutedLlm) -> bool:
+    return all(m.steps == [] and all(s == [] for s in m.scripts.values()) for m in models)
+
+
+async def test_a_whole_chapter_through_the_worker_with_the_real_agents(world: World) -> None:
+    fast, strong = cold_models(world)
 
     run_id, recorder = await audit_chapter(world, fast, strong)
 
-    assert fast.steps == [] and all(s == [] for s in fast.scripts.values())
-    assert all(s == [] for s in strong.scripts.values())
+    assert all_used(fast, strong)
+    assert (fast.calls, strong.calls) == (8, 6)
     async with world.sessions() as session:
         run = await AuditRunRepository(session).get(run_id)
         claims = await ClaimAuditRepository(session).list_for_run(run_id)
@@ -661,22 +698,219 @@ async def test_a_whole_chapter_through_the_worker_with_the_real_agents(world: Wo
     assert types.count("VERDICT_READY") == 3 and types.count("PATCH_READY") == 1
     assert [e.seq for e in recorder.events] == list(range(len(types)))
 
-    # Again, unchanged: the supported claim comes from the cache; the two claims
-    # without an indexed paper are never cached and run again.
+
+# --- the caches (W2-13) -----------------------------------------------------------
+#
+# "Done when" of W2-13: a second run of an unchanged chapter makes zero model
+# calls (`test_an_unchanged_chapter_makes_no_model_call`); editing one sentence
+# re-audits only that claim (`test_editing_one_sentence_re_audits_only_that_claim`).
+# The model calls are counted on the scripted models: a cold run of the chapter
+# makes 8 fast calls (extractor 2, retriever 2 per claim) and 6 strong calls
+# (judge 1 per claim, patcher 2 and 3 for the two NOT_FOUND claims).
+
+NEW_DOC = "ef" * 32
+
+
+async def claim_rows(world: World, run_id: uuid.UUID) -> list[Any]:
+    async with world.sessions() as session:
+        return list(await ClaimAuditRepository(session).list_for_run(run_id))
+
+
+async def patch_rows(world: World, run_id: uuid.UUID) -> list[Any]:
+    async with world.sessions() as session:
+        return list(await RevisionPatchRepository(session).list_for_run(run_id))
+
+
+def verdict_view(row: Any) -> tuple[Any, ...]:
+    """A stored claim without what differs between runs (its IDs, the cache flag)."""
+    payload = {k: v for k, v in row.verdict_payload.items() if k != "claim_id"}
+    return (row.line_start, row.line_end, row.cite_key, row.claim_text, row.claim_fingerprint,
+            row.status, row.exact_source_quote, row.page_number, row.numeric_mismatch,
+            row.confidence, payload)  # fmt: skip
+
+
+async def extraction_rows(world: World) -> list[ExtractionCacheRow]:
+    async with world.sessions() as session:
+        return list((await session.scalars(select(ExtractionCacheRow))).all())
+
+
+async def test_an_unchanged_chapter_makes_no_model_call(world: World) -> None:
+    fast, strong = cold_models(world)
+    cold_run, _ = await audit_chapter(world, fast, strong)
+    assert all_used(fast, strong) and (fast.calls, strong.calls) == (8, 6)
+    assert len(await world.cache_rows()) == 3, "claims without an indexed paper too"
+    (entry,) = await extraction_rows(world)
+    assert (entry.project_id, entry.file_path, entry.section_heading) == (
+        world.project, CHAPTER, None,
+    )  # fmt: skip
+
+    fast, strong = uncalled()
+    warm_run, recorder = await audit_chapter(world, fast, strong)
+
+    assert (fast.calls, strong.calls) == (0, 0)
+    cold, warm = await claim_rows(world, cold_run), await claim_rows(world, warm_run)
+    assert [c.cache_hit for c in cold] == [False] * 3 and [c.cache_hit for c in warm] == [True] * 3
+    # Cache consistency: the warm run reports what the cold run found.
+    assert [verdict_view(c) for c in warm] == [verdict_view(c) for c in cold]
+    cold_patch, warm_patch = await patch_rows(world, cold_run), await patch_rows(world, warm_run)
+    assert [(p.unified_diff, p.candidate_citations) for p in warm_patch] == [
+        (p.unified_diff, p.candidate_citations) for p in cold_patch
+    ]
+    types = [e.type for e in recorder.events]
+    assert types.count("CACHE_HIT") == 3 and types.count("PATCH_READY") == 1
+    assert recorder.events[-1].cache_hits == 3
+    assert len(await extraction_rows(world)) == 1
+
+
+async def test_editing_one_sentence_re_audits_only_that_claim(world: World) -> None:
+    fast, strong = cold_models(world)
+    cold_run, _ = await audit_chapter(world, fast, strong)
+    text = world.chapter.read_text()
+    world.chapter.write_text(text.replace("has a long history", "has a very long history"))
+
+    # The extractor reads the edited chapter; only the edited claim is audited.
     fast = RoutedLlm(steps=chapter_extraction(world), stands_in_for=FAST,
-                     scripts={OKAFOR: empty_retrieval(world, OKAFOR),
-                              NOVAK: empty_retrieval(world, NOVAK)})  # fmt: skip
+                     scripts={OKAFOR: empty_retrieval(world, OKAFOR)})  # fmt: skip
     strong = RoutedLlm(stands_in_for=STRONG, scripts={
         OKAFOR: [not_found_verdict(OKAFOR),
                  say({"rationale": "Nothing to propose.", "recommended_citations": []})],
-        NOVAK: [not_found_verdict(NOVAK), *novak_patch[:1],
-                say({"rationale": "Cite an indexed source.", "recommended_citations": []})],
     })  # fmt: skip
-    run_id, recorder = await audit_chapter(world, fast, strong)
-    async with world.sessions() as session:
-        claims = await ClaimAuditRepository(session).list_for_run(run_id)
-    assert [(c.cite_key, c.cache_hit) for c in claims] == [
-        (OKAFOR, False), (KEY, True), (NOVAK, False),
+    edited_run, _ = await audit_chapter(world, fast, strong)
+
+    assert all_used(fast, strong) and (fast.calls, strong.calls) == (4, 2)
+    cold, edited = await claim_rows(world, cold_run), await claim_rows(world, edited_run)
+    assert [(c.cite_key, c.cache_hit) for c in edited] == [
+        (OKAFOR, False), (KEY, True), (NOVAK, True),
     ]  # fmt: skip
-    assert [e.type for e in recorder.events].count("CACHE_HIT") == 1
-    assert recorder.events[-1].cache_hits == 1
+    assert "has a very long history" in edited[0].claim_text
+    assert edited[0].claim_fingerprint != cold[0].claim_fingerprint
+    assert [verdict_view(c) for c in edited[1:]] == [verdict_view(c) for c in cold[1:]]
+    # The old version's extraction is replaced, not kept beside the new one.
+    assert len(await extraction_rows(world)) == 1
+
+    # And the edited chapter again: no model call.
+    fast, strong = uncalled()
+    await audit_chapter(world, fast, strong)
+    assert (fast.calls, strong.calls) == (0, 0)
+
+
+async def test_a_new_document_hash_invalidates_the_claims_citing_it(world: World) -> None:
+    fast, strong = cold_models(world)
+    cold_run, _ = await audit_chapter(world, fast, strong)
+    async with world.sessions() as session, session.begin():
+        # lindqvist2021 is re-ingested from another PDF; novak2020 finishes ingesting.
+        papers = {p.cite_key: p for p in (await session.scalars(select(Paper))).all()}
+        papers[KEY].doc_sha256 = NEW_DOC
+        papers[NOVAK].ingest_status = "INDEXED"
+
+    scripts = {KEY: retrieval(world), NOVAK: empty_retrieval(world, NOVAK)}
+    fast = RoutedLlm(stands_in_for=FAST, scripts=scripts)
+    strong = RoutedLlm(stands_in_for=STRONG, scripts={
+        KEY: [verdict(world, "SUPPORTED")],
+        NOVAK: [not_found_verdict(NOVAK), *novak_patch()],
+    })  # fmt: skip
+    run_id, _ = await audit_chapter(world, fast, strong)
+
+    # The chapter is unchanged (no extractor call); the claims of the two papers miss.
+    assert all_used(fast, strong) and (fast.calls, strong.calls) == (4, 4)
+    rows = await claim_rows(world, run_id)
+    assert [(c.cite_key, c.cache_hit) for c in rows] == [
+        (OKAFOR, True), (KEY, False), (NOVAK, False),
+    ]  # fmt: skip
+    assert rows[1].verdict_payload["evidence_ref"]["doc_sha256"] == NEW_DOC
+    cold = await claim_rows(world, cold_run)
+    assert rows[1].claim_fingerprint != cold[1].claim_fingerprint
+    assert {r.doc_sha256 for r in await world.cache_rows()} == {"", DOC, NEW_DOC, "cd" * 32}
+
+
+async def test_no_cache_runs_everything_and_leaves_the_caches_alone(world: World) -> None:
+    fast, strong = cold_models(world)
+    await audit_chapter(world, fast, strong)
+    claims_before = {(r.claim_fingerprint, r.verified_at) for r in await world.cache_rows()}
+    extraction_before = [(r.cache_key, r.extraction) for r in await extraction_rows(world)]
+
+    fast, strong = cold_models(world)
+    run_id, recorder = await audit_chapter(world, fast, strong, AblationProfile.NO_CACHE)
+
+    assert all_used(fast, strong) and (fast.calls, strong.calls) == (8, 6)
+    assert [c.cache_hit for c in await claim_rows(world, run_id)] == [False] * 3
+    assert "CACHE_HIT" not in [e.type for e in recorder.events]
+    assert {(r.claim_fingerprint, r.verified_at) for r in await world.cache_rows()} == claims_before
+    assert [(r.cache_key, r.extraction) for r in await extraction_rows(world)] == extraction_before
+
+
+async def test_a_missing_chapter_fails_before_any_model_call(world: World) -> None:
+    world.chapter.unlink()
+    fast, strong = uncalled()
+    run_id, _ = await audit_chapter(world, fast, strong, expect=RunOutcome.FAILED)
+    assert (fast.calls, strong.calls) == (0, 0)
+    async with world.sessions() as session:
+        run = await AuditRunRepository(session).get(run_id)
+    assert run is not None and run.metrics_summary is not None
+    assert run.metrics_summary["stage"] == "extraction"
+    assert run.metrics_summary["error"].startswith("ExtractionError: parse_latex_section failed: ")
+
+
+async def test_the_chapter_snapshot_reads_what_the_extractor_reads(world: World) -> None:
+    reader = LatexChapterReader(world.latex)
+    request = ExtractionRequest(project_id=world.project, file_path=CHAPTER,
+                                section_heading="Retrieval for Verification",
+                                bib_path="references.bib")  # fmt: skip
+    snapshot = await reader.snapshot(request)
+    assert [s.line_start for s in snapshot.segments] == [14, 17, 19, 22, 23, 28, 33]
+    assert set(snapshot.bib) == {KEY, "marsh2022", NOVAK, OKAFOR}
+    lindqvist = snapshot.bib[KEY]
+    assert lindqvist is not None and lindqvist.year == 2021
+    without_bib = await reader.snapshot(request.model_copy(update={"bib_path": None}))
+    assert without_bib.segments == snapshot.segments and without_bib.bib == {}
+
+    version = extractor_version("litellm_proxy/openai/gpt-6-luna")
+    key = extraction_key(request, snapshot, version)
+    assert key == extraction_key(request, await reader.snapshot(request), version)
+    assert key != extraction_key(request, without_bib, version)
+    assert key != extraction_key(request, snapshot, extractor_version("another/model"))
+    # A changed bib entry of a cited key is a different key.
+    entry = lindqvist.model_copy(update={"year": 2022})
+    changed = ChapterSnapshot(snapshot.segments, {**snapshot.bib, KEY: entry})
+    assert key != extraction_key(request, changed, version)
+
+
+class Reader:
+    def __init__(self, segments: list[RawSegment]) -> None:
+        self.segments = tuple(segments)
+
+    async def snapshot(self, request: ExtractionRequest) -> ChapterSnapshot:
+        return ChapterSnapshot(self.segments)
+
+
+async def test_an_extraction_of_other_sentences_is_not_cached() -> None:
+    sentence = RawSegment(text="A claim \\cite{a2020}.", line_start=3, line_end=3,
+                          cite_keys=["a2020"])  # fmt: skip
+    claim = ExtractedClaim(claim_text=sentence.text, cite_key="a2020", line_start=3, line_end=3)
+    calls: list[ExtractionRequest] = []
+
+    async def extract(request: ExtractionRequest) -> GroundedClaims:
+        calls.append(request)
+        batch = ExtractedClaimBatch(file_path=CHAPTER, claims=[claim])
+        return GroundedClaims(batch, [], (sentence,))
+
+    request = ExtractionRequest(project_id=uuid.uuid4(), file_path=CHAPTER)
+    cache = MemoryExtractionCache()
+    # The file changed between the snapshot and the extractor's read.
+    moved = sentence.model_copy(update={"line_start": 4, "line_end": 4})
+    stale = CachedExtractor(extract, Reader([moved]), cache, "v1")
+    assert (await stale.extract(request)).batch.claims == [claim]
+    assert cache.entries == {}
+
+    cached = CachedExtractor(extract, Reader([sentence]), cache, "v1")
+    first = await cached.extract(request)
+    assert await cached.extract(request) == first and len(calls) == 2
+    (kept,) = cache.entries
+    # The extractor's version is part of the key; storing replaces the
+    # chapter's older entry. The no-cache profile bypasses the cache.
+    await CachedExtractor(extract, Reader([sentence]), cache, "v2").extract(request)
+    (replaced,) = cache.entries
+    assert replaced != kept and len(calls) == 3
+    no_cache = request.model_copy(update={"ablation_profile": AblationProfile.NO_CACHE})
+    await cached.extract(no_cache)
+    assert len(calls) == 4

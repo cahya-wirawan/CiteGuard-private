@@ -10,13 +10,14 @@ agents: retrieval through corpus-rag-mcp, the sanitizer, the judge, the quote
 check, the patcher when the claim needs one, and the claim cache in
 PostgreSQL. The command prints the verdict, the quote with its page, and the
 patch. A sentence that cites several keys gives one claim per key; `--cite-key`
-chooses one. A second run of an unchanged claim is answered from the cache.
+chooses one. A second run on an unchanged chapter makes no model call: the
+claims come from the extraction cache and the verdict from the claim cache.
 
 The configuration is `AuditSettings` (LITELLM_*, MODEL_*, the *_MCP_URL and
 *_MCP_TOKEN variables, DATABASE_URL). The project must exist in the database,
 and its files must be where latex-mcp reads them (PROJECTS_ROOT/<project id>).
-The ADK sessions are kept in memory: the command writes nothing but the claim
-cache.
+The ADK sessions are kept in memory: the command writes nothing but the two
+caches.
 
 Exit codes: 0 with a verdict, 1 when the claim cannot be audited, 2 for a
 configuration or usage error.
@@ -34,6 +35,7 @@ from citeguard_contracts import AblationProfile, ExtractedClaim, RevisionPatch, 
 from pydantic import ValidationError
 
 from app.agents.claim_extractor import ExtractionError, ExtractionRequest
+from app.audit.extraction_cache import SqlExtractionCache
 from app.audit.pipeline import (
     AgentConfig,
     ClaimExtraction,
@@ -123,7 +125,7 @@ async def audit_one(
             if await ProjectRepository(session).get(options.project) is None:
                 raise AuditOneError(f"no project {options.project} in the database")
         pipeline = ClaimPipeline(config, profile, SqlClaimCache(sessions))
-        extraction = ClaimExtraction(config)
+        extraction = ClaimExtraction(config, cache=SqlExtractionCache(sessions))
         request = ExtractionRequest(
             project_id=options.project,
             file_path=options.file,
