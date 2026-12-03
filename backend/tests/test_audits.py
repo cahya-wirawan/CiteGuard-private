@@ -8,6 +8,8 @@ That run is created through the API, audited by the W2-11 worker
 agents, and fetched through the API. Its report is also the recorded fixture
 the frontend renders (W2-15), `frontend/src/test/fixtures/audit-report.json`,
 compared here after replacing IDs and times; `UPDATE_GOLDEN=1` rewrites it.
+The author keeps one finding of that run as a remembered exception (W3-05), so
+the fixture has a suppressed claim too.
 """
 
 import asyncio
@@ -24,11 +26,12 @@ import pytest
 from app.agents.claim_extractor import ExtractionRequest, GroundedClaims
 from app.api.audits import project_relative
 from app.audit.chapter import ChapterAuditor, Outcome
-from app.db.models import AuditRun
-from app.db.repositories import AuditRunRepository
+from app.db.models import AuditRun, Project
+from app.db.repositories import AuditRunRepository, AuthorMemoryRepository
 from app.db.session import create_engine, create_session_factory
 from app.factory import create_app
 from app.messaging.topology import AUDIT_CHAPTER, declare_topology
+from app.pipeline.fingerprint import claim_fingerprint
 from app.pipeline.state import ClaimResult, ClaimTask
 from app.settings import Settings
 from app.tracing import Tracing
@@ -455,8 +458,36 @@ def audit(database: URL, command: AuditChapterRequested) -> Outcome:
     return asyncio.run(run())
 
 
-def finished_run(api: TestClient, database: URL, rabbitmq: str) -> str:
+def remember_before_the_run(database: URL, project_id: str, key: str, line: int) -> None:
+    """A remembered exception kept from an earlier audit of the project: the claim
+    on `line` citing `key` (no paper is indexed here, so its document hash is empty)."""
+    claim = next(c for c in SAMPLE_CLAIMS if (c.cite_key, c.line_start) == (key, line))
+
+    async def run() -> None:
+        engine = create_engine(database)
+        try:
+            async with create_session_factory(engine)() as session, session.begin():
+                project = await session.get(Project, uuid.UUID(project_id))
+                assert project is not None
+                await AuthorMemoryRepository(session).remember_suppression(
+                    project.id,
+                    project.owner_id,
+                    claim_fingerprint(claim.claim_text, key, ""),
+                    f"Remembered exception for [{key}] on line {line}.",
+                    None,
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def finished_run(
+    api: TestClient, database: URL, rabbitmq: str, remember: tuple[str, int] | None = None
+) -> str:
     project_id = new_project(api)
+    if remember is not None:
+        remember_before_the_run(database, project_id, *remember)
     response = start(api, project_id, section_heading="Retrieval for Verification")
     assert response.status_code == 202, response.text
     [message] = queued(rabbitmq)
@@ -471,7 +502,7 @@ def test_a_finished_run_reports_every_claim_quote_and_patch(
     api: TestClient, migrated_database: URL, rabbitmq: str
 ) -> None:
     login(api, "alice@example.org")
-    run_id = finished_run(api, migrated_database, rabbitmq)
+    run_id = finished_run(api, migrated_database, rabbitmq, remember=("dubois2023", 44))
 
     response = api.get(f"/api/v1/audits/{run_id}/report")
 
@@ -486,7 +517,9 @@ def test_a_finished_run_reports_every_claim_quote_and_patch(
     assert report.error is None
     assert report.summary is not None
     assert (report.summary.claims_total, report.summary.cache_hits) == (8, 1)
-    assert (report.summary.patches, report.summary.ungrounded) == (2, 1)
+    # The citation-only patch of dubois2023 was suppressed by a remembered exception.
+    assert (report.summary.patches, report.summary.ungrounded) == (1, 1)
+    assert report.summary.suppressed == 1
 
     # Every claim, in document order, with its quote and page.
     assert [(c.cite_key, c.line_start, c.line_end) for c in report.claims] == [
@@ -522,6 +555,11 @@ def test_a_finished_run_reports_every_claim_quote_and_patch(
     assert missing.patch.unified_diff is None and missing.patch.file_path is None
     assert [c.doi for c in missing.patch.candidate_citations] == ["10.5555/fictional.2024.031"]
     assert sum(c.patch is not None for c in report.claims) == 2
+    # Remembered: the verdict is as found, the patch is stored already dismissed.
+    assert missing.status == "NOT_FOUND" and missing.suppressed_by is not None
+    assert missing.patch.review_state == "DISMISSED" and missing.patch.reviewed_at is not None
+    assert missing.patch.remembered and not contradicted.patch.remembered
+    assert [c.cite_key for c in report.claims if c.suppressed_by] == ["dubois2023"]
 
     check_recorded_fixture(response.json())
 
@@ -693,8 +731,11 @@ def test_another_users_patch_looks_like_a_missing_one(
         {"review_state": "APPLIED"},
         {"review_state": "accepted"},
         {},
-        # `remember` belongs to long-term memory (W3-05) and is not accepted yet.
-        {"review_state": "DISMISSED", "remember": True},
+        # Only a dismissed patch can be remembered as an exception (W3-05).
+        {"review_state": "ACCEPTED", "remember": True},
+        {"review_state": "PENDING", "remember": True},
+        {"review_state": "DISMISSED", "remember": "yes please"},
+        {"review_state": "DISMISSED", "remember": True, "forever": True},
     ],
 )
 def test_bad_reviews_are_refused(
@@ -716,6 +757,82 @@ def test_reviewing_needs_a_login(api: TestClient) -> None:
     assert response.status_code == 401
 
 
+# --- remembered exceptions (W3-05) ---------------------------------------------------
+
+
+def memories_of(api: TestClient, project_id: str) -> list[dict[str, Any]]:
+    response = api.get(f"/api/v1/projects/{project_id}/memories")
+    assert response.status_code == 200, response.text
+    return cast(list[dict[str, Any]], response.json())
+
+
+def project_of(api: TestClient, run_id: str) -> str:
+    return cast(str, api.get(f"/api/v1/audits/{run_id}/report").json()["project_id"])
+
+
+def test_dismissing_with_remember_keeps_an_exception_until_it_is_forgotten(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    project_id = project_of(api, run_id)
+    patch = patches_of(api, run_id)["marsh2022"]
+    assert patch["remembered"] is False and memories_of(api, project_id) == []
+
+    answer = review(api, patch["patch_id"], {"review_state": "DISMISSED", "remember": True})
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["review_state"] == "DISMISSED" and answer.json()["remembered"] is True
+    assert patches_of(api, run_id)["marsh2022"]["remembered"] is True  # after a reload
+    [memory] = memories_of(api, project_id)
+    assert memory["memory_type"] == "SUPPRESSION" and memory["claim_fingerprint"]
+    assert "[marsh2022]" in memory["content"] and "contradicted" in memory["content"]
+    # Remembering again, or dismissing without saying, keeps the one memory.
+    assert review(api, patch["patch_id"], {"review_state": "DISMISSED", "remember": True}).json()[
+        "remembered"
+    ]
+    assert review(api, patch["patch_id"], {"review_state": "DISMISSED"}).json()["remembered"]
+    assert len(memories_of(api, project_id)) == 1
+
+    # remember=false forgets it and keeps the dismissal.
+    kept = review(api, patch["patch_id"], {"review_state": "DISMISSED", "remember": False})
+    assert kept.json()["review_state"] == "DISMISSED" and kept.json()["remembered"] is False
+    assert memories_of(api, project_id) == []
+
+    # Undoing the dismissal forgets it too, and so does accepting the fix.
+    for state in ("PENDING", "ACCEPTED"):
+        review(api, patch["patch_id"], {"review_state": "DISMISSED", "remember": True})
+        undone = review(api, patch["patch_id"], {"review_state": state})
+        assert undone.json()["remembered"] is False
+        assert memories_of(api, project_id) == []
+
+
+def test_a_memory_can_be_listed_and_deleted_by_its_author_only(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    alice = login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    project_id = project_of(api, run_id)
+    patch = patches_of(api, run_id)["dubois2023"]
+    review(api, patch["patch_id"], {"review_state": "DISMISSED", "remember": True})
+    [memory] = memories_of(api, project_id)
+    url = f"/api/v1/projects/{project_id}/memories/{memory['memory_id']}"
+
+    login(api, "mallory@example.org")
+    assert api.get(f"/api/v1/projects/{project_id}/memories").status_code == 404
+    assert api.delete(url).status_code == 404
+    own_project = new_project(api)
+    foreign = api.delete(f"/api/v1/projects/{own_project}/memories/{memory['memory_id']}")
+    assert foreign.status_code == 404 and foreign.json()["code"] == "memory_not_found"
+
+    api.cookies = alice
+    assert memories_of(api, project_id) == [memory]
+    assert api.delete(url).status_code == 204
+    assert memories_of(api, project_id) == []
+    assert patches_of(api, run_id)["dubois2023"]["remembered"] is False
+    assert api.delete(url).status_code == 404
+
+
 # --- the recorded fixture --------------------------------------------------------------
 
 UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -724,6 +841,7 @@ TIMES = {
     "started_at": "2026-11-30T09:14:02.904000Z",
     "completed_at": "2026-11-30T09:15:47.120000Z",
 }
+REMEMBERED_AT = "2026-11-24T16:40:09.512000Z"
 
 
 def recorded(report: dict[str, Any]) -> dict[str, Any]:
@@ -731,6 +849,14 @@ def recorded(report: dict[str, Any]) -> dict[str, Any]:
     first appearance, by a fixed UUID v7, so references between fields hold."""
     fixed = report | {k: TIMES[k] for k in TIMES if report.get(k)}
     fixed["summary"] = fixed["summary"] | {"seconds": 104.2}
+    fixed["claims"] = [
+        claim
+        | ({"suppressed_by": claim["suppressed_by"] | {"remembered_at": REMEMBERED_AT}}
+           if claim["suppressed_by"] else {})
+        | ({"patch": claim["patch"] | {"reviewed_at": TIMES["completed_at"]}}
+           if claim["patch"] and claim["patch"]["reviewed_at"] else {})
+        for claim in fixed["claims"]
+    ]  # fmt: skip
     names: dict[str, str] = {}
 
     def rename(match: re.Match[str]) -> str:

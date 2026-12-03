@@ -51,6 +51,12 @@ export interface ReportPatch {
   rationale: string;
   review_state: ReviewState;
   reviewed_at: string | null;
+  remembered: boolean;
+}
+
+export interface ReportSuppression {
+  memory_id: string;
+  remembered_at: string;
 }
 
 export interface ReportClaim {
@@ -69,6 +75,7 @@ export interface ReportClaim {
   cache_hit: boolean;
   ungrounded: boolean;
   ungrounded_reason: string | null;
+  suppressed_by: ReportSuppression | null;
   patch: ReportPatch | null;
 }
 
@@ -78,6 +85,7 @@ export interface RunSummary {
   cache_hits: number;
   patches: number;
   ungrounded: number;
+  suppressed: number;
   statuses: Partial<Record<EntailmentStatus, number>>;
   seconds: number;
 }

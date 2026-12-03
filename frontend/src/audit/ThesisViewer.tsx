@@ -62,6 +62,7 @@ const PILL_TEXT = {
   contradicted: "✕",
   "not-found": "?",
   ungrounded: "!",
+  remembered: "⚑",
 } as const;
 
 class PillMarker extends GutterMarker {

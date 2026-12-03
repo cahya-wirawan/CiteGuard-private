@@ -161,6 +161,10 @@
     --cg: var(--status-not-found);
     --cg-soft: var(--status-not-found-soft);
   }
+  .cg-remembered {
+    --cg: var(--muted-foreground);
+    --cg-soft: var(--muted);
+  }
 
   .cg-claim {
     cursor: pointer;
@@ -175,6 +179,10 @@
      without relying on colour. */
   .cg-claim.cg-ungrounded {
     text-decoration-style: dashed;
+  }
+  /* A remembered exception (W3-05) is not raised: a quiet dotted underline. */
+  .cg-claim.cg-remembered {
+    text-decoration-style: dotted;
   }
   .cg-claim-selected {
     background-color: color-mix(in srgb, var(--cg-soft) 75%, transparent);
@@ -213,6 +221,10 @@
   }
   .cg-pill.cg-ungrounded {
     border-style: dashed;
+    border-color: var(--cg);
+  }
+  .cg-pill.cg-remembered {
+    border-style: dotted;
     border-color: var(--cg);
   }
   .cg-pill-selected {

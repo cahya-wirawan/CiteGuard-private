@@ -55,7 +55,7 @@ def test_profiles_match_the_evaluation_protocol() -> None:
 
 def test_each_profile_turns_off_only_its_factor() -> None:
     assert switches("full") == Switches()
-    assert switches("no-cache") == Switches(claim_cache=False)
+    assert switches("no-cache") == Switches(claim_cache=False, author_memory=False)
     assert switches("unsanitized") == Switches(sanitize_evidence=False, judge_without_tools=False)
     assert switches("dense-only") == Switches(lexical_retrieval=False, graph_retrieval=False)
     assert switches("free-json") == Switches(constrained_output=False)

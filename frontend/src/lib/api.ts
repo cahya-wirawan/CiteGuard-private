@@ -156,11 +156,17 @@ export const api = {
 
   createProject: (title: string) => request<Project>("/projects", json({ title })),
 
-  /** Records the author's decision on a suggested patch (PENDING undoes it). */
-  reviewPatch: (patchId: string, reviewState: ReviewState) =>
+  /** Records the author's decision on a suggested patch (PENDING undoes it).
+   * `remember` with DISMISSED keeps (true) or forgets (false) the finding as a
+   * remembered exception; omitted, the memory is left as it is. */
+  reviewPatch: (patchId: string, reviewState: ReviewState, remember?: boolean) =>
     request<ReportPatch>(`/patches/${encodeURIComponent(patchId)}`, {
       method: "PATCH",
-      body: JSON.stringify({ review_state: reviewState }),
+      body: JSON.stringify(
+        remember === undefined
+          ? { review_state: reviewState }
+          : { review_state: reviewState, remember },
+      ),
     }),
 };
 

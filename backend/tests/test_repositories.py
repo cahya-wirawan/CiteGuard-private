@@ -217,6 +217,8 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             memory_type="SUPPRESSION",
             content="Do not flag rounding to one decimal.",
             embedding=vector(0.25),
+            claim_fingerprint=g.claim.claim_fingerprint,
+            claim_audit_id=g.claim.id,
         ),
     ),
     "refresh_tokens": (
@@ -542,10 +544,10 @@ async def test_author_memories_nearest_and_by_type(sessions: Sessions) -> None:
     async with sessions() as session, session.begin():
         await AuthorMemoryRepository(session).add_all(
             [
-                memory(mine, "SUPPRESSION", "far", 0.0, 1.0),
+                memory(mine, "STYLE_PREF", "far", 0.0, 1.0),
                 memory(mine, "ADVISOR_RULE", "near", 1.0, 0.0),
-                memory(mine, "SUPPRESSION", "middle", 1.0, 1.0),
-                memory(theirs, "SUPPRESSION", "other project, identical", 1.0, 0.0),
+                memory(mine, "STYLE_PREF", "middle", 1.0, 1.0),
+                memory(theirs, "STYLE_PREF", "other project, identical", 1.0, 0.0),
             ]
         )
     async with sessions() as session:
@@ -557,9 +559,50 @@ async def test_author_memories_nearest_and_by_type(sessions: Sessions) -> None:
             ("far", 1.0),
         ]
         suppressions = await memories.nearest(
-            mine.project.id, vector(1.0, 0.0), limit=1, memory_type="SUPPRESSION"
+            mine.project.id, vector(1.0, 0.0), limit=1, memory_type="STYLE_PREF"
         )
         assert [m.content for m, _ in suppressions] == ["middle"]
-        listed = await memories.list_for_project(mine.project.id, "SUPPRESSION")
+        listed = await memories.list_for_project(mine.project.id, "STYLE_PREF")
         assert [m.content for m in listed] == ["far", "middle"]
         assert len(await memories.list_for_project(mine.project.id)) == 3
+
+
+async def test_suppressions_are_kept_once_per_author_project_and_claim(
+    sessions: Sessions,
+) -> None:
+    mine = await seed(sessions, "me@example.org")
+    theirs = await seed(sessions, "them@example.org")
+    claim, other = "a" * 64, "b" * 64
+    async with sessions() as session, session.begin():
+        memories = AuthorMemoryRepository(session)
+        first = await memories.remember_suppression(
+            mine.project.id, mine.user.id, claim, "first", None
+        )
+        # Remembering again refreshes the one memory instead of adding another.
+        again = await memories.remember_suppression(
+            mine.project.id, mine.user.id, claim, "again", None
+        )
+        assert again.id == first.id and again.content == "again" and again.embedding is None
+        await memories.remember_suppression(theirs.project.id, theirs.user.id, claim, "x", None)
+        # A rule is matched by similarity and still needs its embedding.
+        with pytest.raises(IntegrityError):
+            async with session.begin_nested():
+                rule = AuthorMemory(project_id=mine.project.id, user_id=mine.user.id,
+                                    memory_type="ADVISOR_RULE", content="no vector")  # fmt: skip
+                session.add(rule)
+                await session.flush()
+    async with sessions() as session, session.begin():
+        memories = AuthorMemoryRepository(session)
+        found = await memories.suppressions(mine.project.id, mine.user.id, [claim, other])
+        assert list(found) == [claim] and found[claim].id == first.id
+        # Scoped to the author and the project.
+        assert await memories.suppressions(mine.project.id, theirs.user.id, [claim]) == {}
+        assert await memories.suppressions(theirs.project.id, mine.user.id, [claim]) == {}
+        assert [m.content for m in await memories.search_for_user(mine.user.id, "AGAIN")] == [
+            "again"
+        ]
+        assert await memories.search_for_user(mine.user.id, "%") == []
+        assert await memories.forget_suppression(mine.project.id, mine.user.id, claim) == 1
+        assert await memories.forget_suppression(mine.project.id, mine.user.id, claim) == 0
+        assert await memories.suppressions(mine.project.id, mine.user.id, [claim]) == {}
+        assert len(await memories.suppressions(theirs.project.id, theirs.user.id, [claim])) == 1

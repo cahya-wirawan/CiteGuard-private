@@ -4,7 +4,12 @@
    once (optimistic update) and rolled back for that one patch if the API refuses
    it; the API's answer, the patch as stored, then replaces the guess. Accepting
    only records the decision: CiteGuard never changes the thesis, the author
-   applies the diff. */
+   applies the diff.
+
+   "Remember this exception" is a dismissal with `remember: true` (W3-05): the
+   next audit marks the same finding as suppressed instead of raising it again.
+   `remember: false` forgets it and keeps the dismissal; undoing or accepting
+   forgets it too, which the optimistic update mirrors. */
 
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -16,7 +21,7 @@ export const auditReportKey = (runId: string) => ["audit-report", runId] as cons
 
 /** What the patch panel needs to offer Accept, Dismiss and Undo. */
 export interface PatchReviewControl {
-  submit: (patchId: string, reviewState: ReviewState) => void;
+  submit: (patchId: string, reviewState: ReviewState, remember?: boolean) => void;
   /** The patch whose decision is being saved, if any. */
   pendingPatchId: string | null;
   /** The last refused decision, shown next to that patch until the next try. */
@@ -50,17 +55,32 @@ function setPatch(client: QueryClient, runId: string, patchId: string, patch: Re
 interface Variables {
   patchId: string;
   reviewState: ReviewState;
+  remember?: boolean;
 }
 
-export function usePatchReview(
-  runId: string,
-  send: (patchId: string, reviewState: ReviewState) => Promise<ReportPatch> = api.reviewPatch,
-): PatchReviewControl {
+export type SendReview = (
+  patchId: string,
+  reviewState: ReviewState,
+  remember?: boolean,
+) => Promise<ReportPatch>;
+
+/** Whether the claim stays remembered after this review (what the API does). */
+export function rememberedAfter(
+  previous: boolean,
+  reviewState: ReviewState,
+  remember?: boolean,
+): boolean {
+  if (reviewState !== "DISMISSED") return false;
+  return remember ?? previous;
+}
+
+export function usePatchReview(runId: string, send: SendReview = api.reviewPatch): PatchReviewControl {
   const client = useQueryClient();
   const [error, setError] = useState<PatchReviewControl["error"]>(null);
   const mutation = useMutation({
-    mutationFn: ({ patchId, reviewState }: Variables) => send(patchId, reviewState),
-    onMutate: async ({ patchId, reviewState }) => {
+    mutationFn: ({ patchId, reviewState, remember }: Variables) =>
+      remember === undefined ? send(patchId, reviewState) : send(patchId, reviewState, remember),
+    onMutate: async ({ patchId, reviewState, remember }) => {
       setError(null);
       await client.cancelQueries({ queryKey: auditReportKey(runId) });
       const previous = findPatch(client.getQueryData(auditReportKey(runId)), patchId);
@@ -69,6 +89,7 @@ export function usePatchReview(
           ...previous,
           review_state: reviewState,
           reviewed_at: reviewState === "PENDING" ? null : new Date().toISOString(),
+          remembered: rememberedAfter(previous.remembered, reviewState, remember),
         });
       }
       return { previous };
@@ -81,7 +102,8 @@ export function usePatchReview(
     onSuccess: (stored, { patchId }) => setPatch(client, runId, patchId, stored),
   });
   return {
-    submit: (patchId, reviewState) => mutation.mutate({ patchId, reviewState }),
+    submit: (patchId, reviewState, remember) =>
+      mutation.mutate(remember === undefined ? { patchId, reviewState } : { patchId, reviewState, remember }),
     pendingPatchId: mutation.isPending ? mutation.variables.patchId : null,
     error,
   };

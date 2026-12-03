@@ -1,8 +1,10 @@
 /* The evidence inspector (TDD §9.3, centre pane): the selected claim's verdict,
    the numeric delta, the verbatim quote with its page, and the judge's reasoning.
-   Without a selection it shows the run's verdict counts. */
+   A finding that matched a remembered exception (W3-05) shows both the
+   "remembered" status and the verdict as found. Without a selection it shows
+   the run's verdict counts. */
 
-import { ChevronLeft, ChevronRight, Network, TriangleAlert } from "lucide-react";
+import { BookmarkCheck, ChevronLeft, ChevronRight, Network, TriangleAlert } from "lucide-react";
 
 import {
   type ClaimGroup,
@@ -11,6 +13,7 @@ import {
   type Variant,
   VARIANT_LABEL,
   variantOf,
+  verdictVariant,
 } from "@/audit/claims";
 import type { ReportClaim } from "@/audit/report";
 import { CachedBadge, StatusBadge } from "@/audit/StatusBadge";
@@ -63,7 +66,14 @@ function RunOverview({ claims }: { claims: readonly ReportClaim[] }) {
   const counts = new Map<Variant, number>();
   for (const claim of claims) counts.set(variantOf(claim), (counts.get(variantOf(claim)) ?? 0) + 1);
   const cached = claims.filter((claim) => claim.cache_hit).length;
-  const order: Variant[] = ["contradicted", "ungrounded", "not-found", "partial", "supported"];
+  const order: Variant[] = [
+    "contradicted",
+    "ungrounded",
+    "not-found",
+    "partial",
+    "remembered",
+    "supported",
+  ];
   return (
     <div className="flex flex-col gap-4">
       <p className="font-serif text-lg leading-relaxed">
@@ -131,11 +141,24 @@ function ClaimEvidence({
 
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge variant={variant} />
+        {claim.suppressed_by && <StatusBadge variant={verdictVariant(claim)} />}
         {claim.cache_hit && <CachedBadge />}
         <span className="text-xs text-muted-foreground">
           Confidence {Math.round(claim.confidence * 100)}%
         </span>
       </div>
+
+      {claim.suppressed_by && (
+        <div className="flex gap-2 rounded-lg border border-dotted border-muted-foreground/60 bg-muted p-3 text-sm text-muted-foreground">
+          <BookmarkCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <p>
+            Not raised: you asked CiteGuard on{" "}
+            {new Date(claim.suppressed_by.remembered_at).toLocaleDateString()} to remember this
+            finding as an exception. The verdict shown is what this audit found; its suggested
+            revision was dismissed.
+          </p>
+        </div>
+      )}
 
       {claim.ungrounded && (
         <div className="flex gap-2 rounded-lg border border-dashed border-status-partial/60 bg-status-partial-soft p-3 text-sm text-status-partial">

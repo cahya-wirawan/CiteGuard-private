@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin
 
 import pytest
-from citeguard_contracts import AuditReport, ReportClaim, ReportPatch, RunSummary
+from citeguard_contracts import (
+    AuditReport,
+    ReportClaim,
+    ReportPatch,
+    ReportSuppression,
+    RunSummary,
+)
 from citeguard_contracts.ablation import AblationProfile
 from citeguard_contracts.reports import AuditRunStatus, ReviewState
 from citeguard_contracts.tools import CandidateCitation, Source
@@ -26,6 +32,7 @@ INTERFACES: dict[str, type[BaseModel]] = {
     "EvidenceCitation": EvidenceCitation,
     "CandidateCitation": CandidateCitation,
     "ReportPatch": ReportPatch,
+    "ReportSuppression": ReportSuppression,
     "ReportClaim": ReportClaim,
     "RunSummary": RunSummary,
     "AuditReport": AuditReport,

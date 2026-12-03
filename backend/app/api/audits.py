@@ -40,6 +40,7 @@ from citeguard_contracts import (
     ClaimVerificationVerdict,
     ReportClaim,
     ReportPatch,
+    ReportSuppression,
     ReviewState,
     RunSummary,
 )
@@ -56,6 +57,7 @@ from app.db.models import AuditRun, ClaimAudit, RevisionPatch
 from app.db.repositories import (
     AuditEventRepository,
     AuditRunRepository,
+    AuthorMemoryRepository,
     ClaimAuditRepository,
     RevisionPatchRepository,
 )
@@ -216,11 +218,14 @@ async def get_audit_report(
         raise ApiError(404, "audit_not_found", "No such audit.")
     claims = await ClaimAuditRepository(db).list_for_run(run.id)
     patches = {p.claim_audit_id: p for p in await RevisionPatchRepository(db).list_for_run(run.id)}
+    remembered = await AuthorMemoryRepository(db).suppressions(
+        run.project_id, user.id, [c.claim_fingerprint for c in claims]
+    )
     tracing: Tracing | None = getattr(request.app.state, "tracing", None)
     trace_url = None
     if tracing is not None and run.otel_trace_id:
         trace_url = await asyncio.to_thread(tracing.trace_url, run.otel_trace_id)
-    return build_report(run, claims, patches, trace_url)
+    return build_report(run, claims, patches, trace_url, set(remembered))
 
 
 def build_report(
@@ -228,7 +233,11 @@ def build_report(
     claims: Sequence[ClaimAudit],
     patches: dict[uuid.UUID, RevisionPatch],
     trace_url: str | None = None,
+    remembered: set[str] | None = None,
 ) -> AuditReport:
+    """`remembered`: the fingerprints of the claims the author keeps as remembered
+    exceptions now (W3-05), which marks their patches `remembered`."""
+    kept = remembered or set()
     summary = run.metrics_summary or {}
     return AuditReport(
         run_id=run.id,
@@ -244,7 +253,10 @@ def build_report(
         completed_at=run.completed_at,
         summary=_summary(summary) if run.status == "COMPLETED" else None,
         error=summary.get("error") if run.status == "FAILED" else None,
-        claims=[_claim(claim, patches.get(claim.id)) for claim in claims],
+        claims=[
+            _claim(claim, patches.get(claim.id), claim.claim_fingerprint in kept)
+            for claim in claims
+        ],
     )
 
 
@@ -256,7 +268,7 @@ def _summary(metrics: dict[str, Any]) -> RunSummary:
     )
 
 
-def _claim(row: ClaimAudit, patch: RevisionPatch | None) -> ReportClaim:
+def _claim(row: ClaimAudit, patch: RevisionPatch | None, remembered: bool) -> ReportClaim:
     payload = row.verdict_payload
     # The stored payload is a ClaimVerificationVerdict plus the worker's flags.
     verdict = ClaimVerificationVerdict.model_validate(
@@ -278,11 +290,17 @@ def _claim(row: ClaimAudit, patch: RevisionPatch | None) -> ReportClaim:
         cache_hit=row.cache_hit,
         ungrounded=bool(payload.get("ungrounded", False)),
         ungrounded_reason=payload.get("ungrounded_reason"),
-        patch=report_patch(row, patch) if patch is not None else None,
+        suppressed_by=_suppression(payload.get("suppressed")),
+        patch=report_patch(row, patch, remembered) if patch is not None else None,
     )
 
 
-def report_patch(claim: ClaimAudit, row: RevisionPatch) -> ReportPatch:
+def _suppression(stored: Any) -> ReportSuppression | None:
+    """The remembered exception the audit applied, as the worker stored it."""
+    return ReportSuppression.model_validate(stored) if stored else None
+
+
+def report_patch(claim: ClaimAudit, row: RevisionPatch, remembered: bool) -> ReportPatch:
     """The diff, the candidates and the review have columns; the file, the lines
     and the rationale are in the claim's `verdict_payload["patch"]`."""
     stored: dict[str, Any] = claim.verdict_payload.get("patch") or {}
@@ -296,6 +314,7 @@ def report_patch(claim: ClaimAudit, row: RevisionPatch) -> ReportPatch:
         rationale=stored.get("rationale", ""),
         review_state=cast(ReviewState, row.review_state),
         reviewed_at=row.reviewed_at,
+        remembered=remembered,
     )
 
 

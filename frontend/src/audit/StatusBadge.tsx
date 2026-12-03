@@ -1,4 +1,5 @@
 import {
+  BookmarkCheck,
   CircleCheck,
   CircleDashed,
   CircleQuestionMark,
@@ -19,6 +20,7 @@ export const VARIANT_CLASS: Record<Variant, string> = {
   contradicted: "bg-status-contradicted-soft text-status-contradicted",
   "not-found": "bg-status-not-found-soft text-status-not-found",
   ungrounded: "bg-status-partial-soft text-status-partial outline-1 outline-dashed outline-current",
+  remembered: "bg-muted text-muted-foreground outline-1 outline-dotted outline-current",
 };
 
 const ICON: Record<Variant, LucideIcon> = {
@@ -27,6 +29,7 @@ const ICON: Record<Variant, LucideIcon> = {
   contradicted: CircleX,
   "not-found": CircleQuestionMark,
   ungrounded: TriangleAlert,
+  remembered: BookmarkCheck,
 };
 
 export function StatusBadge({
