@@ -6,7 +6,7 @@ import { ApiError, describeError } from "@/lib/api";
 import { FormError } from "@/pages/LoginPage";
 import { useProject } from "@/projects/queries";
 
-/** A project's page. The audit workbench replaces the placeholder in W2-15. */
+/** A project's page. The live audit workbench replaces the placeholder in W3-03. */
 export function ProjectPage() {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);

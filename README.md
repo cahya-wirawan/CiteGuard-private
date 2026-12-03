@@ -231,7 +231,7 @@ citeguard/
 └── docker-compose.yml
 ```
 
-The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication, the projects API, the reference paper upload and the RabbitMQ topology; the frontend has the login and project pages. `docker-compose.yml` starts the data services only. `benchmarks/` has the data format, its validator and the corpus fetch script ([annotator guide](benchmarks/README.md)); the data itself is still empty. The other subdirectories of `backend/app/` do not exist yet.
+The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication, the projects API, the reference paper upload and the RabbitMQ topology; the frontend has the login and project pages and the audit workbench, which renders recorded data for now (`/dev/workbench` in the development server). `docker-compose.yml` starts the data services only. `benchmarks/` has the data format, its validator and the corpus fetch script ([annotator guide](benchmarks/README.md)); the data itself is still empty. The other subdirectories of `backend/app/` do not exist yet.
 
 ## Development
 

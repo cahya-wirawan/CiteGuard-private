@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router";
 
 import { RequireAuth } from "@/auth/session";
@@ -22,6 +22,11 @@ export function createQueryClient(): QueryClient {
   });
 }
 
+// The workbench over recorded data, in the development server only (and in tests).
+const RecordedWorkbenchPage = import.meta.env.DEV
+  ? lazy(() => import("@/pages/RecordedWorkbenchPage"))
+  : null;
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -43,6 +48,16 @@ export function AppRoutes() {
           </RequireAuth>
         }
       />
+      {RecordedWorkbenchPage && (
+        <Route
+          path="/dev/workbench"
+          element={
+            <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Loading…</p>}>
+              <RecordedWorkbenchPage />
+            </Suspense>
+          }
+        />
+      )}
       <Route path="/" element={<Navigate to="/projects" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
