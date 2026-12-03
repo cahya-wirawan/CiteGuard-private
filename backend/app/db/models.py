@@ -190,6 +190,23 @@ class ClaimAudit(UUIDv7TimestampMixin, Base):
     verdict_payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
+class AuditEvent(UUIDv7TimestampMixin, Base):
+    """One progress event of a run (`citeguard_contracts.events`), stored before it
+    is published: the record a late subscriber replays (W3-01), and where the
+    worker finds the next `seq` of a run it did not start."""
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("audit_run_id", "seq", name="uq_audit_events_audit_run_id_seq"),
+        CheckConstraint("seq >= 0", name="seq"),
+    )
+
+    audit_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("audit_runs.id", ondelete="CASCADE"))
+    seq: Mapped[int]
+    event_type: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class RevisionPatch(UUIDv7TimestampMixin, Base):
     __tablename__ = "revision_patches"
     __table_args__ = (CheckConstraint(_one_of("review_state", ReviewState), name="review_state"),)

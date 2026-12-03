@@ -15,7 +15,7 @@ production, stops the process before any agent is built.
 
 from typing import Literal
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.agents.mcp import McpEndpoint
@@ -52,6 +52,9 @@ class AuditSettings(BaseSettings):
     latex_mcp_token: SecretStr = SecretStr(DEV_MCP_TOKENS["latex_mcp_token"])
     corpus_mcp_token: SecretStr = SecretStr(DEV_MCP_TOKENS["corpus_mcp_token"])
     academic_mcp_token: SecretStr = SecretStr(DEV_MCP_TOKENS["academic_mcp_token"])
+
+    # The audit worker's claims in flight per run (W2-11); the command audits one.
+    audit_claim_concurrency: int = Field(default=4, ge=1, le=32)
 
     @model_validator(mode="after")
     def fail_closed(self) -> "AuditSettings":

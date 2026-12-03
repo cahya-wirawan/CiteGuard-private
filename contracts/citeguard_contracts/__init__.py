@@ -9,7 +9,7 @@ from importlib.metadata import version
 
 from citeguard_contracts.ablation import AblationProfile, Switches, parse_profile, switches
 from citeguard_contracts.claims import ExtractedClaim, ExtractedClaimBatch
-from citeguard_contracts.commands import IngestPaperRequested
+from citeguard_contracts.commands import AuditChapterRequested, IngestPaperRequested
 from citeguard_contracts.events import (
     CacheHit,
     ClaimExtracted,
@@ -49,6 +49,7 @@ __version__ = version("citeguard-contracts")
 __all__ = [
     "PROJECT_HEADER",
     "AblationProfile",
+    "AuditChapterRequested",
     "BibEntry",
     "CacheHit",
     "CandidateCitation",

@@ -29,6 +29,7 @@ TABLES = {
     "papers",
     "paper_chunks",
     "audit_runs",
+    "audit_events",
     "claim_audits",
     "revision_patches",
     "verified_claim_cache",

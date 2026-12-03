@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
 from app.db.models import (
+    AuditEvent,
     AuditRun,
     AuthorMemory,
     ClaimAudit,
@@ -170,14 +171,17 @@ class AuditRunRepository(Repository[AuditRun]):
             metrics_summary=metrics_summary,
         )
 
-    async def mark_failed(self, run_id: uuid.UUID, error: str) -> bool:
-        """The error goes into `metrics_summary.error`; the table has no other place for it."""
+    async def mark_failed(
+        self, run_id: uuid.UUID, error: str, details: dict[str, Any] | None = None
+    ) -> bool:
+        """The error goes into `metrics_summary.error`, the table having no other
+        place for it, and any further diagnostics next to it."""
         return await self._transition(
             run_id,
             ("QUEUED", "RUNNING"),
             status="FAILED",
             completed_at=func.now(),
-            metrics_summary={"error": error},
+            metrics_summary={**(details or {}), "error": error},
         )
 
     async def _transition(
@@ -189,6 +193,26 @@ class AuditRunRepository(Repository[AuditRun]):
             .values(**values)
         )
         return await _updated(self.session, statement)
+
+
+class AuditEventRepository(Repository[AuditEvent]):
+    model = AuditEvent
+
+    async def list_for_run(self, audit_run_id: uuid.UUID, after: int = -1) -> Sequence[AuditEvent]:
+        """The run's events with a `seq` above `after`, in order."""
+        result = await self.session.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.audit_run_id == audit_run_id, AuditEvent.seq > after)
+            .order_by(AuditEvent.seq)
+        )
+        return result.all()
+
+    async def next_seq(self, audit_run_id: uuid.UUID) -> int:
+        """The `seq` the run's next event takes: 0 for a run without events."""
+        highest = await self.session.scalar(
+            select(func.max(AuditEvent.seq)).where(AuditEvent.audit_run_id == audit_run_id)
+        )
+        return 0 if highest is None else highest + 1
 
 
 class ClaimAuditRepository(Repository[ClaimAudit]):

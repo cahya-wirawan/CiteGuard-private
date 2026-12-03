@@ -15,7 +15,6 @@ import contextlib
 import logging
 import os
 import signal
-from typing import Any
 
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage
@@ -28,20 +27,12 @@ from app.ingest.parsing import PdfParser
 from app.ingest.service import IngestService, Outcome, PermanentIngestError
 from app.ingest.settings import IngestSettings
 from app.llm import LiteLlmChat
+from app.messaging.consumer import delivery_count
 from app.messaging.topology import DELIVERY_LIMIT, INGEST_PAPER, declare_topology
 
 logger = logging.getLogger("app.workers.ingest_worker")
 
 PREFETCH = 4
-
-
-def delivery_count(message: AbstractIncomingMessage) -> int:
-    """Failed deliveries before this one, as counted by the quorum queue."""
-    value: Any = (message.headers or {}).get("x-delivery-count", 0)
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
 
 
 async def handle(service: IngestService, message: AbstractIncomingMessage) -> None:

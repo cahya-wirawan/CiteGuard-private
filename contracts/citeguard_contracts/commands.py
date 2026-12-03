@@ -12,6 +12,8 @@ from typing import ClassVar
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from citeguard_contracts.ablation import AblationProfile
+
 
 class IngestPaperRequested(BaseModel):
     """A reference PDF was uploaded and waits to be parsed, chunked, embedded and
@@ -38,4 +40,33 @@ class IngestPaperRequested(BaseModel):
         description="Relative to the paper storage root: <project_id>/<paper_id>.pdf",
     )
     doc_sha256: str = Field(..., pattern=r"^[0-9a-f]{64}$")
+    requested_at: AwareDatetime
+
+
+class AuditChapterRequested(BaseModel):
+    """An audit run was created (`audit_runs` row, `QUEUED`) and waits for the
+    audit worker (W2-11): extract the claims of one chapter, audit each claim,
+    and report progress on `citeguard.events` under `audit.{run_id}.progress`.
+
+    `file_path` is relative to the project directory, where latex-mcp reads it
+    (`/data/projects/<project_id>/` in Compose). Like the ingest worker, the
+    audit worker waits up to 10 s for the run's row, so the API may publish
+    before its transaction commits; a message whose row never appears is
+    dropped. A run that is no longer `QUEUED` is not started again.
+    """
+
+    ROUTING_KEY: ClassVar[str] = "audit.chapter.requested"
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    audit_run_id: uuid.UUID
+    project_id: uuid.UUID
+    file_path: str = Field(
+        ..., min_length=1, description="The chapter, relative to the project (chapters/x.tex)"
+    )
+    section_heading: str | None = Field(
+        default=None, description="Audit only this section of the chapter"
+    )
+    bib_path: str | None = Field(default=None, description="The project's .bib file, if any")
+    ablation_profile: AblationProfile = AblationProfile.FULL
     requested_at: AwareDatetime

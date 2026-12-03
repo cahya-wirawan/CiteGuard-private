@@ -455,6 +455,7 @@ erDiagram
     PROJECTS ||--o{ AUTHOR_MEMORIES : stores
     PAPERS ||--o{ PAPER_CHUNKS : splits_into
     AUDIT_RUNS ||--o{ CLAIM_AUDITS : produces
+    AUDIT_RUNS ||--o{ AUDIT_EVENTS : reports
     CLAIM_AUDITS ||--o{ REVISION_PATCHES : suggests
     PROJECTS ||--o{ VERIFIED_CLAIM_CACHE : caches
 
@@ -542,6 +543,15 @@ erDiagram
         boolean cache_hit
         float confidence
         jsonb verdict_payload
+    }
+
+    AUDIT_EVENTS {
+        uuid id PK "DEFAULT uuidv7()"
+        uuid audit_run_id FK
+        int seq "UNIQUE (audit_run_id, seq)"
+        text event_type "CLAIM_EXTRACTED | CACHE_HIT | VERDICT_READY | PATCH_READY | RUN_COMPLETED | RUN_FAILED"
+        jsonb payload "The published event"
+        timestamptz created_at
     }
 
     REVISION_PATCHES {
@@ -675,9 +685,9 @@ Using `aio-pika`, messaging follows an explicit exchange-and-DLQ topology, decla
 
 | Exchange / Queue | Type | Routing Key | Purpose & Durability |
 | :--- | :--- | :--- | :--- |
-| `citeguard.commands` | `direct` (durable) | `audit.chapter.requested` | Routes to `q.audit.chapter` (prefetch=2, manual `ack`, dead-lettered to `citeguard.dlx` after 3 retries). |
+| `citeguard.commands` | `direct` (durable) | `audit.chapter.requested` | Routes to `q.audit.chapter` (prefetch=2, manual `ack`, dead-lettered to `citeguard.dlx` after 3 retries), consumed by `adk-worker` (`python -m app.workers.audit_worker`, `app/audit/chapter.py`). The body is `citeguard_contracts.AuditChapterRequested` (`audit_run_id`, `project_id`, `file_path`, optional `section_heading` and `bib_path`, `ablation_profile`, `requested_at`). The worker waits up to 10 s for the `audit_runs` row, leaves a finished run alone, marks the run `RUNNING`, extracts the claims and emits `CLAIM_EXTRACTED` for each in document order, then runs the per-claim workflow for at most `AUDIT_CLAIM_CONCURRENCY` claims at a time (default 4). Each finished claim is stored at once, its `claim_audits` row (ID = the claim's ID) and its patch in one transaction; the verdict's `ungrounded` flag and the patch's file, lines and rationale go into `verdict_payload`, a citation-only patch has an empty `unified_diff`. The run ends `COMPLETED` with a summary in `metrics_summary` (claim, cache-hit, patch and status counts, profile). An exception during the run cancels the claims in flight, keeps the finished ones, marks the run `FAILED` with `metrics_summary.error` (short, safe to show) and `stage`, emits `RUN_FAILED` and dead-letters the message. A run already `RUNNING` when its message arrives was left by a worker that died mid-run (RabbitMQ redelivers its unacknowledged message); it is failed the same way and not restarted, since a new audit is cheap with the claim cache. An error before the run starts is rejected for redelivery, and on the last delivery the worker fails the run itself. |
 | `citeguard.commands` | `direct` (durable) | `ingest.paper.requested` | Routes to `q.ingest.paper` (prefetch=4), consumed by the dedicated `ingest-worker` service, which parses the PDF with Docling, removes hidden text found by the pdfplumber visibility check, and writes `paper_chunks` (`pgvector`) and LightRAG/Neo4j directly (§5.0). The upload publishes before its transaction commits, so the worker waits up to 10 s for the `papers` row before dropping a message without one. A permanent failure marks the paper `FAILED` and is dead-lettered at once; any other error is rejected for redelivery, and on the last delivery (`x-delivery-count` 3) the worker marks the paper `FAILED` and dead-letters the message itself. `corpus-rag-mcp` is read-only and exposes no ingestion tool. |
-| `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`, `RUN_FAILED`) consumed by FastAPI SSE endpoints. Each event is JSON with a `type` discriminator, the `run_id`, a `seq` that counts 0, 1, 2, … per run (for replay and de-duplication), and a timezone-aware `emitted_at` (`citeguard_contracts.events`). `RUN_COMPLETED` and `RUN_FAILED` end a run. |
+| `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`, `RUN_FAILED`) consumed by FastAPI SSE endpoints. Each event is JSON with a `type` discriminator, the `run_id`, a `seq` that counts 0, 1, 2, … per run (for replay and de-duplication), and a timezone-aware `emitted_at` (`citeguard_contracts.events`). `RUN_COMPLETED` and `RUN_FAILED` end a run. The worker stores each event in `audit_events` before publishing it (transient, publisher confirms, `message_id` `{run_id}:{seq}`, on its own channel), all under one lock per run so events go out in `seq` order; the table is what a late subscriber replays (W3-01) and where a worker taking over a run continues the numbering. A failed publish is logged and does not stop the run. |
 | `citeguard.dlx` | `direct` (durable) | `dlq` | Both command queues are declared as **quorum queues** with `x-delivery-limit: 3` and `x-dead-letter-exchange: citeguard.dlx`, which is what enforces "3 retries" (classic queues do not count redeliveries): a message is dead-lettered when its delivery count exceeds 3, that is on the 4th failed delivery, with `x-first-death-reason: delivery_limit`. Only `basic.reject` (and a consumer that dies holding the message) counts as a failed delivery; a `basic.nack` requeue does not, so a consumer rejects with `requeue=True` a message it failed on. `q.citeguard.dlq` is a quorum queue too, because RabbitMQ 4 refuses transient non-exclusive queues. Captures poison messages in `q.citeguard.dlq` and marks the corresponding `audit_runs` row `FAILED` with error diagnostics. |
 
 ---
@@ -1137,6 +1147,7 @@ services:
       MODEL_FAST: ${MODEL_FAST:-openai/gpt-6-luna}
       MODEL_STRONG: ${MODEL_STRONG:-openai/gpt-6.1-terra}
       MODEL_EMBEDDING: ${MODEL_EMBEDDING:-baai/bge-m3}
+      AUDIT_CLAIM_CONCURRENCY: ${AUDIT_CLAIM_CONCURRENCY:-4}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}

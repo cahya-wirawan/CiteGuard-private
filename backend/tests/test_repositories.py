@@ -15,6 +15,7 @@ import pytest
 from app.db.base import Base, generate_uuidv7
 from app.db.models import (
     EMBEDDING_DIMENSIONS,
+    AuditEvent,
     AuditRun,
     AuthorMemory,
     ClaimAudit,
@@ -28,6 +29,7 @@ from app.db.models import (
     VerifiedClaimCache,
 )
 from app.db.repositories import (
+    AuditEventRepository,
     AuditRunRepository,
     AuthorMemoryRepository,
     ClaimAuditRepository,
@@ -42,6 +44,7 @@ from app.db.repositories import (
     VerifiedClaimCacheRepository,
 )
 from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -165,6 +168,15 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
         ),
     ),
     "claim_audits": (ClaimAuditRepository, lambda g: claim_audit(g.run.id, line_start=20)),
+    "audit_events": (
+        AuditEventRepository,
+        lambda g: AuditEvent(
+            audit_run_id=g.run.id,
+            seq=0,
+            event_type="RUN_COMPLETED",
+            payload={"type": "RUN_COMPLETED", "seq": 0, "claims_total": 0},
+        ),
+    ),
     "revision_patches": (
         RevisionPatchRepository,
         lambda g: RevisionPatch(
@@ -430,6 +442,31 @@ async def test_claims_and_patches_of_a_run_in_document_order(sessions: Sessions)
     assert [p.id for p in listed] == [early_patch.id, late_patch.id]
     assert listed[0].review_state == "PENDING"
     assert listed[0].candidate_citations == []
+
+
+async def test_audit_events_in_order_and_the_next_seq(sessions: Sessions) -> None:
+    graph = await seed(sessions)
+    other = await seed(sessions, "other@example.org")
+    async with sessions() as session, session.begin():
+        events = AuditEventRepository(session)
+        assert await events.next_seq(graph.run.id) == 0
+        for seq in (1, 0, 2):
+            await events.add(
+                AuditEvent(
+                    audit_run_id=graph.run.id, seq=seq, event_type="CACHE_HIT", payload={"seq": seq}
+                )  # fmt: skip
+            )
+    async with sessions() as session:
+        events = AuditEventRepository(session)
+        assert [e.seq for e in await events.list_for_run(graph.run.id)] == [0, 1, 2]
+        assert [e.seq for e in await events.list_for_run(graph.run.id, after=0)] == [1, 2]
+        assert await events.next_seq(graph.run.id) == 3
+        assert await events.next_seq(other.run.id) == 0
+    with pytest.raises(IntegrityError):
+        async with sessions() as session, session.begin():
+            await AuditEventRepository(session).add(
+                AuditEvent(audit_run_id=graph.run.id, seq=1, event_type="CACHE_HIT", payload={})
+            )
 
 
 async def test_patch_review_state(sessions: Sessions) -> None:
