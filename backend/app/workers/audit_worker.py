@@ -21,7 +21,9 @@ publishing error cannot close the channel the message is acknowledged on.
 The agents (`ClaimExtraction`, one `ClaimPipeline` per ablation profile, built
 on first use) are shared by every run of the process. The extraction cache and
 the claim cache (W2-13) are both in PostgreSQL, so a second audit of an
-unchanged chapter makes no model call. The configuration is
+unchanged chapter makes no model call. Every claim's ADK session is stored in
+the `adk_sessions` schema (`app.audit.sessions`, W3-06), without the
+retrieved text. The configuration is
 `AuditSettings`; without LITELLM_BASE_URL and LITELLM_API_KEY the worker exits
 with status 2 before connecting to anything. With LANGFUSE_PUBLIC_KEY and
 LANGFUSE_SECRET_KEY set, every run is traced (`app.tracing`, TDD §10.2).
@@ -37,12 +39,14 @@ from typing import Final
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage
 from citeguard_contracts import AblationProfile, AuditChapterRequested
+from google.adk.sessions.base_session_service import BaseSessionService
 from pydantic import ValidationError
 
 from app.audit.chapter import ChapterAuditor, ClaimRunner, Outcome
 from app.audit.events import AmqpEventPublisher
 from app.audit.extraction_cache import SqlExtractionCache
 from app.audit.pipeline import AgentConfig, ClaimExtraction, ClaimPipeline
+from app.audit.sessions import adk_session_service
 from app.audit.settings import AuditSettings
 from app.db.session import create_engine, create_session_factory
 from app.messaging.consumer import delivery_count
@@ -92,14 +96,22 @@ async def handle(auditor: ChapterAuditor, message: AbstractIncomingMessage) -> O
 class Pipelines:
     """One `ClaimPipeline` per ablation profile, built on first use."""
 
-    def __init__(self, config: AgentConfig, cache: ClaimCache) -> None:
+    def __init__(
+        self,
+        config: AgentConfig,
+        cache: ClaimCache,
+        session_service: BaseSessionService | None = None,
+    ) -> None:
         self.config = config
         self.cache = cache
+        self.session_service = session_service
         self._built: dict[AblationProfile, ClaimPipeline] = {}
 
     def __call__(self, profile: AblationProfile) -> ClaimRunner:
         if profile not in self._built:
-            self._built[profile] = ClaimPipeline(self.config, profile, self.cache)
+            self._built[profile] = ClaimPipeline(
+                self.config, profile, self.cache, self.session_service
+            )
         return self._built[profile]
 
     async def close(self) -> None:
@@ -111,8 +123,13 @@ class Pipelines:
 async def run(settings: AuditSettings, config: AgentConfig, stop: asyncio.Event) -> None:
     engine = create_engine(settings.database_url)
     sessions = create_session_factory(engine)
-    extraction = ClaimExtraction(config, cache=SqlExtractionCache(sessions))
-    pipelines = Pipelines(config, SqlClaimCache(sessions))
+    adk_sessions = adk_session_service(settings.database_url)
+    # Creates ADK's tables before the first claim instead of during it.
+    await adk_sessions.prepare_tables()
+    extraction = ClaimExtraction(
+        config, session_service=adk_sessions, cache=SqlExtractionCache(sessions)
+    )
+    pipelines = Pipelines(config, SqlClaimCache(sessions), adk_sessions)
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:
         consuming = await connection.channel()
@@ -145,6 +162,7 @@ async def run(settings: AuditSettings, config: AgentConfig, stop: asyncio.Event)
         await connection.close()
         await extraction.close()
         await pipelines.close()
+        await adk_sessions.close()
         await engine.dispose()
 
 
