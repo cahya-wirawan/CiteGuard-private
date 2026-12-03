@@ -3,8 +3,7 @@ import { Link, useParams } from "react-router";
 
 import { AuditRunList, StartAuditForm } from "@/audit/ProjectAudits";
 import { AppShell } from "@/components/AppShell";
-import { ApiError, describeError } from "@/lib/api";
-import { FormError } from "@/pages/LoginPage";
+import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { useProject } from "@/projects/queries";
 
 /** A project's page: start an audit, its runs (each opens the live workbench),
@@ -12,10 +11,10 @@ import { useProject } from "@/projects/queries";
 export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
-  const missing = project.error instanceof ApiError && project.error.status === 404;
+  const missing = isNotFound(project.error);
 
   return (
-    <AppShell>
+    <AppShell title={project.data?.title ?? (missing ? "Project not found" : "Project")}>
       <Link
         to="/projects"
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -23,19 +22,10 @@ export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
         <ArrowLeft className="size-4" aria-hidden />
         All projects
       </Link>
-      {project.isPending && <p className="mt-6 text-sm text-muted-foreground">Loading…</p>}
-      {missing && (
-        <div className="mt-6">
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">Project not found</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            It does not exist, or it belongs to another account.
-          </p>
-        </div>
-      )}
+      {project.isPending && <LoadingState label="Loading the project…" className="mt-6" />}
+      {missing && <NotFoundState title="Project not found" />}
       {project.isError && !missing && (
-        <div className="mt-6">
-          <FormError message={describeError(project.error)} />
-        </div>
+        <ErrorState error={project.error} onRetry={() => void project.refetch()} className="mt-6" />
       )}
       {project.data && (
         <div className="mt-6">
@@ -49,7 +39,7 @@ export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
           </h2>
           <Link
             to={`/projects/${project.data.id}/corpus`}
-            className="mt-3 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+            className="mt-3 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
           >
             <span className="flex items-center gap-3">
               <Library className="size-5 text-muted-foreground" aria-hidden />
@@ -64,7 +54,7 @@ export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
           </Link>
           <Link
             to={`/projects/${project.data.id}/graph`}
-            className="mt-3 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+            className="mt-3 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
           >
             <span className="flex items-center gap-3">
               <Network className="size-5 text-muted-foreground" aria-hidden />

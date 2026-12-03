@@ -3,6 +3,9 @@ import { lazy, Suspense, useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router";
 
 import { RequireAuth } from "@/auth/session";
+import { PageTitle } from "@/components/AppShell";
+import { LoadingState } from "@/components/states";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { ApiError } from "@/lib/api";
 import { LoginPage } from "@/pages/LoginPage";
 import { ProjectPage } from "@/pages/ProjectPage";
@@ -34,7 +37,7 @@ const ProjectGraphPage = lazy(() =>
   import("@/pages/ProjectGraphPage").then((module) => ({ default: module.ProjectGraphPage })),
 );
 
-const pageFallback = <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
+const pageFallback = <LoadingState className="p-6" />;
 
 // The workbench over recorded data, in the development server only (and in tests).
 const RecordedWorkbenchPage = import.meta.env.DEV
@@ -109,7 +112,7 @@ export function AppRoutes() {
         <Route
           path="/dev/workbench"
           element={
-            <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Loading…</p>}>
+            <Suspense fallback={pageFallback}>
               <RecordedWorkbenchPage />
             </Suspense>
           }
@@ -123,9 +126,12 @@ export function AppRoutes() {
 
 function NotFound() {
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-3 px-4">
+    <main id="main" className="relative flex min-h-svh flex-col items-center justify-center gap-3 px-4">
+      <PageTitle title="Page not found" />
+      <ThemeToggle className="absolute top-4 right-4" />
       <h1 className="font-serif text-3xl font-semibold">Page not found</h1>
-      <Link to="/projects" className="text-sm text-primary underline-offset-4 hover:underline">
+      <p className="text-sm text-muted-foreground">There is no page at this address.</p>
+      <Link to="/projects" className="text-sm text-primary underline underline-offset-4 hover:decoration-2">
         Go to your projects
       </Link>
     </main>

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { AppShell } from "@/components/AppShell";
+import { EmptyState, ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { BibliographyCard } from "@/corpus/BibliographyCard";
 import {
   loadBibliography,
@@ -13,8 +14,6 @@ import type { BibEntry } from "@/corpus/bibtex";
 import { MissingList, PaperList } from "@/corpus/PaperList";
 import { POLL_INTERVAL_MS, usePapers } from "@/corpus/queries";
 import { type Preset, UploadForm } from "@/corpus/UploadForm";
-import { ApiError, describeError } from "@/lib/api";
-import { FormError } from "@/pages/LoginPage";
 import { useProject } from "@/projects/queries";
 
 /**
@@ -48,12 +47,10 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
   };
   const add = (entry: BibEntry) => setPreset({ entry, nonce: Date.now() });
 
-  const notFound =
-    (project.error instanceof ApiError && project.error.status === 404) ||
-    (papers.error instanceof ApiError && papers.error.status === 404);
+  const notFound = isNotFound(project.error) || isNotFound(papers.error);
 
   return (
-    <AppShell>
+    <AppShell title={notFound ? "Project not found" : `Corpus · ${project.data?.title ?? "Project"}`}>
       <Link
         to={`/projects/${projectId}`}
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -62,12 +59,7 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
         {project.data?.title ?? "Project"}
       </Link>
       {notFound ? (
-        <div className="mt-6">
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">Project not found</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            It does not exist, or it belongs to another account.
-          </p>
-        </div>
+        <NotFoundState title="Project not found" />
       ) : (
         <div className="mt-6 grid gap-10 md:grid-cols-[1fr_20rem]">
           <div className="grid content-start gap-8">
@@ -81,16 +73,14 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
                   passages with their page numbers and added to the project's knowledge graph.
                 </p>
               </div>
-              {papers.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
-              {papers.isError && <FormError message={describeError(papers.error)} />}
+              {papers.isPending && <LoadingState label="Loading the papers…" />}
+              {papers.isError && (
+                <ErrorState error={papers.error} onRetry={() => void papers.refetch()} />
+              )}
               {papers.data?.length === 0 && (
-                <div className="rounded-xl border border-dashed px-6 py-12 text-center">
-                  <Library className="mx-auto size-6 text-muted-foreground" aria-hidden />
-                  <p className="mt-3 font-medium">No papers yet</p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Add the PDF of each paper your thesis cites.
-                  </p>
-                </div>
+                <EmptyState icon={Library} title="No papers yet">
+                  Add the PDF of each paper your thesis cites.
+                </EmptyState>
               )}
               {papers.data && papers.data.length > 0 && (
                 <PaperList papers={papers.data} bibKeys={bibKeys} />

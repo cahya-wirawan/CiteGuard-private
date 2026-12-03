@@ -72,7 +72,7 @@ export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps)
               <button
                 type="button"
                 onClick={() => onSelect(other.claim_id)}
-                className="flex w-full flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-left text-sm transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="flex w-full flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-left text-sm transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring"
               >
                 <span className="flex w-full items-center justify-between gap-2">
                   <span className="font-mono text-xs">{other.cite_key}</span>
@@ -386,7 +386,7 @@ function CandidateCard({ candidate }: { candidate: CandidateCitation }) {
             href={link}
             target="_blank"
             rel="noreferrer noopener"
-            className="inline-flex items-center gap-0.5 text-primary underline-offset-4 hover:underline"
+            className="inline-flex items-center gap-0.5 text-primary underline underline-offset-4 hover:decoration-2"
           >
             {candidate.doi ? "DOI" : "arXiv"}
             <ExternalLink className="size-3" aria-hidden />

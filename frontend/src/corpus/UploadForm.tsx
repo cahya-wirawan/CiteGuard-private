@@ -195,7 +195,7 @@ export function UploadForm({
             onDrop={onDrop}
             aria-describedby={`${id}-file-hint`}
             className={cn(
-              "grid place-items-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-6 text-center text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+              "grid place-items-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-6 text-center text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
               dragging ? "border-primary bg-accent" : "border-input hover:bg-accent/60",
             )}
           >

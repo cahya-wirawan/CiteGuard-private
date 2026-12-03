@@ -148,7 +148,7 @@ test("a claim's row in the drawer focuses it in every pane", async () => {
   stream.emit(extracted(OKAFOR));
   stream.emit(verdict(OKAFOR));
   const row = await within(telemetry()).findByRole("button", { name: /L6 · okafor2019/ });
-  await waitFor(() => expect(row).toBeEnabled());
+  await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Go to claim" })).toHaveTextContent("L6 · okafor2019"));
 
   await user.click(row);

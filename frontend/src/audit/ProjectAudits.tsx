@@ -5,11 +5,12 @@
    read it (GET /projects/{id}/files); otherwise its path is typed. Every audit
    started here runs the full system (the API allows no other profile). */
 
-import { CircleAlert, CircleCheck, Loader2, Play } from "lucide-react";
+import { CircleAlert, CircleCheck, FileSearch, Loader2, Play } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
+import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,7 @@ const isChapter = (path: string) => /\.(tex|md)$/i.test(path);
 const isBib = (path: string) => /\.bib$/i.test(path);
 
 const selectClass =
-  "flex h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "flex h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring";
 
 function startError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -204,16 +205,14 @@ export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?
       <h2 id="audits-heading" className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
         Audits
       </h2>
-      {runs.isPending && <p className="mt-3 text-sm text-muted-foreground">Loading…</p>}
+      {runs.isPending && <LoadingState label="Loading the audits…" className="mt-3" />}
       {runs.isError && (
-        <div className="mt-3">
-          <FormError message={describeError(runs.error)} />
-        </div>
+        <ErrorState error={runs.error} onRetry={() => void runs.refetch()} className="mt-3" />
       )}
       {runs.data?.length === 0 && (
-        <p className="mt-3 rounded-xl border border-dashed px-6 py-8 text-center text-sm text-muted-foreground">
-          No audits yet. Start one above.
-        </p>
+        <EmptyState icon={FileSearch} title="No audits yet" className="mt-3 py-8">
+          Start one above.
+        </EmptyState>
       )}
       {runs.data && runs.data.length > 0 && (
         <ul className="mt-3 divide-y rounded-xl border bg-card">
@@ -221,7 +220,7 @@ export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?
             <li key={run.id}>
               <Link
                 to={`/projects/${projectId}/audits/${run.id}`}
-                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
               >
                 <RunStatus run={run} />
                 <span className="font-mono text-sm">{run.file_path}</span>

@@ -53,7 +53,7 @@ export function EvidenceInspector({
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground" aria-live="polite">
+        <p className="text-sm text-muted-foreground">
           {claim ? `Claim ${index + 1} of ${claims.length}` : `${claims.length} claims`}
         </p>
         <div className="flex gap-1">
@@ -150,7 +150,7 @@ function ClaimEvidence({
               aria-selected={other === claim}
               onClick={() => onSelect(other.claim_id)}
               className={cn(
-                "rounded-md border px-2 py-1 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                "rounded-md border px-2 py-1 font-mono text-xs transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
                 other === claim ? "border-foreground/40 bg-card" : "text-muted-foreground hover:bg-accent",
               )}
             >

@@ -10,8 +10,11 @@
 @import "@fontsource-variable/source-serif-4";
 @import "@fontsource-variable/jetbrains-mono";
 
-/* Dark mode follows the operating system. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Dark mode: the `dark` class on <html>, set before the first paint by
+   public/theme-init.js from the reader's choice (System, Light or Dark, kept in
+   localStorage) and kept current by src/lib/theme.ts. "System" follows
+   prefers-color-scheme. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   /* Warm archival paper canvas, white cards, stone borders. */
@@ -33,7 +36,9 @@
   --destructive: #a8432f;
   --destructive-foreground: #ffffff;
   --border: #e7e5e4;
-  --input: #d6d3d1;
+  /* Form-control borders need 3:1 against the card and the canvas (WCAG 1.4.11);
+     --border is for decorative separators only. */
+  --input: #8a837b;
   --ring: #5b6f94;
   --radius: 0.5rem;
 
@@ -50,40 +55,38 @@
   --status-cached-soft: #ebe7f5;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    /* Deep charcoal-slate with warm off-white ink. */
-    --background: #111318;
-    --foreground: #ede8e0;
-    --card: #181b22;
-    --card-foreground: #ede8e0;
-    --popover: #181b22;
-    --popover-foreground: #ede8e0;
-    --primary: #c9d4ea;
-    --primary-foreground: #111318;
-    --secondary: #232731;
-    --secondary-foreground: #ede8e0;
-    --muted: #1f232b;
-    --muted-foreground: #a39c92;
-    --accent: #262a34;
-    --accent-foreground: #ede8e0;
-    --destructive: #e08b76;
-    --destructive-foreground: #111318;
-    --border: #2b303a;
-    --input: #3a404c;
-    --ring: #8a9dc4;
+/* Deep charcoal-slate with warm off-white ink. */
+:root.dark {
+  --background: #111318;
+  --foreground: #ede8e0;
+  --card: #181b22;
+  --card-foreground: #ede8e0;
+  --popover: #181b22;
+  --popover-foreground: #ede8e0;
+  --primary: #c9d4ea;
+  --primary-foreground: #111318;
+  --secondary: #232731;
+  --secondary-foreground: #ede8e0;
+  --muted: #1f232b;
+  --muted-foreground: #a39c92;
+  --accent: #262a34;
+  --accent-foreground: #ede8e0;
+  --destructive: #e08b76;
+  --destructive-foreground: #111318;
+  --border: #2b303a;
+  --input: #707888;
+  --ring: #8a9dc4;
 
-    --status-supported: #7cc3a0;
-    --status-supported-soft: #1b2e25;
-    --status-partial: #e0b467;
-    --status-partial-soft: #33291a;
-    --status-contradicted: #e08b76;
-    --status-contradicted-soft: #3a221d;
-    --status-not-found: #a7b0bc;
-    --status-not-found-soft: #252a32;
-    --status-cached: #b4a6e3;
-    --status-cached-soft: #29243a;
-  }
+  --status-supported: #7cc3a0;
+  --status-supported-soft: #1b2e25;
+  --status-partial: #e0b467;
+  --status-partial-soft: #33291a;
+  --status-contradicted: #e08b76;
+  --status-contradicted-soft: #3a221d;
+  --status-not-found: #a7b0bc;
+  --status-not-found-soft: #252a32;
+  --status-cached: #b4a6e3;
+  --status-cached-soft: #29243a;
 }
 
 @theme inline {
@@ -141,13 +144,32 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   html {
     color-scheme: light dark;
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
+  }
+  /* A visible focus ring for every focusable element that does not draw its own
+     (links, the editor, focus targets of the skip links); 3:1 against the
+     canvas in both themes (WCAG 1.4.11, 2.4.7). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Reduced motion: no pulsing, sliding or spinning, and no smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -205,6 +227,34 @@
     background-color: var(--cg-soft);
     border-radius: 3px;
     font-weight: 600;
+  }
+  /* Each cite key ends in its claim's status glyph (the margin pill's), so a
+     sentence with several claims shows each one's status without colour. The
+     glyph is decoration for assistive technology (the claim menu names it). */
+  .cg-cite::after {
+    margin-left: 2px;
+    font-size: 0.8em;
+    font-weight: 700;
+    vertical-align: super;
+    line-height: 0;
+  }
+  .cg-cite.cg-supported::after {
+    content: "✓" / "";
+  }
+  .cg-cite.cg-partial::after {
+    content: "◐" / "";
+  }
+  .cg-cite.cg-contradicted::after {
+    content: "✕" / "";
+  }
+  .cg-cite.cg-not-found::after {
+    content: "?" / "";
+  }
+  .cg-cite.cg-ungrounded::after {
+    content: "!" / "";
+  }
+  .cg-cite.cg-remembered::after {
+    content: "⚑" / "";
   }
   .cg-cite-selected {
     outline: 1.5px solid var(--cg);
