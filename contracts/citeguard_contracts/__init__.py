@@ -7,6 +7,7 @@ Changing a field here changes a contract between tracks: see CONTRIBUTING.md,
 from importlib.metadata import version
 
 from citeguard_contracts.claims import ExtractedClaim, ExtractedClaimBatch
+from citeguard_contracts.commands import IngestPaperRequested
 from citeguard_contracts.events import (
     CacheHit,
     ClaimExtracted,
@@ -55,6 +56,7 @@ __all__ = [
     "GraphEntity",
     "GraphRelation",
     "IndexStatus",
+    "IngestPaperRequested",
     "PageText",
     "PatchReady",
     "ProgressEvent",

@@ -539,7 +539,7 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | Method & Path | Purpose | Auth |
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Liveness: the process is up and reports its version. Touches no other service. | Public |
-| `GET /api/v1/health/ready` | Readiness: `200` when the database answers within 3 seconds, `503` otherwise. RabbitMQ joins the check in W2-01. The failure reason is logged, never returned. | Public |
+| `GET /api/v1/health/ready` | Readiness: `200` when the database and RabbitMQ each answer within 3 seconds, `503` otherwise, with `checks: {database, rabbitmq}`. The failure reason is logged, never returned. | Public |
 | `GET /api/v1/auth/config` | Returns the active auth mode (`dev` or `prod`) and its `login_url` (a POST target in dev mode, a browser redirect in prod mode) so the frontend renders the appropriate login UI. | Public |
 | `GET /api/v1/auth/me` | Returns the logged-in user (`id`, `email`, `display_name`, `auth_provider`). | Authenticated |
 | `POST /api/v1/auth/dev/login` | Enabled **only** when `AUTH_MODE=dev`. Validates simple email/password or dev test user and sets HTTP-only JWT cookie. | Public (Dev only) |
@@ -550,7 +550,7 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | `POST /api/v1/projects` | Creates a thesis project (`{title}`, 1 to 200 characters after trimming) owned by the caller and reserves its LightRAG workspace name `p<32 hex digits of the project ID>`: LightRAG's safe names are lowercase letters and digits, starting with a letter, at most 41 characters, which a hyphenated UUID is not. LightRAG creates the workspace's rows and Neo4j label on the first insert. Returns `201` with a `Location` header. | Authenticated |
 | `GET /api/v1/projects` | Lists the caller's projects, oldest first, as `{items: [...]}`. | Authenticated |
 | `GET /api/v1/projects/{id}` & `PATCH` | Returns the project (`id`, `title`, `created_at`); `PATCH` changes its title. | Owner |
-| `POST /api/v1/projects/{id}/papers` | Uploads reference PDF + `.bib` metadata, stores blob, publishes `ingest.paper.requested` to RabbitMQ. | Owner |
+| `POST /api/v1/projects/{id}/papers` | Uploads a reference PDF with its BibTeX metadata as a multipart form: `file` (sent as `application/pdf`, starting with `%PDF-`, at most `PAPER_MAX_MB`, default 50) and the fields `cite_key` (required, BibTeX key characters, unique per project), `title`, `year` and `doi`. The thesis's `.bib` file itself stays in the thesis repository, where `latex-mcp` is its one parser; the upload only ties a PDF to one of its keys. Creates the `papers` row as `PENDING`, stores the PDF in the paper storage as `<project_id>/<paper_id>.pdf` (staged under `.staging/` and renamed into place once the row exists), publishes `ingest.paper.requested` (`citeguard_contracts.IngestPaperRequested`) with publisher confirms, and then commits; if publishing fails, nothing is kept and the answer is `503 broker_unavailable`. Returns `201` with the paper. Errors: `409 duplicate_cite_key`, `413 pdf_too_large` (or `body_too_large`, when the body is cut off while it is received), `415 unsupported_media_type`, `422 not_a_pdf`. | Owner |
 | `POST /api/v1/projects/{id}/audits` | Uploads/selects `.tex`/`.md` section, creates `audit_runs` row (UUID v7), publishes `audit.chapter.requested` to RabbitMQ, returns `202 Accepted`. | Owner |
 | `GET /api/v1/audits/{run_id}/stream` | Server-Sent Events (SSE) stream relaying real-time per-claim verdicts, cache hits, and LangFuse trace URLs from RabbitMQ. | Owner |
 | `GET /api/v1/audits/{run_id}/report` | Returns full claim audit results, unified LaTeX patches, and linked Neo4j subgraph JSON. | Owner |
@@ -558,14 +558,14 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 
 ### 7.2 RabbitMQ Topology & Worker Guarantees
 
-Using `aio-pika` (or `FastStream` with RabbitMQ broker), messaging follows an explicit exchange-and-DLQ topology:
+Using `aio-pika`, messaging follows an explicit exchange-and-DLQ topology, declared in code (`app/messaging/topology.py`, `declare_topology`) by every process that uses it; declaring is idempotent. Command bodies are the JSON of the models in `citeguard_contracts.commands`, published persistent, with publisher confirms and `mandatory`, `message_id` set to the row's ID and `type` set to the routing key:
 
 | Exchange / Queue | Type | Routing Key | Purpose & Durability |
 | :--- | :--- | :--- | :--- |
 | `citeguard.commands` | `direct` (durable) | `audit.chapter.requested` | Routes to `q.audit.chapter` (prefetch=2, manual `ack`, dead-lettered to `citeguard.dlx` after 3 retries). |
 | `citeguard.commands` | `direct` (durable) | `ingest.paper.requested` | Routes to `q.ingest.paper` (prefetch=4), consumed by the dedicated `ingest-worker` service, which parses the PDF with Docling, removes hidden text found by the pdfplumber visibility check, and writes `paper_chunks` (`pgvector`) and LightRAG/Neo4j directly. `corpus-rag-mcp` is read-only and exposes no ingestion tool. |
 | `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`, `RUN_FAILED`) consumed by FastAPI SSE endpoints. Each event is JSON with a `type` discriminator, the `run_id`, a `seq` that counts 0, 1, 2, … per run (for replay and de-duplication), and a timezone-aware `emitted_at` (`citeguard_contracts.events`). `RUN_COMPLETED` and `RUN_FAILED` end a run. |
-| `citeguard.dlx` | `direct` (durable) | `dlq` | Both command queues are declared as **quorum queues** with `x-delivery-limit: 3` and `x-dead-letter-exchange: citeguard.dlx`, which is what enforces "3 retries" (classic queues do not count redeliveries). Captures poison messages in `q.citeguard.dlq` and marks the corresponding `audit_runs` row `FAILED` with error diagnostics. |
+| `citeguard.dlx` | `direct` (durable) | `dlq` | Both command queues are declared as **quorum queues** with `x-delivery-limit: 3` and `x-dead-letter-exchange: citeguard.dlx`, which is what enforces "3 retries" (classic queues do not count redeliveries): a message is dead-lettered when its delivery count exceeds 3, that is on the 4th failed delivery, with `x-first-death-reason: delivery_limit`. Only `basic.reject` (and a consumer that dies holding the message) counts as a failed delivery; a `basic.nack` requeue does not, so a consumer rejects with `requeue=True` a message it failed on. `q.citeguard.dlq` is a quorum queue too, because RabbitMQ 4 refuses transient non-exclusive queues. Captures poison messages in `q.citeguard.dlq` and marks the corresponding `audit_runs` row `FAILED` with error diagnostics. |
 
 ---
 
@@ -793,7 +793,7 @@ This image was built and checked in W1-14. `frontend/nginx.conf` serves the buil
 
 ### 11.3 Reference `docker-compose.yml` (Development Defaults)
 
-This file is the development and demo stack. The `:-` fallbacks are development credentials, and the PostgreSQL, Neo4j and RabbitMQ management ports are published on `127.0.0.1` only, for host-run migrations, tests and debugging. PostgreSQL uses host port 15432 (`POSTGRES_HOST_PORT`) so that it does not clash with a local PostgreSQL. A production deployment must supply every secret explicitly and remove those `ports` entries. The repository's `docker-compose.yml` grows towards this file: it starts with the three data services (task W1-03), and each later task adds its service. LangFuse is not part of the stack: the services export traces to LangFuse Cloud (§10.2), and tracing stays off while the two keys are empty. The models are not part of the stack either: `LITELLM_BASE_URL` and `LITELLM_API_KEY` have no default and must be set in `.env`.
+This file is the development and demo stack. The `:-` fallbacks are development credentials, and the PostgreSQL, Neo4j and RabbitMQ ports are published on `127.0.0.1` only, for host-run migrations, tests and debugging. PostgreSQL uses host port 15432 (`POSTGRES_HOST_PORT`) and RabbitMQ's AMQP listener host port 15673 (`RABBITMQ_HOST_PORT`), so that they do not clash with a local PostgreSQL or RabbitMQ; the management port is `RABBITMQ_MGMT_HOST_PORT` (default 15672), which the RabbitMQ tests use to create a throwaway virtual host per test. A production deployment must supply every secret explicitly and remove those `ports` entries. The repository's `docker-compose.yml` grows towards this file: it starts with the three data services (task W1-03), and each later task adds its service. LangFuse is not part of the stack: the services export traces to LangFuse Cloud (§10.2), and tracing stays off while the two keys are empty. The models are not part of the stack either: `LITELLM_BASE_URL` and `LITELLM_API_KEY` have no default and must be set in `.env`.
 
 ```yaml
 name: citeguard
@@ -842,7 +842,8 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-citeguard}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-citeguard_mq_dev}
     ports:
-      - "127.0.0.1:15672:15672"
+      - "127.0.0.1:${RABBITMQ_HOST_PORT:-15673}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -945,6 +946,8 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
+      PAPER_STORAGE_DIR: /data/papers
+      PAPER_MAX_MB: ${PAPER_MAX_MB:-50}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

@@ -196,7 +196,7 @@ API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry
 | Model access | The group's LiteLLM server, for language models and embeddings |
 | Tools | FastMCP over Streamable HTTP |
 | API | FastAPI, Pydantic v2, Server-Sent Events |
-| Messaging | RabbitMQ (`aio-pika` or FastStream) |
+| Messaging | RabbitMQ (`aio-pika`) |
 | Relational and vector store | PostgreSQL 18 with `pgvector` (HNSW), `tsvector` (GIN), native `uuidv7()` |
 | ORM and migrations | SQLAlchemy 2.0 async, Alembic |
 | Knowledge graph | Neo4j 5, LightRAG |
@@ -229,7 +229,7 @@ citeguard/
 └── docker-compose.yml
 ```
 
-The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication and the projects API; the frontend has the login and project pages. `docker-compose.yml` starts the data services only. `benchmarks/` has the data format, its validator and the corpus fetch script ([annotator guide](benchmarks/README.md)); the data itself is still empty. The other subdirectories of `backend/app/` do not exist yet.
+The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication, the projects API, the reference paper upload and the RabbitMQ topology; the frontend has the login and project pages. `docker-compose.yml` starts the data services only. `benchmarks/` has the data format, its validator and the corpus fetch script ([annotator guide](benchmarks/README.md)); the data itself is still empty. The other subdirectories of `backend/app/` do not exist yet.
 
 ## Development
 
@@ -270,7 +270,7 @@ Local endpoints. Every port is bound to `127.0.0.1`, so only this machine can re
 | :--- | :--- | :--- |
 | PostgreSQL | `127.0.0.1:15432` by default; override with `POSTGRES_HOST_PORT` | yes |
 | Neo4j browser | http://localhost:7474 (user `neo4j`) | yes |
-| RabbitMQ management | http://localhost:15672 | yes |
+| RabbitMQ | AMQP on `127.0.0.1:15673` (`RABBITMQ_HOST_PORT`); management UI at http://localhost:15672 (`RABBITMQ_MGMT_HOST_PORT`) | yes |
 | API | http://localhost:8000, interactive docs at `/api/v1/docs` in development | on the host: `uv run uvicorn app.main:app --reload`; in Compose from a later task |
 | Frontend | http://localhost:5173 | on the host: `corepack pnpm dev` in `frontend/`, which forwards `/api` to the API; in Compose from a later task |
 
@@ -290,6 +290,10 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
+| `RABBITMQ_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` | The host ports for RabbitMQ's AMQP listener and management API (optional; defaults 15673 and 15672) |
+| `RABBITMQ_URL` | The broker the API publishes to (optional on the host; defaults to the development broker on `127.0.0.1:15673`; required when `ENVIRONMENT=production`) |
+| `PAPER_STORAGE_DIR` | Where the API stores uploaded reference PDFs (optional; default `/data/papers`, the `paper_storage` volume in Compose) |
+| `PAPER_MAX_MB` | The largest reference PDF accepted, in megabytes (optional; default 50) |
 | `DATABASE_URL` | The database that the migrations and the database tests connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth |
 | `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |

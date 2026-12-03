@@ -60,7 +60,9 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-citeguard}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-citeguard_mq_dev}
     ports:
-      - "127.0.0.1:15672:15672" # management UI
+      # AMQP for host-run tests and workers; 15673 so it does not clash with a local RabbitMQ.
+      - "127.0.0.1:${RABBITMQ_HOST_PORT:-15673}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672" # management UI
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:

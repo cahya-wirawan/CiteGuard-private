@@ -40,6 +40,22 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # The messaging and upload tests need RabbitMQ: AMQP and the management
+      # API (for a throwaway virtual host per test) on the host ports of
+      # docker-compose.yml.
+      rabbitmq:
+        image: rabbitmq:4.4-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: citeguard
+          RABBITMQ_DEFAULT_PASS: citeguard_mq_dev
+        ports:
+          - 15673:5672
+          - 15672:15672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 24
     steps:
       - uses: actions/checkout@v7
       # setup-uv has no moving v10 tag, only exact releases, so pin the release.

@@ -1,14 +1,17 @@
 """The API settings, in particular the fail-closed production checks (TDD §8)."""
 
+from pathlib import Path
+
 import pytest
 from app.db.session import DEFAULT_DATABASE_URL
-from app.settings import Settings
+from app.settings import DEFAULT_RABBITMQ_URL, Settings
 from pydantic import ValidationError
 
 pytestmark = pytest.mark.usefixtures("clean_env")
 
 SECRET = "x" * 32
 PRODUCTION_DB = "postgresql+asyncpg://citeguard:secret@db.internal:5432/citeguard"
+PRODUCTION_MQ = "amqp://citeguard:secret@mq.internal:5672/"
 
 
 def google(monkeypatch: pytest.MonkeyPatch, secret: str = SECRET) -> None:
@@ -21,13 +24,18 @@ def google(monkeypatch: pytest.MonkeyPatch, secret: str = SECRET) -> None:
     monkeypatch.setenv("JWT_SECRET_KEY", secret)
 
 
-def test_defaults_are_a_local_development_setup() -> None:
+def test_defaults_are_a_local_development_setup(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.delenv("DATABASE_URL", raising=False)
+    clean_env.delenv("RABBITMQ_URL", raising=False)
     settings = Settings()
     assert settings.environment == "development"
     assert settings.auth_mode == "dev"
     assert settings.database_url == DEFAULT_DATABASE_URL
     assert settings.cors_origins == ["http://localhost:5173"]
     assert settings.jwt_secret_key is None
+    assert settings.rabbitmq_url == DEFAULT_RABBITMQ_URL
+    assert settings.paper_storage_dir == Path("/data/papers")
+    assert settings.paper_max_bytes == 50 * 1024 * 1024
 
 
 def test_dev_login_is_refused_in_production(clean_env: pytest.MonkeyPatch) -> None:
@@ -43,6 +51,7 @@ def test_dev_login_is_refused_in_production(clean_env: pytest.MonkeyPatch) -> No
 def test_production_with_google_login_is_accepted(clean_env: pytest.MonkeyPatch) -> None:
     clean_env.setenv("ENVIRONMENT", "production")
     clean_env.setenv("DATABASE_URL", PRODUCTION_DB)
+    clean_env.setenv("RABBITMQ_URL", PRODUCTION_MQ)
     clean_env.setenv("CORS_ORIGINS", "https://citeguard.example")
     google(clean_env)
     settings = Settings()
@@ -56,6 +65,22 @@ def test_production_needs_an_explicit_database_url(clean_env: pytest.MonkeyPatch
     clean_env.delenv("DATABASE_URL", raising=False)
     google(clean_env)
     with pytest.raises(ValidationError, match="DATABASE_URL set explicitly"):
+        Settings()
+
+
+def test_production_needs_an_explicit_rabbitmq_url(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("ENVIRONMENT", "production")
+    clean_env.setenv("DATABASE_URL", PRODUCTION_DB)
+    clean_env.delenv("RABBITMQ_URL", raising=False)
+    google(clean_env)
+    with pytest.raises(ValidationError, match="RABBITMQ_URL set explicitly"):
+        Settings()
+
+
+@pytest.mark.parametrize("value", ["0", "501", "big"])
+def test_the_paper_size_limit_is_bounded(clean_env: pytest.MonkeyPatch, value: str) -> None:
+    clean_env.setenv("PAPER_MAX_MB", value)
+    with pytest.raises(ValidationError):
         Settings()
 
 

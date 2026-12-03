@@ -10,12 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 import app as app_package
-from app.api import health, projects
+from app.api import health, papers, projects
 from app.api.errors import install_error_handlers
+from app.api.limits import install_body_size_limit
 from app.auth import routes as auth_routes
 from app.auth.strategies import build_strategy
 from app.auth.tokens import TokenService
 from app.db.session import create_engine, create_session_factory
+from app.messaging.broker import Broker
 from app.settings import Settings
 
 API_PREFIX = "/api/v1"
@@ -26,12 +28,16 @@ def create_app(settings: Settings) -> FastAPI:
     async def lifespan(api: FastAPI) -> AsyncIterator[None]:
         # The engine connects lazily, so the API starts even while the
         # database is still coming up; /health/ready reports it.
+        # So does the RabbitMQ connection, on the first publish.
         engine = create_engine(settings.database_url)
         api.state.engine = engine
         api.state.sessions = create_session_factory(engine)
+        broker = Broker(settings.rabbitmq_url)
+        api.state.broker = broker
         try:
             yield
         finally:
+            await broker.close()
             await engine.dispose()
 
     # The interactive documentation is for development only.
@@ -52,6 +58,8 @@ def create_app(settings: Settings) -> FastAPI:
     strategy = build_strategy(settings, secret)
     install_error_handlers(api)
     strategy.install(api)
+    # The largest body any route takes is a paper upload.
+    install_body_size_limit(api, settings.paper_max_bytes + papers.FORM_OVERHEAD_BYTES)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -64,6 +72,7 @@ def create_app(settings: Settings) -> FastAPI:
     v1 = APIRouter(prefix=API_PREFIX)
     v1.include_router(health.router)
     v1.include_router(projects.router)
+    v1.include_router(papers.router)
     v1.include_router(
         auth_routes.build_router(strategy, secure=settings.environment == "production")
     )

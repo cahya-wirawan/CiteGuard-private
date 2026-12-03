@@ -3,8 +3,7 @@
 - `GET /api/v1/health`: the process is up. Touches nothing else, so it suits a
   container health check.
 - `GET /api/v1/health/ready`: the API can serve requests, i.e. the database
-  answers. 503 otherwise. RabbitMQ joins the check when the API starts
-  publishing to it (W2-01).
+  and RabbitMQ answer. 503 otherwise.
 """
 
 import asyncio
@@ -50,5 +49,16 @@ async def ready(request: Request) -> JSONResponse:
         # Logged, not returned: the error text could reveal hosts or credentials.
         logger.warning("readiness: database unavailable", exc_info=True)
         database = "unavailable"
-    body = Readiness(status=database, checks={"database": database})
-    return JSONResponse(body.model_dump(), status_code=200 if database == "ok" else 503)
+    rabbitmq: Literal["ok", "unavailable"] = "unavailable"
+    try:
+        async with asyncio.timeout(READY_TIMEOUT_SECONDS):
+            if await request.app.state.broker.ping():
+                rabbitmq = "ok"
+    except TimeoutError:
+        logger.warning("readiness: RabbitMQ did not answer in time")
+    checks: dict[str, Literal["ok", "unavailable"]] = {"database": database, "rabbitmq": rabbitmq}
+    status: Literal["ok", "unavailable"] = (
+        "ok" if all(v == "ok" for v in checks.values()) else "unavailable"
+    )
+    body = Readiness(status=status, checks=checks)
+    return JSONResponse(body.model_dump(), status_code=200 if status == "ok" else 503)
