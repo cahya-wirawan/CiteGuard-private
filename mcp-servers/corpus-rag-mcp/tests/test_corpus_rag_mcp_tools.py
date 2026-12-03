@@ -301,6 +301,14 @@ async def test_dense_only_profile_skips_the_lexical_search(corpus: Corpus) -> No
         await spy.close()
 
 
+async def test_unknown_profile_is_refused(corpus: Corpus, store: CorpusStore) -> None:
+    """A misspelt profile must not silently run as `full`."""
+    with pytest.raises(ToolError, match="unknown ablation profile 'dense_only'"):
+        await search(
+            store, HashingEmbedder(), corpus.project, "6.3", headers={PROFILE_HEADER: "dense_only"}
+        )
+
+
 async def test_bm25_ranks_an_exact_number_first(corpus: Corpus, store: CorpusStore) -> None:
     """The lexical list alone puts the one chunk with a rare number on top."""
     ranking = await store.lexical_ranking(corpus.paper_ids["lindqvist2025"], "keeps 6.3 passages")

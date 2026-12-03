@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from citeguard_contracts import ChunkHit, GraphContext, IndexStatus, PageText
+from citeguard_contracts.ablation import PROFILE_HEADER as PROFILE_HEADER_NAME
+from citeguard_contracts.ablation import AblationProfile, Switches, switches
 from citeguard_mcp import create_server, load_token, serve
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -69,8 +71,9 @@ LIGHTRAG_ENV_DEFAULTS = {
 # They override the project's workspace in LightRAG's constructor (TDD §5.1).
 WORKSPACE_OVERRIDES = ("WORKSPACE", "POSTGRES_WORKSPACE", "NEO4J_WORKSPACE")
 PROJECT_HEADER = "x-citeguard-project-id"
-PROFILE_HEADER = "x-citeguard-ablation-profile"
-DENSE_ONLY = "dense-only"
+# Header names are case-insensitive; get_http_headers() returns them in lower case.
+PROFILE_HEADER = PROFILE_HEADER_NAME.lower()
+DENSE_ONLY = AblationProfile.DENSE_ONLY.value
 MAX_QUERY_CHARS = 2000
 MAX_TOP_K = 20
 MAX_RADIUS = 3
@@ -168,8 +171,14 @@ def _project(project_id: str) -> uuid.UUID:
     return project
 
 
-def dense_only() -> bool:
-    return get_http_headers().get(PROFILE_HEADER, "").strip().lower() == DENSE_ONLY
+def profile_switches() -> Switches:
+    """The switches of the run's ablation profile; no header means `full`. An
+    unknown profile is refused, so a misspelt benchmark run cannot measure `full`."""
+    profile = get_http_headers().get(PROFILE_HEADER, "")
+    try:
+        return switches(profile)
+    except ValueError:
+        raise ToolError(f"unknown ablation profile {profile.strip()!r}") from None
 
 
 def _require_indexed(paper: PaperRow | None, what: str) -> PaperRow:
@@ -220,7 +229,7 @@ def build_server(
         except EmbeddingError as error:
             raise ToolError(f"query embedding failed: {error}") from None
         rankings = [await corpus.dense_ranking(paper.id, vector)]
-        if not dense_only():
+        if profile_switches().lexical_retrieval:
             rankings.append(await corpus.lexical_ranking(paper.id, query))
         fused = rrf(rankings)[:top_k]
         rows = await corpus.chunks([chunk_id for chunk_id, _ in fused])
@@ -250,7 +259,7 @@ def build_server(
         for comparative claims and for claims that credit a result to a paper that
         may only repeat it."""
         project = _project(project_id)
-        if dense_only():
+        if not profile_switches().graph_retrieval:
             raise ToolError(
                 "query_lightrag_graph is disabled in this audit run (ablation profile "
                 f"{DENSE_ONLY!r}); use search_paper_chunks"

@@ -377,3 +377,11 @@ def test_validate_command_exit_codes(data: Path, capsys: pytest.CaptureFixture[s
     assert "The data matches the format." in capsys.readouterr().out
     assert main(["--data", str(data), "validate", "--final"]) == 1
     assert "target not met" in capsys.readouterr().err
+
+
+def test_evaluator_uses_the_shared_quote_normalisation() -> None:
+    from citeguard_bench import quotes
+    from citeguard_contracts import quotes as shared
+
+    assert quotes.normalize_quote is shared.normalize_quote
+    assert quotes.quote_occurs_in is shared.quote_occurs_in
