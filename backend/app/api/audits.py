@@ -278,13 +278,14 @@ def _claim(row: ClaimAudit, patch: RevisionPatch | None) -> ReportClaim:
         cache_hit=row.cache_hit,
         ungrounded=bool(payload.get("ungrounded", False)),
         ungrounded_reason=payload.get("ungrounded_reason"),
-        patch=_patch(row, payload.get("patch") or {}, patch) if patch is not None else None,
+        patch=report_patch(row, patch) if patch is not None else None,
     )
 
 
-def _patch(claim: ClaimAudit, stored: dict[str, Any], row: RevisionPatch) -> ReportPatch:
-    """The diff, the candidates and the review state have columns; the file, the
-    lines and the rationale are in the claim's `verdict_payload["patch"]`."""
+def report_patch(claim: ClaimAudit, row: RevisionPatch) -> ReportPatch:
+    """The diff, the candidates and the review have columns; the file, the lines
+    and the rationale are in the claim's `verdict_payload["patch"]`."""
+    stored: dict[str, Any] = claim.verdict_payload.get("patch") or {}
     return ReportPatch(
         patch_id=row.id,
         file_path=stored.get("file_path"),
@@ -294,6 +295,7 @@ def _patch(claim: ClaimAudit, stored: dict[str, Any], row: RevisionPatch) -> Rep
         candidate_citations=[CandidateCitation.model_validate(c) for c in row.candidate_citations],
         rationale=stored.get("rationale", ""),
         review_state=cast(ReviewState, row.review_state),
+        reviewed_at=row.reviewed_at,
     )
 
 
