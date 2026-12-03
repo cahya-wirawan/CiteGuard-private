@@ -1,4 +1,5 @@
-"""Schemas shared by the backend, the workers and the MCP servers (TDD §3.3, §4, §7.2).
+"""Schemas shared by the backend, the workers and the MCP servers (TDD §3.3, §4, §7.2),
+the ablation profiles (§12) and the quote normalisation (docs/EVALUATION.md).
 
 Changing a field here changes a contract between tracks: see CONTRIBUTING.md,
 "Changes that need more than one reviewer".
@@ -6,6 +7,7 @@ Changing a field here changes a contract between tracks: see CONTRIBUTING.md,
 
 from importlib.metadata import version
 
+from citeguard_contracts.ablation import AblationProfile, Switches, parse_profile, switches
 from citeguard_contracts.claims import ExtractedClaim, ExtractedClaimBatch
 from citeguard_contracts.commands import IngestPaperRequested
 from citeguard_contracts.events import (
@@ -19,6 +21,7 @@ from citeguard_contracts.events import (
     is_terminal,
     parse_progress_event,
 )
+from citeguard_contracts.quotes import normalize_quote, quote_occurs_in
 from citeguard_contracts.tools import (
     BibEntry,
     CandidateCitation,
@@ -41,6 +44,7 @@ from citeguard_contracts.verdict import (
 __version__ = version("citeguard-contracts")
 
 __all__ = [
+    "AblationProfile",
     "BibEntry",
     "CacheHit",
     "CandidateCitation",
@@ -63,8 +67,13 @@ __all__ = [
     "RawSegment",
     "RunCompleted",
     "RunFailed",
+    "Switches",
     "UnifiedDiff",
     "VerdictReady",
     "is_terminal",
+    "normalize_quote",
+    "parse_profile",
     "parse_progress_event",
+    "quote_occurs_in",
+    "switches",
 ]

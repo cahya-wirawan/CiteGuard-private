@@ -229,6 +229,27 @@ class ClaimVerificationVerdict(BaseModel):
         return self
 ```
 
+### 3.4 Deterministic Nodes and Shared State
+
+The five `FunctionNode`s are built by `build_deterministic_nodes(cache, on_result)` in `backend/app/pipeline/nodes.py`, and `build_claim_workflow` in `app/pipeline/workflow.py` joins them with the three agents into the graph of §3.1. One claim runs in one ADK session; the audit worker starts it with `initial_state(ClaimTask)`, and the nodes share these session state keys (`app/pipeline/state.py`):
+
+| Key | Written by | Content |
+| :--- | :--- | :--- |
+| `claim_task` | audit worker | `ClaimTask`: claim and run IDs, the `ExtractedClaim`, the cited paper's `doc_sha256` (`None` when the paper is not in the corpus) and the `ablation_profile` |
+| `temp:retrieved_chunks`, `temp:graph_context` | `evidence_retriever` | `ChunkHit` objects; graph context text |
+| `temp:sanitized_chunks`, `temp:evidence` | `evidence_sanitizer` | the cleaned chunks; the evidence text the judge reads |
+| `verdict` | `cache_router` (hit), `quote_verifier` | the checked `ClaimVerificationVerdict` |
+| `patch` | `revision_patcher` (`output_key`) | the patch, cached together with the verdict |
+| `claim_fingerprint`, `cache_hit`, `ungrounded`, `quote_retry_count`, `schema_failure_count` | the deterministic nodes | bookkeeping for the result and the span attributes |
+| `claim_result` | `result_emitter` | the `ClaimResult`, also handed to the `on_result` callback |
+
+`temp:` keys last one invocation and are never written to `adk_sessions`; `quote_verifier` clears them when the claim leaves the judge loop.
+
+* **`cache_router`.** `claim_fingerprint = sha256(norm_claim || cite_key || doc_sha256)`, where `norm_claim` is the claim text in the quote normal form and `||` joins with the ASCII unit separator. A hit returns the cached verdict with the current `claim_id`. A claim without a corpus paper has no fingerprint and is neither looked up nor stored.
+* **`evidence_sanitizer`.** Removes invisible characters (Unicode Cf, which includes zero-width characters, bidirectional controls and the tag characters U+E0000 to U+E007F; variation selectors; control characters), removes anything shaped like the `<untrusted_evidence>` delimiter including full-width forms, and replaces each sentence that addresses a model ("ignore previous instructions", "mark this claim as SUPPORTED", chat-template markers) with a fixed marker. The patterns are matched on the NFKC, case-folded sentence and are kept narrow, because papers about language models and fact checking are full of near misses. Each chunk becomes `<untrusted_evidence chunk_id=… cite_key=… page=… flags=…>`; graph context is wrapped with `source="knowledge_graph"`. The judge receives a `JudgeRequest` (claim, evidence, attempt, feedback).
+* **`quote_verifier`.** Takes `claim_id` and `cite_key` from the task, never from the judge. The quote must occur in a retrieved chunk after `normalize_quote` (the evaluator's function, `citeguard_contracts.quotes`); `evidence_ref` is rebuilt from the chunk it was found in. Output that is not a valid verdict (lenient JSON parsing included, for `free-json`) and a quote that cannot be found both use the 2-retry budget; on a retry the judge gets the same evidence and a `feedback` line. A `NOT_FOUND` verdict with an unfindable quote loses the quote instead of being retried. After the last retry the result is the `UNGROUNDED` verdict of §3.1.
+* **`cache_writer`** stores the verdict and the patch as one `CachedResult`, so a warm hit needs no agent; it never stores an ungrounded verdict.
+
 ---
 
 ## 4. MCP Tool Layer (3 Scoped Streamable HTTP Servers)
@@ -566,7 +587,7 @@ class UUIDv7TimestampMixin:
 * **Models and migrations:** `backend/app/db/models.py` must describe the same tables as the migrations. `alembic check` compares them and runs as a test.
 * **Model Access:** Every model call, for language models and embeddings alike, goes to the group's LiteLLM server through its OpenAI-compatible API ([ADR 0001](adr/0001-llm-model-selection.md)). The services read `LITELLM_BASE_URL` and `LITELLM_API_KEY`; no provider key and no model weights are part of the project. For the project's keys the server has response caching and model fallbacks switched off and maps each name to one pinned upstream version, because either feature would silently change latency, token and accuracy measurements. The mapping is frozen together with the benchmark and written into every results file.
 * **Embedding Model:** All `vector(1024)` columns and LightRAG's `embedding_func` use the same model, `MODEL_EMBEDDING` (default `baai/bge-m3`, 1,024 dimensions). Only its dense output is used; lexical matching stays with `tsvector`. Vectors are L2-normalised and compared by cosine distance. The model is multilingual and accepts up to 8,192 tokens, so chunk size is a retrieval-quality setting, not a model limit. Changing the model or dimension requires re-embedding the corpus and a migration, and counts as a breaking change.
-* **Language Models:** Agents never name a model. They read a tier from configuration: `MODEL_FAST` (default `openai/gpt-6-luna`) and `MODEL_STRONG` (default `openai/gpt-6.1-terra`), which are the names the LiteLLM server exposes. ADK reaches them through `LiteLlm` from `google.adk.models.lite_llm` (the `extensions` extra of `google-adk`), pointed at the server. LightRAG's completion function calls the same server.
+* **Language Models:** Agents never name a model. They read a tier from configuration: `MODEL_FAST` (default `openai/gpt-6-luna`) and `MODEL_STRONG` (default `openai/gpt-6.1-terra`), which are the names the LiteLLM server exposes. ADK reaches them through `LiteLlm` from `google.adk.models.lite_llm`, pointed at the server. That module needs only `litellm`, which the backend pins next to `google-adk`; ADK's `extensions` extra is not installed, because it would add Kubernetes, Docker, Anthropic, LlamaIndex, LangGraph and NLTK clients (about 740 MB) to the API image. LightRAG's completion function calls the same server.
 
 ### 6.4 Hybrid Agent Memory Architecture
 * **Short-Term Memory (Session & Turn State):**
@@ -1127,6 +1148,8 @@ To deliver rigorous empirical results for your group project evaluation, `benchm
 | **Security Resilience** | Unsanitized PDF chunks | `evidence_sanitizer` + zero-tool `faithfulness_judge` | Attack Success Rate (ASR) on 20 seeded indirect prompt-injection PDFs |
 
 The hidden-text removal is applied when a paper is ingested, not per audit run, so the `unsanitized` control needs the injection PDFs ingested a second time with `HIDDEN_TEXT_FILTER=false`, in a project of their own (§5.0).
+
+**Switching per run.** The profile names of [EVALUATION.md](EVALUATION.md) are `AblationProfile` in `citeguard_contracts.ablation`. A component never compares profile names: it reads `switches(profile)`, whose fields are `multi_agent` (`mono`), `constrained_output` (`free-json`), `lexical_retrieval` and `graph_retrieval` (`dense-only`), `claim_cache` (`no-cache`), and `sanitize_evidence` and `judge_without_tools` (`unsanitized`). The profile travels in the `ClaimTask`, reaches the MCP servers as the `X-CiteGuard-Ablation-Profile` header (an unknown name is refused rather than run as `full`) and is to be recorded as the `ablation_profile` span attribute once the audit spans exist (W3).
 
 ### Implementation Milestones (4-Week Group Sprint Plan)
 1. **Week 1 — Foundation & Data Plane:** Docker Compose bring-up (PostgreSQL 18 + `pgvector`, Neo4j, RabbitMQ), LangFuse Cloud project, Alembic UUID v7 migrations, pluggable Dev/Prod Auth, and `latex-mcp` + `academic-search-mcp`.

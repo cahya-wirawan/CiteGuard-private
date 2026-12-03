@@ -11,9 +11,15 @@ dependencies = [
     "authlib>=1.9.11",
     "citeguard-contracts",
     "fastapi>=0.165.0",
+    # ADK's LiteLlm wrapper (google.adk.models.lite_llm) needs only litellm. The
+    # `extensions` extra would also install kubernetes, docker, anthropic,
+    # llama-index, langgraph and nltk (about 740 MB in the API image), none used.
+    "google-adk==2.15.1",
     "httpx>=0.29.0",
     "itsdangerous>=2.2.0",
     "langfuse==5.3.0",
+    # Pinned: it runs every model call. google-adk 2.15.1 accepts >=1.84,<1.106.3.
+    "litellm==1.106.2",
     "pgvector>=0.5.1",
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",
