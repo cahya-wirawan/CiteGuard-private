@@ -14,8 +14,9 @@
     "claims_total": 8,
     "claims_dropped": 0,
     "cache_hits": 1,
-    "patches": 2,
+    "patches": 1,
     "ungrounded": 1,
+    "suppressed": 1,
     "statuses": {
       "NOT_FOUND": 1,
       "SUPPORTED": 5,
@@ -47,6 +48,7 @@
       "cache_hit": false,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": null,
       "patch": null
     },
     {
@@ -70,6 +72,7 @@
       "cache_hit": true,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": null,
       "patch": null
     },
     {
@@ -93,6 +96,7 @@
       "cache_hit": false,
       "ungrounded": true,
       "ungrounded_reason": "the quote is not verbatim in the retrieved chunks",
+      "suppressed_by": null,
       "patch": null
     },
     {
@@ -116,6 +120,7 @@
       "cache_hit": false,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": null,
       "patch": null
     },
     {
@@ -139,6 +144,7 @@
       "cache_hit": false,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": null,
       "patch": {
         "patch_id": "0193a6f1-0008-7000-8000-000000000000",
         "file_path": "chapters/related-work.tex",
@@ -148,7 +154,8 @@
         "candidate_citations": [],
         "rationale": "Marsh et al. report 62.4% for BM25 on the same split, not 64.8%.",
         "review_state": "PENDING",
-        "reviewed_at": null
+        "reviewed_at": null,
+        "remembered": false
       }
     },
     {
@@ -172,6 +179,7 @@
       "cache_hit": false,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": null,
       "patch": null
     },
     {
@@ -195,6 +203,7 @@
       "cache_hit": false,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": null,
       "patch": null
     },
     {
@@ -213,8 +222,12 @@
       "cache_hit": false,
       "ungrounded": false,
       "ungrounded_reason": null,
+      "suppressed_by": {
+        "memory_id": "0193a6f1-000c-7000-8000-000000000000",
+        "remembered_at": "2026-11-24T16:40:09.512000Z"
+      },
       "patch": {
-        "patch_id": "0193a6f1-000c-7000-8000-000000000000",
+        "patch_id": "0193a6f1-000d-7000-8000-000000000000",
         "file_path": null,
         "line_start": 44,
         "line_end": 44,
@@ -235,8 +248,9 @@
           }
         ],
         "rationale": "dubois2023 is not in the corpus; this survey covers the same question.",
-        "review_state": "PENDING",
-        "reviewed_at": null
+        "review_state": "DISMISSED",
+        "reviewed_at": "2026-11-30T09:15:47.120000Z",
+        "remembered": true
       }
     }
   ]

@@ -6,14 +6,22 @@
 
    The report goes through React Query like a live one, and patch decisions use
    the same `usePatchReview` hook; instead of PATCH /patches/{id} they are kept in
-   this browser's localStorage, so a reload shows them as the API would. */
+   this browser's localStorage, so a reload shows them as the API would,
+   "Remember this exception" included (only the patch's `remembered` flag: there
+   is no next audit over recorded data). */
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 
 import type { AuditReport, ReportPatch, ReviewState } from "@/audit/report";
-import { auditReportKey, findPatch, usePatchReview, withPatch } from "@/audit/review";
+import {
+  auditReportKey,
+  findPatch,
+  rememberedAfter,
+  usePatchReview,
+  withPatch,
+} from "@/audit/review";
 import { Workbench } from "@/audit/Workbench";
 import recorded from "@/test/fixtures/audit-report.json";
 import source from "@/test/fixtures/related-work.tex?raw";
@@ -21,7 +29,7 @@ import source from "@/test/fixtures/related-work.tex?raw";
 const fixture = recorded as AuditReport;
 export const RECORDED_REVIEWS_KEY = "citeguard.recorded-reviews";
 
-type Decisions = Record<string, Pick<ReportPatch, "review_state" | "reviewed_at">>;
+type Decisions = Record<string, Pick<ReportPatch, "review_state" | "reviewed_at" | "remembered">>;
 
 function readDecisions(): Decisions {
   try {
@@ -39,12 +47,17 @@ function recordedReport(): AuditReport {
   );
 }
 
-async function reviewRecorded(patchId: string, reviewState: ReviewState): Promise<ReportPatch> {
-  const patch = findPatch(fixture, patchId);
+async function reviewRecorded(
+  patchId: string,
+  reviewState: ReviewState,
+  remember?: boolean,
+): Promise<ReportPatch> {
+  const patch = findPatch(recordedReport(), patchId);
   if (!patch) throw new Error("No such patch in the recorded report.");
   const decision = {
     review_state: reviewState,
     reviewed_at: reviewState === "PENDING" ? null : new Date().toISOString(),
+    remembered: rememberedAfter(patch.remembered, reviewState, remember),
   };
   localStorage.setItem(
     RECORDED_REVIEWS_KEY,

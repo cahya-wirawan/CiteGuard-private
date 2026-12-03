@@ -46,6 +46,8 @@ describe("Workbench", () => {
     expect(within(evidence).getByText("8 claims")).toBeInTheDocument();
     expect(within(evidence).getByText("Cached")).toBeInTheDocument();
     expect(within(revision).getByText("2 suggested revisions")).toBeInTheDocument();
+    expect(within(evidence).getByText("Remembered exception")).toBeInTheDocument();
+    expect(within(menu).getByRole("option", { name: "L44 · dubois2023 · Remembered exception" })).toBeInTheDocument();
   });
 
   it("clicking a cite key focuses that claim in every pane", async () => {
@@ -118,6 +120,10 @@ describe("Workbench", () => {
     render(<Harness />);
     const { evidence, revision } = panes();
     await user.click(within(revision).getByRole("button", { name: /dubois2023/ }));
+    // The recorded author keeps this finding as a remembered exception (W3-05):
+    // it is shown as remembered, with the verdict as found beside it.
+    expect(within(evidence).getByText("Remembered exception")).toBeInTheDocument();
+    expect(within(evidence).getByText(/Not raised: you asked CiteGuard/)).toBeInTheDocument();
     expect(within(evidence).getByText("Not found")).toBeInTheDocument();
     expect(within(evidence).getByText(/No passage of the cited paper/)).toBeInTheDocument();
     expect(within(revision).getByText("A Survey of Citation Verification Systems")).toBeInTheDocument();
@@ -126,7 +132,9 @@ describe("Workbench", () => {
       "https://doi.org/10.5555/fictional.2024.031",
     );
     expect(within(revision).queryByRole("figure", { name: "Unified diff" })).toBeNull();
-    expect(within(revision).getByRole("button", { name: "Remember this exception" })).toBeDisabled();
+    expect(within(revision).getByText("Dismissed and remembered as an exception.")).toBeInTheDocument();
+    // Without a review control (no live audit) the memory cannot be changed.
+    expect(within(revision).getByRole("button", { name: "Forget this exception" })).toBeDisabled();
 
     await user.keyboard("k"); // the claim before it: the graph conflict is two back
     await user.keyboard("k");

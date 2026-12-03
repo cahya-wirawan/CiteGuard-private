@@ -346,7 +346,7 @@ async def test_a_chapter_is_audited_stored_and_reported_in_order(sessions: Sessi
     assert summary == {
         "file_path": CHAPTER, "section_heading": "Retrieval for Verification",
         "ablation_profile": "dense-only", "claims_total": 5, "claims_dropped": 1,
-        "cache_hits": 1, "patches": 2, "ungrounded": 1,
+        "cache_hits": 1, "patches": 2, "ungrounded": 1, "suppressed": 0,
         "statuses": {"CONTRADICTED": 1, "NOT_FOUND": 1, "SUPPORTED": 3},
     }  # fmt: skip
 

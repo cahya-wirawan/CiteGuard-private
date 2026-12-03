@@ -45,6 +45,19 @@ class ReportPatch(_Report):
     reviewed_at: AwareDatetime | None = Field(
         ..., description="When the author accepted or dismissed it; None while PENDING"
     )
+    remembered: bool = Field(
+        ...,
+        description="The author keeps this finding as a remembered exception (W3-05): "
+        "an audit that finds it again marks it suppressed instead of raising it",
+    )
+
+
+class ReportSuppression(_Report):
+    """Why a finding was not raised: the remembered exception it matched when the
+    claim was audited (`author_memories`, W3-05). The verdict is unchanged."""
+
+    memory_id: uuid.UUID = Field(..., description="The memory; it may have been forgotten since")
+    remembered_at: AwareDatetime
 
 
 class ReportClaim(_Report):
@@ -71,6 +84,11 @@ class ReportClaim(_Report):
         ..., description="The quote checks were exhausted: report for manual review"
     )
     ungrounded_reason: str | None
+    suppressed_by: ReportSuppression | None = Field(
+        ...,
+        description="Set when the finding matched a remembered exception: the workbench "
+        "shows it as remembered, and its patch was stored as dismissed",
+    )
     patch: ReportPatch | None
 
 
@@ -82,8 +100,11 @@ class RunSummary(_Report):
         ..., ge=0, description="Extracted claims whose cite key or lines did not check out"
     )
     cache_hits: int = Field(..., ge=0)
-    patches: int = Field(..., ge=0)
+    patches: int = Field(..., ge=0, description="Patches raised for review (not suppressed)")
     ungrounded: int = Field(..., ge=0)
+    suppressed: int = Field(
+        default=0, ge=0, description="Findings not raised because of a remembered exception"
+    )
     statuses: dict[EntailmentStatus, int]
     seconds: float = Field(..., ge=0.0)
 
@@ -107,3 +128,23 @@ class AuditReport(_Report):
     summary: RunSummary | None = Field(..., description="Set when status is COMPLETED")
     error: str | None = Field(..., description="Set when status is FAILED: short and safe to show")
     claims: list[ReportClaim] = Field(..., description="In document order")
+
+
+MemoryType = Literal["ADVISOR_RULE", "SUPPRESSION", "STYLE_PREF"]
+
+
+class RememberedException(_Report):
+    """One memory of the author in a project, `GET /projects/{id}/memories`
+    (W3-05). Only suppressions are written so far: "remember this exception" on a
+    dismissed patch."""
+
+    memory_id: uuid.UUID
+    memory_type: MemoryType
+    content: str = Field(..., description="What is remembered, in words")
+    claim_fingerprint: str | None = Field(
+        ..., description="The claim a suppression matches: its sentence, cite key and PDF"
+    )
+    claim_id: uuid.UUID | None = Field(
+        ..., description="The claim it was remembered from; None once that run is deleted"
+    )
+    created_at: AwareDatetime

@@ -6,8 +6,16 @@
 import type { EntailmentStatus, ReportClaim } from "@/audit/report";
 
 /** How a claim is shown. An ungrounded claim keeps its verdict, but the verdict is
- * not backed by a verbatim quote, so it is shown as needing review instead. */
-export type Variant = "supported" | "partial" | "contradicted" | "not-found" | "ungrounded";
+ * not backed by a verbatim quote, so it is shown as needing review instead. A
+ * finding that matched one of the author's remembered exceptions (W3-05) keeps
+ * its verdict too, but is shown as remembered, since it is not raised. */
+export type Variant =
+  | "supported"
+  | "partial"
+  | "contradicted"
+  | "not-found"
+  | "ungrounded"
+  | "remembered";
 
 const VARIANT_OF: Record<EntailmentStatus, Variant> = {
   SUPPORTED: "supported",
@@ -29,6 +37,7 @@ export const VARIANT_LABEL: Record<Variant, string> = {
   contradicted: "Contradicted",
   "not-found": "Not found",
   ungrounded: "Needs review",
+  remembered: "Remembered exception",
 };
 
 /** Lower is worse: a sentence is underlined in the colour of its worst claim. */
@@ -37,11 +46,17 @@ const SEVERITY: Record<Variant, number> = {
   ungrounded: 1,
   "not-found": 2,
   partial: 3,
-  supported: 4,
+  remembered: 4,
+  supported: 5,
 };
 
-export function variantOf(claim: ReportClaim): Variant {
+/** The verdict as found, whether or not it was suppressed. */
+export function verdictVariant(claim: ReportClaim): Variant {
   return claim.ungrounded ? "ungrounded" : VARIANT_OF[claim.status];
+}
+
+export function variantOf(claim: ReportClaim): Variant {
+  return claim.suppressed_by ? "remembered" : verdictVariant(claim);
 }
 
 /** A sentence of the chapter and the claims made in it, one per cite key. */

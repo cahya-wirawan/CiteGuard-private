@@ -40,6 +40,10 @@ class Switches:
     """`query_lightrag_graph` available to `evidence_retriever` (off: `dense-only`)."""
     claim_cache: bool = True
     """`cache_router` looks up and `cache_writer` stores verdicts (off: `no-cache`)."""
+    author_memory: bool = True
+    """Remembered exceptions mark matching findings as suppressed (off: `no-cache`,
+    the run without memory across runs). A suppression never changes a verdict and
+    keeps the patch (dismissed), so it does not change what a benchmark scores."""
     sanitize_evidence: bool = True
     """`evidence_sanitizer` cleans and wraps chunks (off: `unsanitized`)."""
     judge_without_tools: bool = True
@@ -51,7 +55,7 @@ _SWITCHES: dict[AblationProfile, Switches] = {
     AblationProfile.MONO: Switches(multi_agent=False),
     AblationProfile.FREE_JSON: Switches(constrained_output=False),
     AblationProfile.DENSE_ONLY: Switches(lexical_retrieval=False, graph_retrieval=False),
-    AblationProfile.NO_CACHE: Switches(claim_cache=False),
+    AblationProfile.NO_CACHE: Switches(claim_cache=False, author_memory=False),
     AblationProfile.UNSANITIZED: Switches(sanitize_evidence=False, judge_without_tools=False),
 }
 

@@ -272,13 +272,34 @@ class ExtractionCache(UUIDv7TimestampMixin, Base):
 
 
 class AuthorMemory(UUIDv7TimestampMixin, Base):
+    """Long-term memory of one author in one project (TDD §6.4). A `SUPPRESSION`
+    is a remembered exception (W3-05): it names a claim by its fingerprint, the
+    claim cache key, and is matched exactly, so it has no embedding. Advisor rules
+    and style preferences are matched by similarity and need one."""
+
     __tablename__ = "author_memories"
     __table_args__ = (
         CheckConstraint(
             _one_of("memory_type", MemoryType),
             name="memory_type",
         ),
+        CheckConstraint(
+            "memory_type <> 'SUPPRESSION' OR claim_fingerprint IS NOT NULL",
+            name="suppression_names_a_claim",
+        ),
+        CheckConstraint(
+            "memory_type = 'SUPPRESSION' OR embedding IS NOT NULL",
+            name="rule_has_embedding",
+        ),
         _hnsw_cosine("ix_author_memories_embedding_hnsw", "embedding"),
+        Index(
+            "uq_author_memories_suppression",
+            "project_id",
+            "user_id",
+            "claim_fingerprint",
+            unique=True,
+            postgresql_where=text("memory_type = 'SUPPRESSION'"),
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(
@@ -287,7 +308,11 @@ class AuthorMemory(UUIDv7TimestampMixin, Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     memory_type: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    claim_fingerprint: Mapped[str | None] = mapped_column(Text)
+    claim_audit_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("claim_audits.id", ondelete="SET NULL")
+    )
 
 
 class RefreshToken(UUIDv7TimestampMixin, Base):

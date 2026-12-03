@@ -28,8 +28,11 @@ from citeguard_contracts.quotes import normalize_quote, quote_occurs_in
 from citeguard_contracts.reports import (
     AuditReport,
     AuditRunStatus,
+    MemoryType,
+    RememberedException,
     ReportClaim,
     ReportPatch,
+    ReportSuppression,
     ReviewState,
     RunSummary,
 )
@@ -83,8 +86,11 @@ __all__ = [
     "PatchReady",
     "ProgressEvent",
     "RawSegment",
+    "MemoryType",
+    "RememberedException",
     "ReportClaim",
     "ReportPatch",
+    "ReportSuppression",
     "ReviewState",
     "RevisionPatch",
     "RunCompleted",

@@ -57,8 +57,14 @@ from app.audit.settings import AuditSettings
 from app.auth.passwords import hash_password
 from app.db.models import AuditRun, Paper, PaperChunk, Project, User, VerifiedClaimCache
 from app.db.models import ExtractionCache as ExtractionCacheRow
-from app.db.repositories import AuditRunRepository, ClaimAuditRepository, RevisionPatchRepository
+from app.db.repositories import (
+    AuditRunRepository,
+    AuthorMemoryRepository,
+    ClaimAuditRepository,
+    RevisionPatchRepository,
+)
 from app.factory import create_app
+from app.memory.service import CiteGuardMemoryService, review_patch
 from app.messaging.topology import AUDIT_CHAPTER, declare_topology
 from app.pipeline.cache import MemoryClaimCache, SqlClaimCache
 from app.settings import Settings
@@ -945,6 +951,144 @@ async def test_a_missing_chapter_fails_before_any_model_call(world: World) -> No
     assert run is not None and run.metrics_summary is not None
     assert run.metrics_summary["stage"] == "extraction"
     assert run.metrics_summary["error"].startswith("ExtractionError: parse_latex_section failed: ")
+
+
+# --- long-term memory: remembered exceptions (W3-05) -------------------------------
+#
+# "Done when" of W3-05: a dismissed false positive is not raised again on
+# re-audit. In the cold run the patcher proposes a replacement citation for the
+# novak2020 claim (its paper is still being ingested). The author dismisses that
+# patch with "Remember this exception"; the next audit of the unchanged chapter
+# (claim cache hits, no model call) keeps the verdict but marks the finding
+# suppressed, stores its patch already dismissed and sends no PATCH_READY.
+
+
+async def review(world: World, run_id: uuid.UUID, key: str, state: Any, remember: Any) -> bool:
+    """What `PATCH /patches/{id}` does with the author's review of a claim's patch."""
+    async with world.sessions() as session, session.begin():
+        claim = next(c for c in await ClaimAuditRepository(session).list_for_run(run_id)
+                     if c.cite_key == key)  # fmt: skip
+        patch = next(p for p in await RevisionPatchRepository(session).list_for_run(run_id)
+                     if p.claim_audit_id == claim.id)  # fmt: skip
+        project = await session.get(Project, world.project)
+        assert project is not None
+        return await review_patch(session, patch, claim, world.project, project.owner_id,
+                                  state, remember)  # fmt: skip
+
+
+def suppressed_claims(recorder: Recorder) -> list[uuid.UUID]:
+    return [e.claim_id for e in recorder.events if e.type == "VERDICT_READY" and e.suppressed]
+
+
+async def run_summary(world: World, run_id: uuid.UUID) -> dict[str, Any]:
+    async with world.sessions() as session:
+        run = await AuditRunRepository(session).get(run_id)
+    assert run is not None and run.metrics_summary is not None
+    return run.metrics_summary
+
+
+async def test_a_remembered_exception_is_not_raised_again(world: World) -> None:
+    fast, strong = cold_models(world)
+    cold_run, cold_events = await audit_chapter(world, fast, strong)
+    assert [e.type for e in cold_events.events].count("PATCH_READY") == 1
+    assert suppressed_claims(cold_events) == []
+
+    assert await review(world, cold_run, NOVAK, "DISMISSED", remember=True)
+
+    fast, strong = uncalled()
+    warm_run, recorder = await audit_chapter(world, fast, strong)
+
+    assert (fast.calls, strong.calls) == (0, 0)
+    cold, warm = await claim_rows(world, cold_run), await claim_rows(world, warm_run)
+    # The verdicts are as found: suppression hides a finding, it does not change it.
+    assert [(c.cite_key, c.status) for c in warm] == [(c.cite_key, c.status) for c in cold]
+    assert [c.cite_key for c in warm if "suppressed" in c.verdict_payload] == [NOVAK]
+    (patch,) = await patch_rows(world, warm_run)
+    assert patch.claim_audit_id == warm[2].id
+    assert patch.review_state == "DISMISSED" and patch.reviewed_at is not None
+    types = [e.type for e in recorder.events]
+    assert "PATCH_READY" not in types and suppressed_claims(recorder) == [warm[2].id]
+    summary = await run_summary(world, warm_run)
+    assert (summary["patches"], summary["suppressed"]) == (0, 1)
+    # okafor2019's finding (not found, nothing to propose) is not remembered: still raised.
+    assert warm[0].status == "NOT_FOUND" and "suppressed" not in warm[0].verdict_payload
+
+    # Forgetting it (undoing the dismissal) raises the finding again.
+    assert not await review(world, cold_run, NOVAK, "PENDING", remember=None)
+    fast, strong = uncalled()
+    again, recorder = await audit_chapter(world, fast, strong)
+    (patch,) = await patch_rows(world, again)
+    assert patch.review_state == "PENDING" and suppressed_claims(recorder) == []
+    assert [e.type for e in recorder.events].count("PATCH_READY") == 1
+
+
+async def test_a_remembered_exception_belongs_to_its_author_and_project(world: World) -> None:
+    fast, strong = cold_models(world)
+    cold_run, _ = await audit_chapter(world, fast, strong)
+    fingerprint = (await claim_rows(world, cold_run))[2].claim_fingerprint
+    async with world.sessions() as session, session.begin():
+        owner = cast(Project, await session.get(Project, world.project)).owner_id
+        stranger = User(email="stranger@example.test", auth_provider="dev_local")
+        session.add(stranger)
+        await session.flush()
+        elsewhere = Project(owner_id=owner, title="Another thesis",
+                            lightrag_workspace=f"p{uuid.uuid4().hex}")  # fmt: skip
+        session.add(elsewhere)
+        await session.flush()
+        memories = AuthorMemoryRepository(session)
+        # The same claim remembered by another user, and in another project.
+        await memories.remember_suppression(world.project, stranger.id, fingerprint, "x", None)
+        await memories.remember_suppression(elsewhere.id, owner, fingerprint, "y", None)
+
+    fast, strong = uncalled()
+    run_id, recorder = await audit_chapter(world, fast, strong)
+
+    assert suppressed_claims(recorder) == []
+    assert [e.type for e in recorder.events].count("PATCH_READY") == 1
+    assert (await run_summary(world, run_id))["suppressed"] == 0
+
+
+async def test_no_cache_runs_without_remembered_exceptions(world: World) -> None:
+    """`no-cache` is the run without memory across runs: the remembered exception
+    is not applied, so the patch is raised as in a run with no memory at all."""
+    fast, strong = cold_models(world)
+    cold_run, _ = await audit_chapter(world, fast, strong)
+    assert await review(world, cold_run, NOVAK, "DISMISSED", remember=True)
+
+    fast, strong = cold_models(world)
+    run_id, recorder = await audit_chapter(world, fast, strong, AblationProfile.NO_CACHE)
+
+    assert all_used(fast, strong) and (fast.calls, strong.calls) == (8, 6)
+    assert suppressed_claims(recorder) == []
+    (patch,) = await patch_rows(world, run_id)
+    assert patch.review_state == "PENDING"
+    assert all("suppressed" not in c.verdict_payload for c in await claim_rows(world, run_id))
+
+
+async def test_the_memory_service_is_an_adk_memory_service(world: World) -> None:
+    fast, strong = cold_models(world)
+    cold_run, _ = await audit_chapter(world, fast, strong)
+    await review(world, cold_run, NOVAK, "DISMISSED", remember=True)
+    async with world.sessions() as session:
+        owner = str(cast(Project, await session.get(Project, world.project)).owner_id)
+    service = CiteGuardMemoryService(world.sessions)
+
+    found = await service.search_memory(app_name="citeguard", user_id=owner, query="[novak2020]")
+
+    (entry,) = found.memories
+    assert entry.custom_metadata["memory_type"] == "SUPPRESSION"
+    assert entry.custom_metadata["project_id"] == str(world.project)
+    assert entry.content.parts
+    assert "remembered exception" in (entry.content.parts[0].text or "").lower()
+    assert (await service.search_memory(app_name="citeguard", user_id=str(uuid.uuid4()),
+                                        query="novak2020")).memories == []  # fmt: skip
+    # A session never becomes a memory; only the author's decisions do.
+    await service.add_session_to_memory(cast(Any, None))
+    await service.delete_memory(app_name="citeguard", user_id=str(uuid.uuid4()),
+                                memory_id=entry.id)  # fmt: skip
+    assert len((await service.search_memory(app_name="a", user_id=owner, query="novak")).memories)
+    await service.delete_memory(app_name="citeguard", user_id=owner, memory_id=entry.id)
+    assert (await service.search_memory(app_name="a", user_id=owner, query="novak")).memories == []
 
 
 async def test_the_chapter_snapshot_reads_what_the_extractor_reads(world: World) -> None:

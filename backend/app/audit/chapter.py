@@ -13,6 +13,14 @@
    (for a cached verdict), `VERDICT_READY` and `PATCH_READY`;
 4. mark the run `COMPLETED` with a summary and emit `RUN_COMPLETED`.
 
+Remembered exceptions (long-term memory, W3-05; `app.memory.service`): before
+the claims run, the author's suppressions among the run's claim fingerprints are
+read once. A claim that matches one and whose verdict is a finding (anything but
+a grounded `SUPPORTED`) is stored with its verdict unchanged and
+`verdict_payload["suppressed"]` naming the memory; its patch is stored already
+`DISMISSED`, and `VERDICT_READY` says `suppressed` instead of a `PATCH_READY`
+following. The profile's `author_memory` switch turns this off (`no-cache`).
+
 Any exception from step 2 on fails the run: the claims still running are
 cancelled, the run is marked `FAILED` with the error in `metrics_summary`,
 and `RUN_FAILED` is emitted. The claims finished before the failure stay
@@ -30,6 +38,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final, Protocol
 
@@ -56,6 +65,7 @@ from app.audit.pipeline import ClaimRunError, cited_paper_hash
 from app.db import models
 from app.db.base import generate_uuidv7
 from app.db.repositories import AuditRunRepository
+from app.memory.service import CiteGuardMemoryService, Suppression, is_finding
 from app.pipeline.state import ClaimResult, ClaimTask
 from app.tracing import audit_span, claim_span, current_trace_id
 
@@ -73,6 +83,12 @@ class Extractor(Protocol):
 
 class ClaimRunner(Protocol):
     async def run(self, task: ClaimTask) -> ClaimResult: ...
+
+
+class SuppressionMemory(Protocol):
+    async def suppressions(
+        self, project_id: uuid.UUID, user_id: uuid.UUID, claim_fingerprints: list[str]
+    ) -> dict[str, Suppression]: ...
 
 
 # The per-claim workflow for a profile; raises ValueError for one it cannot run.
@@ -94,6 +110,7 @@ class _Tally:
     cache_hits: int = 0
     patches: int = 0
     ungrounded: int = 0
+    suppressed: int = 0
     statuses: Counter[str] = field(default_factory=Counter)
 
 
@@ -149,6 +166,7 @@ class ChapterAuditor:
         publisher: EventPublisher,
         concurrency: int = 4,
         row_wait_seconds: float = ROW_WAIT_SECONDS,
+        memory: SuppressionMemory | None = None,
     ) -> None:
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
@@ -158,6 +176,7 @@ class ChapterAuditor:
         self.publisher = publisher
         self.concurrency = concurrency
         self.row_wait_seconds = row_wait_seconds
+        self.memory: SuppressionMemory = memory or CiteGuardMemoryService(sessions)
 
     async def audit(
         self, request: AuditChapterRequested, trace_parent: Context | None = None
@@ -219,6 +238,7 @@ class ChapterAuditor:
             )
             tasks = await self._tasks(request, grounded, user_id)
             tally.claims = len(tasks)
+            remembered = await self._suppressions(request, run.triggered_by, tasks)
             for task in tasks:
                 await events.emit(
                     ClaimExtracted,
@@ -229,7 +249,7 @@ class ChapterAuditor:
                     cite_key=task.cite_key,
                 )
             stage = "claims"
-            await self._run_claims(runner, tasks, events, tally)
+            await self._run_claims(runner, tasks, events, tally, remembered)
         except Exception as error:
             logger.exception("audit run %s failed during %s", run_id, stage)
             details = {"stage": stage, "claims_total": tally.claims, "claims_done": tally.done}
@@ -301,8 +321,24 @@ class ChapterAuditor:
             )
         return tasks
 
+    async def _suppressions(
+        self, request: AuditChapterRequested, author: uuid.UUID, tasks: list[ClaimTask]
+    ) -> dict[str, Suppression]:
+        """The author's remembered exceptions among the run's claims, read once so
+        that the whole run applies the same ones."""
+        if not tasks or not switches(request.ablation_profile).author_memory:
+            return {}
+        return await self.memory.suppressions(
+            request.project_id, author, [task.fingerprint() for task in tasks]
+        )
+
     async def _run_claims(
-        self, runner: ClaimRunner, tasks: list[ClaimTask], events: RunEvents, tally: _Tally
+        self,
+        runner: ClaimRunner,
+        tasks: list[ClaimTask],
+        events: RunEvents,
+        tally: _Tally,
+        remembered: dict[str, Suppression],
     ) -> None:
         slots = asyncio.Semaphore(self.concurrency)
 
@@ -311,7 +347,7 @@ class ChapterAuditor:
                 with claim_span(claim_attributes(task)) as span:
                     result = await runner.run(task)
                     record_outcome(span, result)
-            await self._record(task, result, events, tally)
+            await self._record(task, result, events, tally, remembered)
 
         try:
             async with asyncio.TaskGroup() as group:
@@ -322,12 +358,23 @@ class ChapterAuditor:
             raise failures.exceptions[0] from None
 
     async def _record(
-        self, task: ClaimTask, result: ClaimResult, events: RunEvents, tally: _Tally
+        self,
+        task: ClaimTask,
+        result: ClaimResult,
+        events: RunEvents,
+        tally: _Tally,
+        remembered: dict[str, Suppression],
     ) -> None:
-        patch_id = await self._store(task, result)
+        suppression = remembered.get(stored_fingerprint(task, result))
+        if suppression is not None and not is_finding(
+            result.verdict.status.value, result.ungrounded
+        ):
+            suppression = None  # nothing to suppress: the claim checks out now
+        patch_id = await self._store(task, result, suppression)
         tally.done += 1
         tally.statuses[result.verdict.status.value] += 1
         tally.ungrounded += result.ungrounded
+        tally.suppressed += suppression is not None
         if result.cache_hit:
             tally.cache_hits += 1
             await events.emit(CacheHit, claim_id=task.claim_id)
@@ -338,20 +385,29 @@ class ChapterAuditor:
             confidence=result.verdict.confidence,
             cache_hit=result.cache_hit,
             ungrounded=result.ungrounded,
+            suppressed=suppression is not None,
         )
-        if patch_id is not None:
+        if patch_id is not None and suppression is None:
             tally.patches += 1
             await events.emit(PatchReady, claim_id=task.claim_id, patch_id=patch_id)
 
-    async def _store(self, task: ClaimTask, result: ClaimResult) -> uuid.UUID | None:
+    async def _store(
+        self, task: ClaimTask, result: ClaimResult, suppression: Suppression | None = None
+    ) -> uuid.UUID | None:
         """Writes the claim and its patch once: a claim already stored is left
-        as it is. Returns the new patch's ID."""
+        as it is. Returns the new patch's ID. A suppressed finding's patch is
+        stored already dismissed."""
         verdict = result.verdict
         patch = RevisionPatch.model_validate(result.patch) if result.patch is not None else None
         payload = result.verdict_payload()
         if patch is not None:
             # The patch's file, lines and rationale have no column of their own.
             payload["patch"] = patch.model_dump(mode="json")
+        if suppression is not None:
+            payload["suppressed"] = {
+                "memory_id": str(suppression.memory_id),
+                "remembered_at": suppression.remembered_at.isoformat(),
+            }
         statement = (
             insert(models.ClaimAudit)
             .values(
@@ -383,6 +439,9 @@ class ChapterAuditor:
                 unified_diff=patch.unified_diff or "",
                 candidate_citations=[c.model_dump(mode="json") for c in patch.candidate_citations],
             )
+            if suppression is not None:
+                row.review_state = "DISMISSED"
+                row.reviewed_at = datetime.now(UTC)
             session.add(row)
             await session.flush()
             return row.id
@@ -407,6 +466,7 @@ class ChapterAuditor:
             "cache_hits": tally.cache_hits,
             "patches": tally.patches,
             "ungrounded": tally.ungrounded,
+            "suppressed": tally.suppressed,
             "statuses": dict(sorted(tally.statuses.items())),
             "seconds": round(seconds, 1),
         }

@@ -249,6 +249,8 @@ Reported: latency and tokens for both runs, cache hit rate (expected 76 of 90, 8
 
 The control for Q5 is the same warm run with the cache disabled (`no-cache`).
 
+`no-cache` also turns off the author's remembered exceptions (long-term memory, TDD §6.4), so it is the run without any memory across runs. Remembered exceptions never change a verdict: a finding that matches one keeps its `status` and its patch (stored as dismissed) and is only flagged `suppressed`. The evaluator scores `status` and ignores that flag, and the benchmark runs in projects of its own that hold no memories.
+
 ## Injection suite
 
 ### Contents

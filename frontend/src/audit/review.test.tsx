@@ -5,7 +5,13 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuditReport, ReportPatch, ReviewState } from "@/audit/report";
-import { auditReportKey, findPatch, usePatchReview, withPatch } from "@/audit/review";
+import {
+  auditReportKey,
+  findPatch,
+  rememberedAfter,
+  usePatchReview,
+  withPatch,
+} from "@/audit/review";
 import { Workbench } from "@/audit/Workbench";
 import { App, createQueryClient } from "@/App";
 import { request } from "@/lib/api";
@@ -18,7 +24,7 @@ const recorded = fixture as AuditReport;
 const RUN = recorded.run_id;
 const claimOf = (citeKey: string) => recorded.claims.find((c) => c.cite_key === citeKey && c.patch)!;
 const MARSH = claimOf("marsh2022"); // a diff
-const DUBOIS = claimOf("dubois2023"); // citation-only
+const DUBOIS = claimOf("dubois2023"); // citation-only, a remembered exception
 
 /** The backend's state: the report and PATCH /patches/{id}, as the real API answers. */
 function installServer() {
@@ -30,11 +36,15 @@ function installServer() {
     const patchId = claim.patch.patch_id;
     api.on(`PATCH /api/v1/patches/${patchId}`, (body) => {
       server.patches.push(body);
-      const state = (body as { review_state: ReviewState }).review_state;
+      const { review_state: state, remember } = body as {
+        review_state: ReviewState;
+        remember?: boolean;
+      };
       server.report = withPatch(server.report, patchId, (p) => ({
         ...p,
         review_state: state,
         reviewed_at: state === "PENDING" ? null : "2026-12-03T10:00:00Z",
+        remembered: state === "DISMISSED" ? (remember ?? p.remembered) : false,
       }));
       return json(200, findPatch(server.report, patchId));
     });
@@ -119,20 +129,62 @@ describe("reviewing a patch", () => {
     expect(api.calls.filter((c) => c.endsWith("/report"))).toHaveLength(2);
   });
 
-  it("dismissing a citation-only patch persists, and Undo returns it to pending", async () => {
+  it("Undo of a remembered dismissal forgets it; dismissing again persists", async () => {
     const user = userEvent.setup();
     const { server } = installServer();
     const page = await load(DUBOIS.claim_id);
-    await user.click(await within(revision()).findByRole("button", { name: "Dismiss" }));
+    // Dismissed by a remembered exception when the run audited it.
     await waitFor(() => expect(reviewStatus()).toHaveTextContent("Dismissed"));
-    expect(findPatch(server.report, DUBOIS.patch!.patch_id)?.review_state).toBe("DISMISSED");
+    expect(within(revision()).getByRole("button", { name: "Forget this exception" })).toBeEnabled();
+
+    await user.click(within(revision()).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(reviewStatus()).toHaveTextContent("Pending review"));
+    expect(findPatch(server.report, DUBOIS.patch!.patch_id)?.remembered).toBe(false);
+    expect(within(revision()).getByRole("button", { name: "Remember this exception" })).toBeEnabled();
+    await user.click(within(revision()).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(reviewStatus()).toHaveTextContent("Dismissed"));
 
     page.unmount();
     await load(DUBOIS.claim_id);
     await waitFor(() => expect(reviewStatus()).toHaveTextContent("Dismissed"));
-    await user.click(within(revision()).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(reviewStatus()).toHaveTextContent("Pending review"));
-    expect(server.patches).toEqual([{ review_state: "DISMISSED" }, { review_state: "PENDING" }]);
+    expect(within(revision()).getByText("This suggestion is dismissed for this run.")).toBeInTheDocument();
+    expect(server.patches).toEqual([{ review_state: "PENDING" }, { review_state: "DISMISSED" }]);
+  });
+
+  it("Remember this exception dismisses and remembers; Forget forgets", async () => {
+    const user = userEvent.setup();
+    const { server } = installServer();
+    const page = await load(MARSH.claim_id);
+    await user.click(
+      await within(revision()).findByRole("button", { name: "Remember this exception" }),
+    );
+    // Shown at once, before the answer.
+    expect(reviewStatus()).toHaveTextContent("Dismissed");
+    expect(within(revision()).getByText("Dismissed and remembered as an exception.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(revision()).getByRole("button", { name: "Forget this exception" })).toBeEnabled(),
+    );
+    expect(server.patches).toEqual([{ review_state: "DISMISSED", remember: true }]);
+
+    page.unmount();
+    await load(MARSH.claim_id);
+    await user.click(
+      await within(revision()).findByRole("button", { name: "Forget this exception" }),
+    );
+    await waitFor(() =>
+      expect(within(revision()).getByRole("button", { name: "Remember this exception" })).toBeEnabled(),
+    );
+    expect(reviewStatus()).toHaveTextContent("Dismissed");
+    expect(server.patches.at(-1)).toEqual({ review_state: "DISMISSED", remember: false });
+    expect(findPatch(server.report, MARSH.patch!.patch_id)?.remembered).toBe(false);
+  });
+
+  it("rememberedAfter mirrors the API", () => {
+    expect(rememberedAfter(false, "DISMISSED", true)).toBe(true);
+    expect(rememberedAfter(true, "DISMISSED")).toBe(true);
+    expect(rememberedAfter(true, "DISMISSED", false)).toBe(false);
+    expect(rememberedAfter(true, "PENDING")).toBe(false);
+    expect(rememberedAfter(true, "ACCEPTED")).toBe(false);
   });
 
   it("a refused decision is rolled back and explained", async () => {

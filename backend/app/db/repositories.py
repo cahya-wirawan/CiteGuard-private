@@ -385,13 +385,107 @@ class AuthorMemoryRepository(Repository[AuthorMemory]):
         limit: int = 5,
         memory_type: MemoryType | None = None,
     ) -> Sequence[tuple[AuthorMemory, float]]:
-        """The closest memories by cosine distance (0 = same direction), closest first."""
+        """The closest memories by cosine distance (0 = same direction), closest first.
+        Suppressions have no embedding and are never returned."""
         distance = AuthorMemory.embedding.op("<=>", return_type=Float)(list(embedding))
-        statement = select(AuthorMemory, distance).where(AuthorMemory.project_id == project_id)
+        statement = select(AuthorMemory, distance).where(
+            AuthorMemory.project_id == project_id, AuthorMemory.embedding.is_not(None)
+        )
         if memory_type is not None:
             statement = statement.where(AuthorMemory.memory_type == memory_type)
         result = await self.session.execute(statement.order_by(distance).limit(limit))
         return [(memory, float(d)) for memory, d in result]
+
+    # --- remembered exceptions (W3-05) ---------------------------------------------
+
+    async def remember_suppression(
+        self,
+        project_id: uuid.UUID,
+        user_id: uuid.UUID,
+        claim_fingerprint: str,
+        content: str,
+        claim_audit_id: uuid.UUID | None,
+    ) -> AuthorMemory:
+        """Insert the suppression of a claim, or refresh the one already kept (one
+        per author, project and claim; remembering twice is harmless)."""
+        statement = insert(AuthorMemory).values(
+            project_id=project_id,
+            user_id=user_id,
+            memory_type="SUPPRESSION",
+            content=content,
+            claim_fingerprint=claim_fingerprint,
+            claim_audit_id=claim_audit_id,
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=["project_id", "user_id", "claim_fingerprint"],
+            index_where=AuthorMemory.memory_type == "SUPPRESSION",
+            set_={
+                "content": statement.excluded.content,
+                "claim_audit_id": statement.excluded.claim_audit_id,
+            },
+        )
+        memory: AuthorMemory | None = await self.session.scalar(
+            statement.returning(AuthorMemory), execution_options={"populate_existing": True}
+        )
+        assert memory is not None
+        return memory
+
+    async def forget_suppression(
+        self, project_id: uuid.UUID, user_id: uuid.UUID, claim_fingerprint: str
+    ) -> int:
+        """Deletes the author's suppression of a claim; the number deleted (0 or 1)."""
+        result = await self.session.execute(
+            delete(AuthorMemory).where(
+                AuthorMemory.project_id == project_id,
+                AuthorMemory.user_id == user_id,
+                AuthorMemory.memory_type == "SUPPRESSION",
+                AuthorMemory.claim_fingerprint == claim_fingerprint,
+            )
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def suppressions(
+        self, project_id: uuid.UUID, user_id: uuid.UUID, claim_fingerprints: Sequence[str]
+    ) -> dict[str, AuthorMemory]:
+        """The author's suppressions among these claims, by fingerprint."""
+        if not claim_fingerprints:
+            return {}
+        result = await self.session.scalars(
+            select(AuthorMemory).where(
+                AuthorMemory.project_id == project_id,
+                AuthorMemory.user_id == user_id,
+                AuthorMemory.memory_type == "SUPPRESSION",
+                AuthorMemory.claim_fingerprint.in_(set(claim_fingerprints)),
+            )
+        )
+        return {m.claim_fingerprint: m for m in result.all() if m.claim_fingerprint is not None}
+
+    async def list_for_author(
+        self, project_id: uuid.UUID, user_id: uuid.UUID
+    ) -> Sequence[AuthorMemory]:
+        result = await self.session.scalars(
+            select(AuthorMemory)
+            .where(AuthorMemory.project_id == project_id, AuthorMemory.user_id == user_id)
+            .order_by(AuthorMemory.id)
+        )
+        return result.all()
+
+    async def search_for_user(
+        self, user_id: uuid.UUID, text: str, limit: int = 20
+    ) -> Sequence[AuthorMemory]:
+        """The user's memories whose content contains `text` (case-insensitive),
+        newest first: the lookup behind `CiteGuardMemoryService.search_memory`."""
+        escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        result = await self.session.scalars(
+            select(AuthorMemory)
+            .where(
+                AuthorMemory.user_id == user_id,
+                AuthorMemory.content.ilike(f"%{escaped}%", escape="\\"),
+            )
+            .order_by(AuthorMemory.id.desc())
+            .limit(limit)
+        )
+        return result.all()
 
 
 class RefreshTokenRepository(Repository[RefreshToken]):

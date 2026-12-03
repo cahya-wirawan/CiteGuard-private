@@ -49,6 +49,11 @@ class VerdictReady(_Event):
     ungrounded: bool = Field(
         default=False, description="Quote retries exhausted; reported for manual review"
     )
+    suppressed: bool = Field(
+        default=False,
+        description="A finding the author asked to remember as an exception (W3-05): "
+        "shown as remembered, its patch stored as dismissed, no PATCH_READY",
+    )
 
 
 class PatchReady(_Event):

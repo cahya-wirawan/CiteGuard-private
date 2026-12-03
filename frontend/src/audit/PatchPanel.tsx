@@ -1,14 +1,26 @@
 /* The revision and memory panel (TDD §9.3, right pane): the selected claim's
    suggested patch as a unified diff with Copy and Download, Accept, Dismiss and
    Undo (PATCH /patches/{id}, through `review`), its alternative citations, and
-   the memory action. "Remember this exception" needs long-term memory (W3-05), so
-   it is shown but disabled for now. Without a selection the panel lists the run's
-   patches with their review state. */
+   the memory action. "Remember this exception" (W3-05) dismisses the patch and
+   keeps the finding in the author's long-term memory, so the next audit marks
+   it as remembered instead of raising it; "Forget" undoes that. Without a
+   selection the panel lists the run's patches with their review state. */
 
-import { BookmarkPlus, Check, CircleDashed, Copy, Download, ExternalLink, Undo2, X } from "lucide-react";
+import {
+  BookmarkCheck,
+  BookmarkMinus,
+  BookmarkPlus,
+  Check,
+  CircleDashed,
+  Copy,
+  Download,
+  ExternalLink,
+  Undo2,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { parseUnifiedDiff, variantOf } from "@/audit/claims";
+import { parseUnifiedDiff, variantOf, verdictVariant } from "@/audit/claims";
 import { lineLabel } from "@/audit/EvidenceInspector";
 import type { CandidateCitation, ReportClaim, ReportPatch, ReviewState } from "@/audit/report";
 import type { PatchReviewControl } from "@/audit/review";
@@ -72,6 +84,7 @@ export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps)
                   {other.patch && other.patch.review_state !== "PENDING" && (
                     <> · {REVIEW_LABEL[other.patch.review_state].toLowerCase()}</>
                   )}
+                  {other.patch?.remembered && <> · remembered</>}
                 </span>
               </button>
             </li>
@@ -81,7 +94,7 @@ export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps)
     );
   }
 
-  const flagged = variantOf(claim) !== "supported";
+  const flagged = verdictVariant(claim) !== "supported";
   return (
     <div className="flex flex-col gap-5">
       {claim.patch ? (
@@ -95,22 +108,59 @@ export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps)
               : "No revision was suggested for this claim."}
         </p>
       )}
-      {flagged && (
-        <section aria-label="Memory" className="flex flex-col gap-2 border-t pt-4">
-          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Memory
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            A deliberate exception can be remembered, so that it is not raised again on the next
-            audit.
-          </p>
-          <Button variant="outline" size="sm" disabled title="Author memory is not available yet">
-            <BookmarkPlus aria-hidden />
-            Remember this exception
-          </Button>
-        </section>
-      )}
+      {flagged && <MemorySection claim={claim} review={review} />}
     </div>
+  );
+}
+
+function MemorySection({ claim, review }: { claim: ReportClaim; review?: PatchReviewControl }) {
+  const patch = claim.patch;
+  const saving = patch !== null && review?.pendingPatchId === patch.patch_id;
+  let text: string;
+  if (!patch) {
+    text =
+      "Only a finding with a suggested revision can be remembered as an exception, by dismissing the revision.";
+  } else if (patch.remembered) {
+    text =
+      "Remembered: the next audit does not raise this finding again while the sentence, its citation and the cited paper stay the same.";
+  } else if (claim.suppressed_by) {
+    text =
+      "This finding matched a remembered exception when it was audited. The exception has been forgotten since, so the next audit raises it again.";
+  } else {
+    text =
+      "A deliberate exception can be remembered: the revision is dismissed, and the next audit does not raise this finding again.";
+  }
+  return (
+    <section aria-label="Memory" className="flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Memory</h3>
+      <p className="flex gap-1.5 text-sm text-muted-foreground" role={patch?.remembered ? "status" : undefined}>
+        {patch?.remembered && <BookmarkCheck className="mt-0.5 size-4 shrink-0" aria-hidden />}
+        {text}
+      </p>
+      {patch?.remembered ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!review || saving}
+          title={review ? undefined : NO_REVIEW}
+          onClick={() => review?.submit(patch.patch_id, "DISMISSED", false)}
+        >
+          <BookmarkMinus aria-hidden />
+          Forget this exception
+        </Button>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!patch || !review || saving}
+          title={!patch ? "There is no suggested revision to dismiss" : review ? undefined : NO_REVIEW}
+          onClick={() => patch && review?.submit(patch.patch_id, "DISMISSED", true)}
+        >
+          <BookmarkPlus aria-hidden />
+          Remember this exception
+        </Button>
+      )}
+    </section>
   );
 }
 
@@ -184,7 +234,9 @@ function PatchView({
                 ? patch.unified_diff
                   ? "Apply it to your file yourself, e.g. with git apply; CiteGuard never changes the thesis."
                   : "Update the citation in your file yourself; CiteGuard never changes the thesis."
-                : "This suggestion is dismissed for this run."}
+                : patch.remembered
+                  ? "Dismissed and remembered as an exception."
+                  : "This suggestion is dismissed for this run."}
             </p>
             <Button
               variant="ghost"
