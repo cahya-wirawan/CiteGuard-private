@@ -120,6 +120,9 @@ class Paper(UUIDv7TimestampMixin, Base):
     pub_year: Mapped[int | None]
     doi: Mapped[str | None] = mapped_column(Text)
     ingest_status: Mapped[str] = mapped_column(Text, server_default=text("'PENDING'"))
+    # Set with INDEXED (the PDF's pages) and FAILED (a short reason, migration 0009).
+    page_count: Mapped[int | None]
+    ingest_error: Mapped[str | None] = mapped_column(Text)
 
 
 class PaperChunk(UUIDv7TimestampMixin, Base):

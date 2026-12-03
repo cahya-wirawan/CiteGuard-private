@@ -148,6 +148,9 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             pub_year=2021,
             doi="10.1000/xyz",
             ingest_status="INDEXED",
+            page_count=12,
+            # Only a FAILED paper has one; the round trip writes every column.
+            ingest_error="the PDF has no extractable text",
         ),
     ),
     "paper_chunks": (
@@ -344,12 +347,22 @@ async def test_paper_lookup_and_ingest_status(sessions: Sessions) -> None:
     async with sessions() as session, session.begin():
         papers = PaperRepository(session)
         assert graph.paper.ingest_status == "PENDING"
-        assert await papers.set_ingest_status(graph.paper.id, "INDEXED")
+        assert await papers.set_ingest_status(graph.paper.id, "FAILED", error="no text")
         assert not await papers.set_ingest_status(uuid.uuid4(), "FAILED")
+    async with sessions() as session, session.begin():
+        papers = PaperRepository(session)
+        paper = await papers.get(graph.paper.id)
+        assert paper is not None and (paper.ingest_status, paper.ingest_error) == (
+            "FAILED",
+            "no text",
+        )
+        # A later change clears the reason.
+        assert await papers.set_ingest_status(graph.paper.id, "INDEXED", page_count=9)
     async with sessions() as session:
         papers = PaperRepository(session)
         paper = await papers.get_by_cite_key(graph.project.id, "smith2020")
         assert paper is not None and paper.ingest_status == "INDEXED"
+        assert (paper.page_count, paper.ingest_error) == (9, None)
         assert await papers.get_by_cite_key(graph.project.id, "doe2021") is None
         assert [p.id for p in await papers.list_for_project(graph.project.id)] == [paper.id]
 

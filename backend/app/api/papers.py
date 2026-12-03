@@ -1,5 +1,8 @@
 """Reference papers of a project (TDD §7.1).
 
+`GET /projects/{project_id}/papers` lists them with their ingestion state, which
+the corpus view polls while a paper is `PENDING` (W3-07).
+
 `POST /projects/{project_id}/papers` takes a multipart form: the PDF as `file`
 and the paper's BibTeX metadata as fields (`cite_key`, and optionally `title`,
 `year`, `doi`). The thesis's `.bib` file itself stays in the thesis repository,
@@ -53,10 +56,15 @@ class PaperOut(BaseModel):
     doi: str | None
     doc_sha256: str
     ingest_status: IngestStatus
+    # The PDF's pages, once INDEXED.
+    page_count: int | None
+    chunk_count: int
+    # Why the paper could not be ingested, once FAILED.
+    ingest_error: str | None
     created_at: datetime
 
     @classmethod
-    def of(cls, paper: Paper) -> "PaperOut":
+    def of(cls, paper: Paper, chunk_count: int = 0) -> "PaperOut":
         return cls(
             id=paper.id,
             cite_key=paper.cite_key,
@@ -65,13 +73,27 @@ class PaperOut(BaseModel):
             doi=paper.doi,
             doc_sha256=paper.doc_sha256,
             ingest_status=cast(IngestStatus, paper.ingest_status),
+            page_count=paper.page_count,
+            chunk_count=chunk_count,
+            ingest_error=paper.ingest_error,
             created_at=paper.created_at,
         )
+
+
+class PaperList(BaseModel):
+    items: list[PaperOut]
 
 
 def _blank_to_none(value: str | None) -> str | None:
     """Browsers send empty text inputs as empty strings."""
     return value.strip() or None if value is not None else None
+
+
+@router.get("/{project_id}/papers")
+async def list_papers(project: OwnedProject, db: SessionDep) -> PaperList:
+    """The project's papers by cite key, with their ingestion state."""
+    rows = await PaperRepository(db).list_with_chunk_counts(project.id)
+    return PaperList(items=[PaperOut.of(paper, count) for paper, count in rows])
 
 
 @router.post(

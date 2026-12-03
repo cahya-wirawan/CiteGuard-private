@@ -181,3 +181,14 @@ test("unknown paths show a not-found page", async () => {
 
   expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
 });
+
+test("the project page links to its corpus", async () => {
+  installFakeApi({ session: "valid", projects: [PROJECT] });
+  const user = renderApp(`/projects/${PROJECT.id}`);
+
+  await user.click(await screen.findByRole("link", { name: /corpus/i }));
+
+  expect(await screen.findByRole("heading", { name: "Corpus" })).toBeInTheDocument();
+  expect(location()).toBe(`/projects/${PROJECT.id}/corpus`);
+  expect(await screen.findByText("No papers yet")).toBeInTheDocument();
+});

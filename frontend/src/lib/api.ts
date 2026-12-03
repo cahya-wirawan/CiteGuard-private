@@ -61,6 +61,34 @@ export interface Project {
   created_at: string;
 }
 
+/** papers.ingest_status (TDD §5.0): PENDING until the chunks and the graph exist. */
+export type IngestStatus = "PENDING" | "INDEXED" | "FAILED";
+
+/** A reference paper as GET /projects/{id}/papers lists it. */
+export interface Paper {
+  id: string;
+  cite_key: string;
+  title: string | null;
+  pub_year: number | null;
+  doi: string | null;
+  doc_sha256: string;
+  ingest_status: IngestStatus;
+  /** The PDF's pages, once INDEXED. */
+  page_count: number | null;
+  chunk_count: number;
+  /** Why the paper could not be ingested, once FAILED. */
+  ingest_error: string | null;
+  created_at: string;
+}
+
+export interface PaperUpload {
+  file: File;
+  citeKey: string;
+  title?: string;
+  year?: number;
+  doi?: string;
+}
+
 interface Problem {
   code?: unknown;
   detail?: unknown;
@@ -85,7 +113,8 @@ async function toApiError(response: Response): Promise<ApiError> {
 async function send(path: string, init: RequestInit): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json, application/problem+json");
-  if (init.body !== undefined) headers.set("Content-Type", "application/json");
+  // A FormData body gets its multipart Content-Type, with the boundary, from fetch.
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json");
   try {
     return await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: "same-origin" });
   } catch {
@@ -155,6 +184,30 @@ export const api = {
   getProject: (id: string) => request<Project>(`/projects/${encodeURIComponent(id)}`),
 
   createProject: (title: string) => request<Project>("/projects", json({ title })),
+
+  listPapers: async (projectId: string): Promise<Paper[]> =>
+    (await request<{ items: Paper[] }>(`/projects/${encodeURIComponent(projectId)}/papers`))
+      .items,
+
+  /** Uploads a reference PDF for one cite key of the thesis's .bib (multipart form). */
+  uploadPaper: (projectId: string, upload: PaperUpload) => {
+    const form = new FormData();
+    // Some systems give a PDF no media type; the API wants application/pdf and checks
+    // the %PDF- header itself.
+    const file =
+      upload.file.type === ""
+        ? new File([upload.file], upload.file.name, { type: "application/pdf" })
+        : upload.file;
+    form.set("file", file, file.name);
+    form.set("cite_key", upload.citeKey);
+    if (upload.title) form.set("title", upload.title);
+    if (upload.year !== undefined) form.set("year", String(upload.year));
+    if (upload.doi) form.set("doi", upload.doi);
+    return request<Paper>(`/projects/${encodeURIComponent(projectId)}/papers`, {
+      method: "POST",
+      body: form,
+    });
+  },
 
   /** Records the author's decision on a suggested patch (PENDING undoes it).
    * `remember` with DISMISSED keeps (true) or forgets (false) the finding as a

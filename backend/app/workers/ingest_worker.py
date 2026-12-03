@@ -4,10 +4,13 @@ Consumes `q.ingest.paper` with prefetch 4 and runs `IngestService` per message:
 
 - indexed, already indexed, or no papers row after the wait: ack;
 - the message is not a valid `IngestPaperRequested`: dead-letter it;
-- `PermanentIngestError`: mark the paper `FAILED` and dead-letter the message;
+- `PermanentIngestError`: mark the paper `FAILED` with the error's sentence as its
+  reason and dead-letter the message;
 - any other error: reject it for redelivery. RabbitMQ counts the rejections in
   `x-delivery-count`; on the last delivery (count 3, the fourth delivery) the
-  worker marks the paper `FAILED` and dead-letters the message itself.
+  worker marks the paper `FAILED` and dead-letters the message itself. The reason
+  shown to the author is then a fixed sentence: the exception (a database, LiteLLM
+  or Neo4j error) goes to the log only.
 """
 
 import asyncio
@@ -33,6 +36,10 @@ from app.messaging.topology import DELIVERY_LIMIT, INGEST_PAPER, declare_topolog
 logger = logging.getLogger("app.workers.ingest_worker")
 
 PREFETCH = 4
+RETRIES_EXHAUSTED = (
+    f"Ingestion failed {DELIVERY_LIMIT + 1} times because of an error in CiteGuard's services, "
+    "not in the PDF; the ingest worker's log has the details."
+)
 
 
 async def handle(service: IngestService, message: AbstractIncomingMessage) -> None:
@@ -47,13 +54,13 @@ async def handle(service: IngestService, message: AbstractIncomingMessage) -> No
         result = await service.ingest(request)
     except PermanentIngestError as error:
         logger.error("%s failed: %s", paper, error)
-        await _fail(service, request, message)
+        await _fail(service, request, message, str(error))
         return
     except Exception:
         attempt = delivery_count(message)
         if attempt >= DELIVERY_LIMIT:
             logger.exception("%s failed on the last delivery", paper)
-            await _fail(service, request, message)
+            await _fail(service, request, message, RETRIES_EXHAUSTED)
         else:
             logger.exception("%s failed (delivery %d), will be retried", paper, attempt + 1)
             await message.reject(requeue=True)
@@ -74,10 +81,13 @@ async def handle(service: IngestService, message: AbstractIncomingMessage) -> No
 
 
 async def _fail(
-    service: IngestService, request: IngestPaperRequested, message: AbstractIncomingMessage
+    service: IngestService,
+    request: IngestPaperRequested,
+    message: AbstractIncomingMessage,
+    reason: str,
 ) -> None:
     try:
-        await service.mark_failed(request.paper_id)
+        await service.mark_failed(request.paper_id, reason)
     except Exception:
         # The status stays PENDING; the message is still dead-lettered for inspection.
         logger.exception("could not mark paper %s FAILED", request.paper_id)

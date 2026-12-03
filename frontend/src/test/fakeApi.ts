@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { AuthConfig, Project, User } from "@/lib/api";
+import type { AuthConfig, Paper, Project, User } from "@/lib/api";
 
 /** A fake of the backend's /api/v1 routes, installed as `fetch`. It answers with
  * the same status codes and problem documents as the real API (TDD §7.1, §8). */
@@ -15,6 +15,8 @@ export const DEMO: User = {
 export const PASSWORD = "citeguard-demo";
 
 type Handler = (body: unknown) => Response | Promise<Response>;
+
+const sha256Of = (n: number) => n.toString(16).padStart(64, "0");
 
 export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -37,6 +39,10 @@ export interface FakeApi {
   session: "valid" | "expired" | "none";
   refreshWorks: boolean;
   config: AuthConfig;
+  /** Each project's papers, by project ID; uploads add to it as PENDING. */
+  papers: Record<string, Paper[]>;
+  /** Moves a paper on, as the ingest worker would. */
+  ingest: (citeKey: string, change: Partial<Paper>) => void;
   /** Overrides one route, as "METHOD /path". */
   on: (route: string, handler: Handler) => void;
 }
@@ -49,8 +55,53 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     session: options.session ?? "none",
     refreshWorks: true,
     config: { auth_mode: "dev", login_url: "/api/v1/auth/dev/login" },
+    papers: {},
+    ingest: (citeKey, change) => {
+      for (const papers of Object.values(api.papers)) {
+        const index = papers.findIndex((paper) => paper.cite_key === citeKey);
+        const paper = papers[index];
+        if (paper) papers[index] = { ...paper, ...change };
+      }
+    },
     on: (route, handler) => overrides.set(route, handler),
   };
+
+  const papersRoute = (projectId: string, method: string): Handler => (body) =>
+    authenticated(() => {
+      if (!api.projects.some((p) => p.id === projectId)) {
+        return problem(404, "project_not_found", "Project not found.");
+      }
+      const papers = (api.papers[projectId] ??= []);
+      if (method === "GET") {
+        const items = [...papers].sort((a, b) => (a.cite_key < b.cite_key ? -1 : 1));
+        return json(200, { items });
+      }
+      const form = body as FormData;
+      const file = form.get("file") as File;
+      const citeKey = String(form.get("cite_key"));
+      if (file.type !== "application/pdf") {
+        return problem(415, "unsupported_media_type", "The file must be sent as application/pdf.");
+      }
+      if (papers.some((paper) => paper.cite_key === citeKey)) {
+        return problem(409, "duplicate_cite_key", `The project already has a paper with cite key '${citeKey}'.`);
+      }
+      const year = form.get("year");
+      const paper: Paper = {
+        id: `0190a3c4-0000-7000-9000-${String(papers.length + 1).padStart(12, "0")}`,
+        cite_key: citeKey,
+        title: (form.get("title") as string | null) || null,
+        pub_year: year ? Number(year) : null,
+        doi: (form.get("doi") as string | null) || null,
+        doc_sha256: sha256Of(papers.length + 1),
+        ingest_status: "PENDING",
+        page_count: null,
+        chunk_count: 0,
+        ingest_error: null,
+        created_at: new Date().toISOString(),
+      };
+      papers.push(paper);
+      return json(201, paper);
+    });
 
   const authenticated = (handler: () => Response): Response => {
     if (api.session === "none") return problem(401, "not_authenticated", "Log in to continue.");
@@ -111,11 +162,16 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     const url = new URL(String(input), "http://localhost");
     const route = `${init?.method ?? "GET"} ${url.pathname}`;
     api.calls.push(route);
-    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : init?.body;
     const projectMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)$/);
+    const papersMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/papers$/);
+    const method = init?.method ?? "GET";
     const handler =
       overrides.get(route) ??
       routes[route] ??
+      (papersMatch && (method === "GET" || method === "POST")
+        ? papersRoute(papersMatch[1] ?? "", method)
+        : undefined) ??
       (projectMatch && (init?.method ?? "GET") === "GET"
         ? () =>
             authenticated(() => {
