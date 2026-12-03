@@ -3,16 +3,23 @@
 Thesis files are read from PROJECTS_ROOT/{project_id} (in Compose the
 read-only mount /data/projects) and never written: `generate_latex_diff`
 returns a patch for the user to review.
+
+**Project scope.** Every tool takes `project_id`, and every path is resolved
+inside that project's directory. The argument is written by an agent that reads
+the thesis, so the audit worker also sends the run's project in the
+`X-CiteGuard-Project-Id` header: when that header is present, a call naming any
+other project is refused.
 """
 
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
 
-from citeguard_contracts import BibEntry, RawSegment, UnifiedDiff
+from citeguard_contracts import PROJECT_HEADER, BibEntry, RawSegment, UnifiedDiff
 from citeguard_mcp import create_server, load_token, serve
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 
 from latex_mcp import __version__, bibtex, latex
 from latex_mcp.diff import replace_lines
@@ -32,6 +39,13 @@ def _normalise(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _check_project(project_id: str) -> None:
+    # Header names are case-insensitive; get_http_headers() returns them in lower case.
+    bound = get_http_headers().get(PROJECT_HEADER.lower(), "").strip()
+    if bound and project_id.strip() != bound:
+        raise ToolError("project_id is not the project of this audit run")
+
+
 def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> FastMCP:
     server = create_server(NAME, __version__, token, INSTRUCTIONS)
     files = ProjectFiles(projects_root)
@@ -46,6 +60,7 @@ def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Fas
         appears in the text as \\cite{key1,key2}. With section_heading, only sentences
         under that heading (and its subsections) are returned.
         """
+        _check_project(project_id)
         try:
             path, display = files.resolve(project_id, file_path, (".tex",))
             source = read_text(path, display)
@@ -74,6 +89,7 @@ def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Fas
         """Look up one entry of a .bib file: normalised title, authors, year, DOI,
         arXiv ID, and the SHA-256 of its PDF if the entry's `file` field names one
         inside the project."""
+        _check_project(project_id)
         try:
             path, display = files.resolve(project_id, bib_path, (".bib",))
             entries = bibtex.parse(read_text(path, display))
@@ -106,6 +122,7 @@ def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Fas
         """Propose replacing lines line_start to line_end (inclusive, 1-based) with
         replacement. Returns a unified diff that applies with `git apply`; the file
         itself is not changed. An empty replacement deletes the lines."""
+        _check_project(project_id)
         try:
             path, display = files.resolve(project_id, file_path, (".tex", ".bib"))
             diff = replace_lines(

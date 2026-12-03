@@ -1,0 +1,19 @@
+{
+  "description": "Hand-labelled claims of the fictional sample chapter mcp-servers/latex-mcp/tests/fixtures/sample/chapters/related-work.tex, for claim_extractor (W2-07). One entry per cited sentence and key, identified by the sentence's first line. 'claim': must be extracted. 'borderline': either answer is accepted. 'not_claim': must not be extracted. Labelled by hand, without a model.",
+  "chapter": "chapters/related-work.tex",
+  "labels": [
+    {"line_start": 6, "cite_key": "okafor2019", "label": "claim", "note": "history of citation auditing attributed to the source"},
+    {"line_start": 8, "cite_key": "lindqvist2021", "label": "claim", "note": "systems that compare claims with cited text"},
+    {"line_start": 8, "cite_key": "okafor2019", "label": "claim", "note": "same sentence, second key"},
+    {"line_start": 14, "cite_key": "lindqvist2021", "label": "claim", "note": "numeric: 71.3% recall@10"},
+    {"line_start": 14, "cite_key": "marsh2022", "label": "claim", "note": "numeric: 64.8% on the same split"},
+    {"line_start": 17, "cite_key": "marsh2022", "label": "claim", "note": "hybrid retrieval by reciprocal rank fusion"},
+    {"line_start": 19, "cite_key": "marsh2022", "label": "claim", "note": "a finding reported by the source"},
+    {"line_start": 22, "cite_key": "novak2020", "label": "claim", "note": "numeric example attributed to the source"},
+    {"line_start": 23, "cite_key": "okafor2019", "label": "borderline", "note": "footnote pointer: says the source has a taxonomy of citation errors"},
+    {"line_start": 33, "cite_key": "lindqvist2021", "label": "not_claim", "note": "figure caption naming where the figure comes from"},
+    {"line_start": 40, "cite_key": "novak2020", "label": "borderline", "note": "list item: an open problem, attribution is implicit"},
+    {"line_start": 41, "cite_key": "okafor2019", "label": "borderline", "note": "list item: an open problem, attribution is implicit"},
+    {"line_start": 44, "cite_key": "dubois2023", "label": "borderline", "note": "answer to a rhetorical question, supported by a book"}
+  ]
+}

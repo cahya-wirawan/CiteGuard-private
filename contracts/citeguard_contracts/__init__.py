@@ -23,6 +23,7 @@ from citeguard_contracts.events import (
 )
 from citeguard_contracts.quotes import normalize_quote, quote_occurs_in
 from citeguard_contracts.tools import (
+    PROJECT_HEADER,
     BibEntry,
     CandidateCitation,
     ChunkHit,
@@ -44,6 +45,7 @@ from citeguard_contracts.verdict import (
 __version__ = version("citeguard-contracts")
 
 __all__ = [
+    "PROJECT_HEADER",
     "AblationProfile",
     "BibEntry",
     "CacheHit",
