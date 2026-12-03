@@ -18,6 +18,7 @@ import contextlib
 import logging
 import os
 import signal
+from collections.abc import AsyncIterator
 
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage
@@ -100,7 +101,13 @@ def docling_parser() -> PdfParser:
     return DoclingParser()
 
 
-async def run(settings: IngestSettings, stop: asyncio.Event) -> None:
+@contextlib.asynccontextmanager
+async def ingest_service(
+    settings: IngestSettings, parser: PdfParser | None = None
+) -> AsyncIterator[IngestService]:
+    """The `IngestService` of the worker, with LiteLLM, Neo4j and LightRAG
+    connected as the settings say; closed on exit. The injection suite's runner
+    (`citeguard_bench.injection.runner`) ingests its PDFs through it as well."""
     # Imported here: the graph extra is only in the ingest image.
     from neo4j import AsyncGraphDatabase
 
@@ -121,48 +128,58 @@ async def run(settings: IngestSettings, stop: asyncio.Event) -> None:
         settings.neo4j_uri,
         auth=(settings.neo4j_username, settings.neo4j_password.get_secret_value()),
     )
-    store = GraphStore(driver)
-    await store.ensure_schema()
-    lightrag = LightRagIndex(
-        chat=chat,
-        embedder=embedder,
-        embedding_model=settings.model_embedding,
-        working_dir=settings.lightrag_working_dir,
-    )
-    logger.info("result extraction prompt sha256 %s", PROMPT_SHA256[:12])
-    logger.info("loading Docling")
-    service = IngestService(
-        sessions,
-        settings.paper_storage_dir,
-        await asyncio.to_thread(docling_parser),
-        embedder,
-        settings.visibility_rules if settings.hidden_text_filter else None,
-        graph=KnowledgeGraphIndexer(sessions, lightrag, MetricExtractor(chat), store),
-    )
-    if not settings.hidden_text_filter:
-        logger.warning("HIDDEN_TEXT_FILTER is off: hidden PDF text will be indexed")
-    connection = await aio_pika.connect_robust(settings.rabbitmq_url)
+    lightrag: LightRagIndex | None = None
     try:
-        channel = await connection.channel()
-        await channel.set_qos(prefetch_count=PREFETCH)
-        topology = await declare_topology(channel)
-        queue = topology.queues[INGEST_PAPER.name]
-
-        async def on_message(message: AbstractIncomingMessage) -> None:
-            await handle(service, message)
-
-        tag = await queue.consume(on_message)
-        logger.info("consuming %s", INGEST_PAPER.name)
-        await stop.wait()
-        await queue.cancel(tag)
-        logger.info("stopped")
+        store = GraphStore(driver)
+        await store.ensure_schema()
+        lightrag = LightRagIndex(
+            chat=chat,
+            embedder=embedder,
+            embedding_model=settings.model_embedding,
+            working_dir=settings.lightrag_working_dir,
+        )
+        logger.info("result extraction prompt sha256 %s", PROMPT_SHA256[:12])
+        if parser is None:
+            logger.info("loading Docling")
+            parser = await asyncio.to_thread(docling_parser)
+        if not settings.hidden_text_filter:
+            logger.warning("HIDDEN_TEXT_FILTER is off: hidden PDF text will be indexed")
+        yield IngestService(
+            sessions,
+            settings.paper_storage_dir,
+            parser,
+            embedder,
+            settings.visibility_rules if settings.hidden_text_filter else None,
+            graph=KnowledgeGraphIndexer(sessions, lightrag, MetricExtractor(chat), store),
+        )
     finally:
-        await connection.close()
-        await lightrag.close()
+        if lightrag is not None:
+            await lightrag.close()
         await driver.close()
         await chat.close()
         await embedder.close()
         await engine.dispose()
+
+
+async def run(settings: IngestSettings, stop: asyncio.Event) -> None:
+    async with ingest_service(settings) as service:
+        connection = await aio_pika.connect_robust(settings.rabbitmq_url)
+        try:
+            channel = await connection.channel()
+            await channel.set_qos(prefetch_count=PREFETCH)
+            topology = await declare_topology(channel)
+            queue = topology.queues[INGEST_PAPER.name]
+
+            async def on_message(message: AbstractIncomingMessage) -> None:
+                await handle(service, message)
+
+            tag = await queue.consume(on_message)
+            logger.info("consuming %s", INGEST_PAPER.name)
+            await stop.wait()
+            await queue.cancel(tag)
+            logger.info("stopped")
+        finally:
+            await connection.close()
 
 
 def main() -> None:

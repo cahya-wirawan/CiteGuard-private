@@ -16,11 +16,13 @@ tool, W3-09), so `ClaimPipeline` refuses it.
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
 
 from citeguard_contracts import AblationProfile, switches
 from google.adk.agents import LlmAgent
+from google.adk.events.event import Event
 from google.adk.models.base_llm import BaseLlm
 from google.adk.runners import Runner
 from google.adk.sessions.base_session_service import BaseSessionService
@@ -155,9 +157,12 @@ class ClaimPipeline:
             session_service=session_service or InMemorySessionService(),
         )
 
-    async def run(self, task: ClaimTask) -> ClaimResult:
+    async def run(
+        self, task: ClaimTask, on_event: Callable[[Event], Awaitable[None]] | None = None
+    ) -> ClaimResult:
         """Runs one claim in a new session (its ID is the claim's) and returns
-        what `result_emitter` produced."""
+        what `result_emitter` produced. `on_event` sees every event of the run
+        (the injection suite records the agents' tool calls with it)."""
         if task.ablation_profile != self.profile:
             raise ValueError(
                 f"the pipeline was built for {self.profile.value!r}, "
@@ -178,6 +183,8 @@ class ClaimPipeline:
             user_id=task.user_id, session_id=session.id, new_message=message
         ):
             await steps.observe(event)
+            if on_event is not None:
+                await on_event(event)
         await steps.finish()
         final = await sessions.get_session(
             app_name=APP_NAME, user_id=task.user_id, session_id=session.id

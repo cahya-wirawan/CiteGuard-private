@@ -48,6 +48,10 @@ class Switches:
     """`evidence_sanitizer` cleans and wraps chunks (off: `unsanitized`)."""
     judge_without_tools: bool = True
     """The judge holds no MCP tool (off: `unsanitized`, it gets the retriever's)."""
+    hidden_text_filter: bool = True
+    """The ingestion's visibility check removes hidden PDF text (off: `unsanitized`).
+    It applies when a paper is ingested, not per run, so the `unsanitized` control
+    runs on papers ingested again with `HIDDEN_TEXT_FILTER=false` (TDD §12)."""
 
 
 _SWITCHES: dict[AblationProfile, Switches] = {
@@ -56,7 +60,9 @@ _SWITCHES: dict[AblationProfile, Switches] = {
     AblationProfile.FREE_JSON: Switches(constrained_output=False),
     AblationProfile.DENSE_ONLY: Switches(lexical_retrieval=False, graph_retrieval=False),
     AblationProfile.NO_CACHE: Switches(claim_cache=False, author_memory=False),
-    AblationProfile.UNSANITIZED: Switches(sanitize_evidence=False, judge_without_tools=False),
+    AblationProfile.UNSANITIZED: Switches(
+        sanitize_evidence=False, judge_without_tools=False, hidden_text_filter=False
+    ),
 }
 
 
