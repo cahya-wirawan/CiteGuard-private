@@ -1,4 +1,5 @@
 """Schemas shared by the backend, the workers and the MCP servers (TDD §3.3, §4, §7.2),
+the audit report the API returns (§7.1),
 the ablation profiles (§12) and the quote normalisation (docs/EVALUATION.md).
 
 Changing a field here changes a contract between tracks: see CONTRIBUTING.md,
@@ -23,6 +24,14 @@ from citeguard_contracts.events import (
 )
 from citeguard_contracts.patches import PatchDecision, RevisionPatch
 from citeguard_contracts.quotes import normalize_quote, quote_occurs_in
+from citeguard_contracts.reports import (
+    AuditReport,
+    AuditRunStatus,
+    ReportClaim,
+    ReportPatch,
+    ReviewState,
+    RunSummary,
+)
 from citeguard_contracts.tools import (
     PROJECT_HEADER,
     BibEntry,
@@ -50,6 +59,8 @@ __all__ = [
     "PROJECT_HEADER",
     "AblationProfile",
     "AuditChapterRequested",
+    "AuditReport",
+    "AuditRunStatus",
     "BibEntry",
     "CacheHit",
     "CandidateCitation",
@@ -71,9 +82,13 @@ __all__ = [
     "PatchReady",
     "ProgressEvent",
     "RawSegment",
+    "ReportClaim",
+    "ReportPatch",
+    "ReviewState",
     "RevisionPatch",
     "RunCompleted",
     "RunFailed",
+    "RunSummary",
     "SourceLines",
     "Switches",
     "UnifiedDiff",

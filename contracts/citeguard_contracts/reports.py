@@ -1,0 +1,100 @@
+"""The audit report, `GET /api/v1/audits/{run_id}/report` (TDD §7.1).
+
+`AuditReport` is what the API answers and what the frontend's workbench renders
+(W2-15): the run, what it audited, and every claim stored so far in document
+order, each with its verdict, its quote and page, and its patch. A run that has
+not finished yet reports the claims finished so far; `status` says which.
+
+The knowledge-graph lineage of a claim is not part of the report: a claim
+carries `graph_conflict_detected` and its `evidence_ref.chunk_id`, which is
+where the lineage view (W3-08) starts from (TDD §7.1).
+"""
+
+import uuid
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from citeguard_contracts.ablation import AblationProfile
+from citeguard_contracts.tools import CandidateCitation
+from citeguard_contracts.verdict import EntailmentStatus, EvidenceCitation
+
+AuditRunStatus = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED"]
+ReviewState = Literal["PENDING", "ACCEPTED", "DISMISSED"]
+
+
+class _Report(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ReportPatch(_Report):
+    """A suggested revision of the claim's lines (`revision_patches`). The author
+    applies it; CiteGuard never writes to the thesis."""
+
+    patch_id: uuid.UUID
+    file_path: str | None = Field(..., description="Relative to the project; None without a diff")
+    line_start: int = Field(..., ge=1)
+    line_end: int = Field(..., ge=1)
+    unified_diff: str | None = Field(
+        ..., description="None for a citation-only patch: only candidate_citations are proposed"
+    )
+    candidate_citations: list[CandidateCitation]
+    rationale: str
+    review_state: ReviewState
+
+
+class ReportClaim(_Report):
+    """One audited claim: one sentence and one cite key (TDD §3.3)."""
+
+    claim_id: uuid.UUID = Field(..., description="The claim_id of the run's progress events")
+    claim_text: str
+    cite_key: str
+    line_start: int = Field(..., ge=1)
+    line_end: int = Field(..., ge=1)
+    status: EntailmentStatus
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    exact_source_quote: str | None = Field(
+        ..., description="Verbatim from the paper; None only when status is NOT_FOUND"
+    )
+    evidence_ref: EvidenceCitation | None = Field(
+        ..., description="The paper, page and chunk the quote is from"
+    )
+    numeric_mismatch: str | None
+    graph_conflict_detected: bool
+    reasoning: str
+    cache_hit: bool
+    ungrounded: bool = Field(
+        ..., description="The quote checks were exhausted: report for manual review"
+    )
+    ungrounded_reason: str | None
+    patch: ReportPatch | None
+
+
+class RunSummary(_Report):
+    """The counts of a `COMPLETED` run, as the audit worker recorded them."""
+
+    claims_total: int = Field(..., ge=0)
+    claims_dropped: int = Field(
+        ..., ge=0, description="Extracted claims whose cite key or lines did not check out"
+    )
+    cache_hits: int = Field(..., ge=0)
+    patches: int = Field(..., ge=0)
+    ungrounded: int = Field(..., ge=0)
+    statuses: dict[EntailmentStatus, int]
+    seconds: float = Field(..., ge=0.0)
+
+
+class AuditReport(_Report):
+    run_id: uuid.UUID
+    project_id: uuid.UUID
+    status: AuditRunStatus
+    file_path: str = Field(..., description="The audited chapter, relative to the project")
+    section_heading: str | None
+    ablation_profile: AblationProfile
+    trace_id: str | None = Field(..., description="The run's trace (W3-02), once it has started")
+    created_at: AwareDatetime
+    started_at: AwareDatetime | None
+    completed_at: AwareDatetime | None
+    summary: RunSummary | None = Field(..., description="Set when status is COMPLETED")
+    error: str | None = Field(..., description="Set when status is FAILED: short and safe to show")
+    claims: list[ReportClaim] = Field(..., description="In document order")

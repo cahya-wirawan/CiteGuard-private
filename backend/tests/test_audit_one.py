@@ -599,7 +599,7 @@ async def chapter_run(world: World) -> uuid.UUID:
     async with world.sessions() as session, session.begin():
         project = await session.get(Project, world.project)
         assert project is not None
-        run = AuditRun(project_id=world.project, triggered_by=project.owner_id)
+        run = AuditRun(project_id=world.project, triggered_by=project.owner_id, file_path=CHAPTER)
         session.add(run)
         await session.flush()
         return run.id

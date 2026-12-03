@@ -167,8 +167,8 @@ def test_a_verdict_other_than_not_found_needs_a_quote(
             INSERT INTO projects (owner_id, title, lightrag_workspace)
             SELECT id, 'Thesis', $3 FROM u RETURNING id, owner_id
         ), run AS (
-            INSERT INTO audit_runs (project_id, triggered_by)
-            SELECT id, owner_id FROM p RETURNING id
+            INSERT INTO audit_runs (project_id, triggered_by, file_path)
+            SELECT id, owner_id, 'ch.tex' FROM p RETURNING id
         )
         INSERT INTO claim_audits (
             audit_run_id, claim_text, claim_fingerprint, cite_key, line_start, line_end,

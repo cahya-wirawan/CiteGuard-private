@@ -228,7 +228,8 @@ async def seed(sessions: Sessions) -> Seeded:
 
 async def new_run(sessions: Sessions, seeded: Seeded, status: str = "QUEUED") -> uuid.UUID:
     async with sessions() as session, session.begin():
-        run = AuditRun(project_id=seeded.project, triggered_by=seeded.user, status=status)
+        run = AuditRun(project_id=seeded.project, triggered_by=seeded.user, status=status,
+                       file_path=CHAPTER)  # fmt: skip
         session.add(run)
         await session.flush()
         return run.id
@@ -587,7 +588,10 @@ async def test_the_run_row_is_awaited_then_given_up(sessions: Sessions) -> None:
     pending = asyncio.create_task(late.audit(request_for(run_id, seeded)))
     await asyncio.sleep(0.4)
     async with sessions() as session, session.begin():
-        session.add(AuditRun(id=run_id, project_id=seeded.project, triggered_by=seeded.user))
+        session.add(
+            AuditRun(id=run_id, project_id=seeded.project, triggered_by=seeded.user,
+                     file_path=CHAPTER)
+        )  # fmt: skip
     assert await pending is Outcome.COMPLETED
 
 
