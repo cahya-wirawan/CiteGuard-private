@@ -21,6 +21,7 @@ from citeguard_contracts.events import (
     VerdictReady,
     is_terminal,
     parse_progress_event,
+    progress_event_from_dict,
 )
 from citeguard_contracts.patches import PatchDecision, RevisionPatch
 from citeguard_contracts.quotes import normalize_quote, quote_occurs_in
@@ -97,6 +98,7 @@ __all__ = [
     "normalize_quote",
     "parse_profile",
     "parse_progress_event",
+    "progress_event_from_dict",
     "quote_occurs_in",
     "switches",
 ]

@@ -46,11 +46,8 @@ class Broker:
             if self._commands is not None and self._channel and not self._channel.is_closed:
                 return self._commands
             try:
-                if self._connection is None or self._connection.is_closed:
-                    self._connection = await aio_pika.connect_robust(
-                        self.url, timeout=CONNECT_TIMEOUT_SECONDS
-                    )
-                self._channel = await self._connection.channel(publisher_confirms=True)
+                connection = await self._connect()
+                self._channel = await connection.channel(publisher_confirms=True)
                 topology = await declare_topology(self._channel)
             except Exception as error:
                 # The URL holds credentials, so it is not logged.
@@ -58,6 +55,24 @@ class Broker:
                 raise BrokerUnavailable from error
             self._commands = topology.commands
             return self._commands
+
+    async def _connect(self) -> AbstractRobustConnection:
+        if self._connection is None or self._connection.is_closed:
+            self._connection = await aio_pika.connect_robust(
+                self.url, timeout=CONNECT_TIMEOUT_SECONDS
+            )
+        return self._connection
+
+    async def open_channel(self) -> AbstractChannel:
+        """A new channel on the shared connection, for a consumer such as the
+        progress stream of one audit (W3-01). The caller closes it."""
+        async with self._lock:
+            try:
+                connection = await self._connect()
+                return await connection.channel()
+            except Exception as error:
+                logger.warning("RabbitMQ is unavailable: %s", type(error).__name__)
+                raise BrokerUnavailable from error
 
     async def publish(self, command: Command, message_id: str | None = None) -> None:
         exchange = await self._exchange()

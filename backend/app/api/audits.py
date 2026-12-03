@@ -16,11 +16,16 @@ would enter the same claim cache as the author's own runs, so they are not an
 option of the API: the benchmark runner (W3-09) publishes its commands itself.
 
 `GET /audits/{run_id}/report` answers `404 audit_not_found` alike for a run that
-does not exist and for a run of another user's project.
+does not exist and for a run of another user's project, and so does
+`GET /audits/{run_id}/stream`, the run's progress events as server-sent events
+(W3-01): the stored ones first, then live ones from RabbitMQ (`app/audit/stream.py`).
 """
 
+import contextlib
+import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
@@ -37,18 +42,27 @@ from citeguard_contracts import (
     ReviewState,
     RunSummary,
 )
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.api.deps import PublisherDep, SessionDep
 from app.api.errors import ApiError
+from app.audit.stream import TERMINAL_STATUSES, relay
 from app.auth.deps import CurrentUser, OwnedProject
 from app.db.base import generate_uuidv7
 from app.db.models import AuditRun, ClaimAudit, RevisionPatch
-from app.db.repositories import AuditRunRepository, ClaimAuditRepository, RevisionPatchRepository
-from app.messaging.broker import BrokerUnavailable
+from app.db.repositories import (
+    AuditEventRepository,
+    AuditRunRepository,
+    ClaimAuditRepository,
+    RevisionPatchRepository,
+)
+from app.messaging.broker import Broker, BrokerUnavailable
+from app.messaging.progress import ProgressInbox, subscribe_progress
 
 router = APIRouter(tags=["audits"])
+logger = logging.getLogger(__name__)
 
 CHAPTER_SUFFIXES = (".tex", ".md")
 BIB_SUFFIXES = (".bib",)
@@ -255,3 +269,75 @@ def _patch(claim: ClaimAudit, stored: dict[str, Any], row: RevisionPatch) -> Rep
         rationale=stored.get("rationale", ""),
         review_state=cast(ReviewState, row.review_state),
     )
+
+
+# --- the progress stream (W3-01) -----------------------------------------------------
+
+# How long a browser waits before reconnecting after the connection drops.
+RECONNECT_MILLISECONDS = 3000
+
+
+@dataclass(frozen=True)
+class StreamStart:
+    run_id: uuid.UUID
+    ended: bool
+    after: int
+
+
+def _seq(value: str | None) -> int:
+    """The `seq` in a `Last-Event-ID` header; anything else counts as none."""
+    return int(value) if value is not None and value.strip().isdigit() else -1
+
+
+async def stream_start(
+    run_id: uuid.UUID,
+    user: CurrentUser,
+    db: SessionDep,
+    last_event_id: Annotated[str | None, Header()] = None,
+    after: Annotated[
+        int | None,
+        Query(ge=0, description="Send only events after this seq (for a new EventSource)"),
+    ] = None,
+) -> StreamStart:
+    """Checked before the stream starts, so that these errors are real responses."""
+    run = await AuditRunRepository(db).get_for_owner(run_id, user.id)
+    if run is None:
+        raise ApiError(404, "audit_not_found", "No such audit.")
+    resume = max(_seq(last_event_id), after if after is not None else -1)
+    ended = run.status in TERMINAL_STATUSES
+    if ended and await AuditEventRepository(db).next_seq(run.id) <= resume + 1:
+        # The run is over and the client has every event: 204 tells an
+        # EventSource to stop reconnecting.
+        raise HTTPException(204)
+    # The request's session would otherwise hold a connection for as long as the
+    # stream lasts; the stream opens short sessions of its own.
+    await db.close()
+    return StreamStart(run_id=run.id, ended=ended, after=resume)
+
+
+@router.get(
+    "/audits/{run_id}/stream",
+    response_class=EventSourceResponse,
+    responses={
+        200: {"description": "`event:` the event type, `id:` its seq, `data:` the event JSON"},
+        204: {"description": "The run has ended and the client has every event"},
+        404: {"description": "No such run, or the run of another user's project"},
+    },
+)
+async def stream_audit_progress(
+    start: Annotated[StreamStart, Depends(stream_start)], request: Request
+) -> AsyncIterator[ServerSentEvent]:
+    broker: Broker = request.app.state.broker
+    async with contextlib.AsyncExitStack() as stack:
+        inbox: ProgressInbox | None = None
+        if not start.ended:
+            try:
+                inbox = await stack.enter_async_context(subscribe_progress(broker, start.run_id))
+            except BrokerUnavailable:
+                logger.warning("streaming run %s from the database alone", start.run_id)
+        # Sent at once, so the client knows it is connected; sets the retry delay.
+        yield ServerSentEvent(comment="audit progress", retry=RECONNECT_MILLISECONDS)
+        async for event in relay(start.run_id, request.app.state.sessions, inbox, start.after):
+            yield ServerSentEvent(
+                raw_data=event.model_dump_json(), event=event.type, id=str(event.seq)
+            )
