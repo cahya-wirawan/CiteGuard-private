@@ -79,7 +79,7 @@ Decisions and access that block the first tasks. The three design decisions have
 | P-03 | Decide the PDF parsing libraries, given that PyMuPDF is AGPL. **Decided: Docling for structure and pdfplumber for hidden-text detection; no PyMuPDF.** [ADR 0003](adr/0003-pdf-parsing-libraries.md) |
 | P-04 | Issue one LiteLLM server key per member and apply the server settings and checks listed in [ADR 0001](adr/0001-llm-model-selection.md); create the Google OAuth client for `AUTH_MODE=prod`; optionally request a Semantic Scholar key. |
 | P-05 | Agree which person owns each of the four tracks and fill in the names in [Tracks](#tracks). |
-| P-06 | Pick the sample thesis chapter and its bibliography used for development and demos (10 to 15 open-access papers). |
+| P-06 | Pick the sample thesis chapter and its bibliography used for development and demos (10 to 15 open-access papers). **Decided: the Introduction of SPARO, "HRTF Upsampling and Personalization via Neural Operators" (arXiv:2610.20400v1), built from its LaTeX source; 9 of its 21 cited papers are on arXiv and indexed, the other 12 are journal-only and test the paper-missing case. Seeded errors still to be written.** [`benchmarks/dev/`](../benchmarks/dev/README.md) |
 
 ## Week 1 — Foundation and data plane
 

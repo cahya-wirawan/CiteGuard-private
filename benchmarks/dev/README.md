@@ -47,6 +47,7 @@ Published papers usually cite the venue version, so few `.bib` entries carry an 
 | `licence-unknown` | arXiv lists a licence outside the allowed set. | no |
 | `in-benchmark` | The paper is in `benchmarks/data/papers.csv`. No paper may be in both sets. | no |
 | `bad-key` | The BibTeX key cannot name a file. | no |
+| `manual` | Set by a person, not by `map-bib`: the preprint was found under another title and added to `papers.csv` by hand. | yes, by hand |
 
 `map-bib` appends to `papers.csv` and never changes an existing row, so run it again after changing the sections and remove rows for papers the chapter no longer cites (`check` warns about them). Aim for 10 to 15 papers. At least one pair should report different values for the same dataset and metric, for the contradiction features and the demo.
 

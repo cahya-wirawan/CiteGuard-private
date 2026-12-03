@@ -1,0 +1,22 @@
+bib_key,status,arxiv_id,licence,bib_title,arxiv_title
+wenzel1993localization,not-found,,,Localization using nonindividualized head-related transfer functions,
+moller1996binaural,not-found,,,Binaural technique: Do we need individual recordings?,
+cuevas2021impact,not-found,,,Impact of non-individualised head related transfer functions on speech-in-noise performances within a synthesised virtual environment,
+engel2023sonicom,not-found,,,The SONICOM HRTF dataset,
+algazi2001cipic,not-found,,,The CIPIC HRTF database,
+majdak20103,not-found,,,"3-D localization of virtual sound sources: Effects of visual environment, pointing method, and training",
+hogg2025listener,not-found,,,Listener acoustic personalisation challenge-LAP24: Head-related transfer function upsampling,
+zhong2014and,not-found,,,Head Related Transfer Function and Virtual Auditory Display,
+duraiswami2004interpolation,not-found,,,Interpolation and range extrapolation of HRTFs,
+arend2023magnitude,matched,2303.09966v1,CC-BY-NC-ND-4.0,Magnitude-corrected and time-aligned interpolation of head-related transfer functions,Magnitude-Corrected and Time-Aligned Interpolation of Head-Related Transfer Functions
+zotkin2009regularized,not-found,,,Regularized HRTF fitting using spherical harmonics,
+masuyama2024niirf,matched,2402.17907v1,arXiv-nonexclusive-1.0,NIIRF: Neural IIR filter field for HRTF upsampling and personalization,NIIRF: Neural IIR Filter Field for HRTF Upsampling and Personalization
+masuyama2025retrieval,matched,2501.13017v1,CC-BY-NC-SA-4.0,Retrieval-augmented neural field for HRTF upsampling and personalization,Retrieval-Augmented Neural Field for HRTF Upsampling and Personalization
+fantini2025survey,not-found,,,A survey on machine learning techniques for head-related transfer function individualization,
+zhang2023hrtf,matched,2210.15196v3,arXiv-nonexclusive-1.0,HRTF field: Unifying measured HRTF magnitude representation with neural fields,HRTF Field: Unifying Measured HRTF Magnitude Representation with Neural Fields
+masuyama2025sudafield,not-found,,,SuDaField: Subject-and Dataset-Aware Neural Field for HRTF Modeling,
+hu2026graph,matched,2511.10697v1,arXiv-nonexclusive-1.0,Graph Neural Field with Spatial-Correlation Augmentation for HRTF Personalization,Graph Neural Field with Spatial-Correlation Augmentation for HRTF Personalization
+kovachki2023neural,manual,2108.08481v6,arXiv-nonexclusive-1.0,Neural operator: Learning maps between function spaces with applications to PDEs,Neural Operator: Learning Maps Between Function Spaces
+lu2021learning,manual,1910.03193v3,CC-BY-NC-SA-4.0,Learning nonlinear operators via DeepONet based on the universal approximation theorem of operators,DeepONet: Learning nonlinear operators for identifying differential equations based on the universal approximation theorem of operators
+wang2024latent,matched,2406.03923v5,CC-BY-NC-SA-4.0,Latent neural operator for solving forward and inverse pde problems,Latent Neural Operator for Solving Forward and Inverse PDE Problems
+krishnan2026gaia,matched,2607.01128v2,CC-BY-4.0,GAIA: Geometry-Adaptive Operator Learning for Forward and Inverse Problems,GAIA: Geometry-Adaptive Operator Learning for Forward and Inverse Problems
