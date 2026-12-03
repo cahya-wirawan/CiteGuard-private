@@ -18,9 +18,9 @@ import { auditReportKey, usePatchReview } from "@/audit/review";
 import { pendingClaims, summarize } from "@/audit/telemetry";
 import { TelemetryDrawer } from "@/audit/TelemetryDrawer";
 import { Workbench } from "@/audit/Workbench";
-import { AppShell } from "@/components/AppShell";
+import { AppShell, PageTitle } from "@/components/AppShell";
+import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { api, ApiError, describeError } from "@/lib/api";
-import { FormError } from "@/pages/LoginPage";
 
 export const fileSourceKey = (projectId: string, path: string) =>
   ["file-source", projectId, path] as const;
@@ -64,30 +64,33 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
   );
 
   if (report.isPending) {
-    return <p className="p-6 text-sm text-muted-foreground">Loading the audit…</p>;
+    return (
+      <>
+        <PageTitle title="Audit" />
+        <LoadingState label="Loading the audit…" className="p-6" />
+      </>
+    );
   }
   if (report.isError) {
-    const missing = report.error instanceof ApiError && report.error.status === 404;
+    const missing = isNotFound(report.error);
     return (
-      <AppShell>
+      <AppShell title={missing ? "Audit not found" : "Audit"}>
         <BackToProject projectId={projectId} />
-        <div className="mt-6">
-          {missing ? (
-            <>
-              <h1 className="font-serif text-3xl font-semibold tracking-tight">Audit not found</h1>
-              <p className="mt-2 text-sm text-muted-foreground">
-                It does not exist, or it belongs to another account.
-              </p>
-            </>
-          ) : (
-            <FormError message={describeError(report.error)} />
-          )}
-        </div>
+        {missing ? (
+          <NotFoundState title="Audit not found" />
+        ) : (
+          <ErrorState error={report.error} onRetry={() => void report.refetch()} className="mt-6" />
+        )}
       </AppShell>
     );
   }
   if (source.isPending && filePath !== undefined) {
-    return <p className="p-6 text-sm text-muted-foreground">Loading the chapter…</p>;
+    return (
+      <>
+        <PageTitle title="Audit" />
+        <LoadingState label="Loading the chapter…" className="p-6" />
+      </>
+    );
   }
 
   return (
@@ -122,6 +125,7 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
           traceUrl={report.data.trace_url}
           selectedClaimId={selected}
           onSelect={onSelect}
+          onRetry={stream.retry}
           defaultOpen={report.data.status === "QUEUED" || report.data.status === "RUNNING"}
         />
       }

@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 
 import { AppShell } from "@/components/AppShell";
+import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,7 +20,7 @@ export function ProjectsPage() {
   const projects = useProjects();
 
   return (
-    <AppShell>
+    <AppShell title="Projects">
       <div className="grid gap-10 md:grid-cols-[1fr_20rem]">
         <section aria-labelledby="projects-heading" className="grid content-start gap-4">
           <div>
@@ -30,16 +31,14 @@ export function ProjectsPage() {
               One project per thesis: its chapters, its bibliography and its audits.
             </p>
           </div>
-          {projects.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
-          {projects.isError && <FormError message={describeError(projects.error)} />}
+          {projects.isPending && <LoadingState label="Loading your projects…" />}
+          {projects.isError && (
+            <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
+          )}
           {projects.data?.length === 0 && (
-            <div className="rounded-xl border border-dashed px-6 py-12 text-center">
-              <BookOpen className="mx-auto size-6 text-muted-foreground" aria-hidden />
-              <p className="mt-3 font-medium">No projects yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Create one for your thesis to start auditing chapters.
-              </p>
-            </div>
+            <EmptyState icon={BookOpen} title="No projects yet">
+              Create one for your thesis to start auditing chapters.
+            </EmptyState>
           )}
           {projects.data && projects.data.length > 0 && (
             <ul className="divide-y overflow-hidden rounded-xl border bg-card">
@@ -60,7 +59,7 @@ function ProjectRow({ project }: { project: Project }) {
     <li>
       <Link
         to={`/projects/${project.id}`}
-        className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+        className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
       >
         <span className="min-w-0">
           <span className="block truncate font-medium">{project.title}</span>

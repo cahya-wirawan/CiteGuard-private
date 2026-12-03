@@ -19,7 +19,7 @@ import {
   resultValue,
 } from "@/audit/lineage";
 import type { ReportClaim } from "@/audit/report";
-import { ApiError, describeError } from "@/lib/api";
+import { ErrorState, LoadingState } from "@/components/states";
 import { cn } from "@/lib/utils";
 
 export type LoadLineage = (claimId: string) => Promise<ClaimLineage>;
@@ -53,7 +53,7 @@ export function LineageSection({
         aria-expanded={open}
         aria-controls={panel}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring"
       >
         <Network className="size-4 shrink-0 text-status-cached" aria-hidden />
         <span className="font-medium">Knowledge graph</span>
@@ -64,7 +64,7 @@ export function LineageSection({
           </span>
         )}
         <ChevronDown
-          className={cn("ml-auto size-4 text-muted-foreground transition-transform", open && "rotate-180")}
+          className={cn("ml-auto size-4 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")}
           aria-hidden
         />
       </button>
@@ -75,17 +75,13 @@ export function LineageSection({
               Another paper in the corpus reports a different value for this finding.
             </p>
           )}
-          {query.isPending && (
-            <p className="text-sm text-muted-foreground" role="status">
-              Loading the knowledge graph…
-            </p>
-          )}
+          {query.isPending && <LoadingState label="Loading the knowledge graph…" />}
           {query.isError && (
-            <p className="text-sm text-muted-foreground" role="alert">
-              {query.error instanceof ApiError && query.error.status === 503
-                ? "The knowledge graph is not reachable right now. The verdict above does not depend on it."
-                : describeError(query.error)}
-            </p>
+            <ErrorState
+              error={query.error}
+              onRetry={() => void query.refetch()}
+              unavailable="The knowledge graph is not reachable right now. The verdict above does not depend on it."
+            />
           )}
           {query.data && <LineageView lineage={query.data} />}
         </div>

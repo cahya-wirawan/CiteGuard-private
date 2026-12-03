@@ -4,7 +4,9 @@
    Clicking a sentence or its pill selects its worst claim, clicking a cite key
    that claim. CodeMirror hides its gutters from assistive technology, so the
    pills are mouse targets only; the workbench's claim menu and the j / k keys
-   are the keyboard path to the same claims. */
+   are the keyboard path to the same claims. The text itself is one Tab stop
+   (read-only, so the arrow and page keys scroll it), and Tab leaves it: no key
+   binding is installed, so the editor never traps the keyboard. */
 
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -26,7 +28,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { type ClaimGroup, type LocatedGroup, VARIANT_LABEL, variantOf } from "@/audit/claims";
 
@@ -226,6 +228,13 @@ const theme = EditorView.theme({
   },
   ".cm-lineNumbers .cm-gutterElement": { padding: "0 4px 0 12px", fontSize: "11px" },
   "&.cm-focused": { outline: "none" },
+  // Reached with the keyboard, the chapter shows the focus ring around the
+  // visible text (not after a click, which selects a claim).
+  "&.cm-focused:has(.cm-content:focus-visible)": {
+    outline: "2px solid var(--ring)",
+    outlineOffset: "-2px",
+  },
+  ".cm-content:focus-visible": { outline: "none" },
 });
 
 const highlight = HighlightStyle.define([
@@ -267,6 +276,7 @@ export function ThesisViewer({
   onSelect,
 }: ThesisViewerProps) {
   const parent = useRef<HTMLDivElement>(null);
+  const help = useId();
   const view = useRef<EditorView | null>(null);
   const select = useRef(onSelect);
   select.current = onSelect;
@@ -288,18 +298,25 @@ export function ThesisViewer({
       }),
       lineNumbers(),
       theme,
+      // A read-only editor is not focusable by default; the reader still needs
+      // to reach the text with the keyboard to scroll and read it.
+      EditorView.contentAttributes.of({
+        tabindex: "0",
+        "aria-label": "Thesis chapter",
+        "aria-readonly": "true",
+        "aria-describedby": help,
+      }),
     ];
     const editor = new EditorView({
       parent: parent.current,
       state: EditorState.create({ doc: source, extensions }),
     });
-    editor.contentDOM.setAttribute("aria-label", "Thesis chapter");
     view.current = editor;
     return () => {
       editor.destroy();
       view.current = null;
     };
-  }, [source]);
+  }, [source, help]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: [setLocated.of(located), setPending.of(pending)] });
@@ -316,5 +333,13 @@ export function ThesisViewer({
     editor.dispatch({ effects });
   }, [selectedClaimId, located, source]);
 
-  return <div ref={parent} className="cg-viewer h-full" data-testid="thesis-viewer" />;
+  return (
+    <>
+      <p id={help} hidden>
+        Read-only. Press j or k for the next or previous claim, Escape to clear the selection;
+        the Go to claim menu lists every claim.
+      </p>
+      <div ref={parent} className="cg-viewer h-full" data-testid="thesis-viewer" />
+    </>
+  );
 }

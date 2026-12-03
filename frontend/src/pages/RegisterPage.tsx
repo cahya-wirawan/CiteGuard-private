@@ -47,7 +47,7 @@ export function RegisterPage() {
       : register.error && describeError(register.error);
 
   return (
-    <AuthLayout>
+    <AuthLayout title="Create an account">
       <Card>
         <CardHeader>
           <CardTitle>
@@ -102,7 +102,7 @@ export function RegisterPage() {
             </Button>
             <p className="text-center text-sm text-muted-foreground">
               Already registered?{" "}
-              <Link to="/login" className="text-primary underline-offset-4 hover:underline">
+              <Link to="/login" className="text-primary underline underline-offset-4 hover:decoration-2">
                 Log in
               </Link>
             </p>

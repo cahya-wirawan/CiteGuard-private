@@ -16,7 +16,7 @@
    `refetchDelayMs`. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EVENT_TYPES, isTerminal, type ProgressEvent } from "@/audit/events";
 import { auditReportKey } from "@/audit/review";
@@ -27,6 +27,8 @@ export type StreamState = "connecting" | "live" | "reconnecting" | "ended" | "lo
 export interface AuditStream {
   events: ProgressEvent[];
   state: StreamState;
+  /** Opens the stream again after it was lost, resuming after the last event. */
+  retry: () => void;
 }
 
 /** The events that change the report. */
@@ -52,6 +54,12 @@ export function useAuditStream(
   const [events, setEvents] = useState<ProgressEvent[]>([]);
   const [state, setState] = useState<StreamState>("connecting");
   const lastSeq = useRef(-1);
+  // Bumped by retry(), which runs the effect again with the same last event.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setState("connecting");
+    setAttempt((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -134,7 +142,7 @@ export function useAuditStream(
       if (refetch) clearTimeout(refetch);
       if (reopen) clearTimeout(reopen);
     };
-  }, [runId, enabled, refetchDelayMs, queryClient]);
+  }, [runId, enabled, refetchDelayMs, queryClient, attempt]);
 
-  return { events, state };
+  return { events, state, retry };
 }

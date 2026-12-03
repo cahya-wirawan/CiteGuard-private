@@ -4,7 +4,7 @@
    keep it in the URL. */
 
 import { Zap } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { groupClaims, locateGroups, VARIANT_LABEL, variantOf } from "@/audit/claims";
@@ -14,6 +14,8 @@ import { PatchPanel } from "@/audit/PatchPanel";
 import type { AuditReport } from "@/audit/report";
 import type { PatchReviewControl } from "@/audit/review";
 import { type PendingClaim, ThesisViewer } from "@/audit/ThesisViewer";
+import { PageTitle, SkipLink } from "@/components/AppShell";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export interface WorkbenchProps {
   report: AuditReport;
@@ -34,6 +36,33 @@ export interface WorkbenchProps {
 }
 
 const NO_PENDING: PendingClaim[] = [];
+
+/** How often a live run's progress is announced to screen readers, at most. */
+const PROGRESS_ANNOUNCE_MS = 10_000;
+
+const PANES = [
+  { id: "pane-thesis", label: "Skip to the thesis" },
+  { id: "pane-evidence", label: "Skip to the evidence" },
+  { id: "pane-revision", label: "Skip to the revision" },
+] as const;
+
+/** The value, updated at most every `ms` milliseconds unless `now` is set (a
+ * finished run is announced at once). Keeps a polite live region from reading
+ * every claim of a fast run. */
+function useThrottled(value: string, ms: number, now: boolean): string {
+  const [shown, setShown] = useState(value);
+  const last = useRef(0);
+  useEffect(() => {
+    if (value === shown) return;
+    const wait = now ? 0 : Math.max(0, last.current + ms - Date.now());
+    const timer = setTimeout(() => {
+      last.current = Date.now();
+      setShown(value);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [value, shown, ms, now]);
+  return shown;
+}
 
 export function Workbench({
   report,
@@ -83,11 +112,42 @@ export function Workbench({
     return () => window.removeEventListener("keydown", onKey);
   }, [report.claims, onSelect]);
 
+  // What a screen reader hears, politely: the claim the panes now show, and a
+  // live run's progress at most every ten seconds (at once when it ends).
+  const position = claim ? report.claims.indexOf(claim) + 1 : 0;
+  const selection = claim
+    ? `Claim ${position} of ${report.claims.length}, line ${claim.line_start}, ${claim.cite_key}: ${VARIANT_LABEL[variantOf(claim)]}.`
+    : "";
+  const live = pending.length > 0 || report.status === "QUEUED" || report.status === "RUNNING";
+  const finished = report.status === "COMPLETED" || report.status === "FAILED";
+  const progressText = live
+    ? `${report.claims.length} of ${report.claims.length + pending.length} claims audited.`
+    : finished && report.status === "FAILED"
+      ? "The audit failed."
+      : finished
+        ? `The audit is finished: ${report.claims.length} claims.`
+        : "";
+  const progress = useThrottled(progressText, PROGRESS_ANNOUNCE_MS, finished);
+
   const summary = report.summary;
   return (
     <div className="flex h-svh flex-col">
+      <PageTitle title={`${report.file_path} · Audit`} />
+      <nav aria-label="Skip links" className="contents">
+        {PANES.map((pane) => (
+          <SkipLink key={pane.id} target={pane.id}>
+            {pane.label}
+          </SkipLink>
+        ))}
+      </nav>
+      <p role="status" className="sr-only">
+        {selection}
+      </p>
+      <p role="status" className="sr-only">
+        {progress}
+      </p>
       <header className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b bg-card/60 px-5 py-3 backdrop-blur">
-        <Link to="/projects" className="font-serif text-xl font-semibold tracking-tight">
+        <Link to="/projects" className="rounded-sm font-serif text-xl font-semibold tracking-tight">
           CiteGuard
         </Link>
         <div className="flex min-w-0 items-baseline gap-2">
@@ -108,21 +168,33 @@ export function Workbench({
           {summary && (
             <>
               <Stat label="Patches">{summary.patches}</Stat>
-              <Stat label={<Zap className="inline size-3" aria-label="Cache hits" />}>
+              <Stat
+                label={
+                  <>
+                    <Zap className="inline size-3" aria-hidden />
+                    <span className="sr-only">Cache hits</span>
+                  </>
+                }
+              >
                 {summary.cache_hits}
               </Stat>
               <Stat label="Time">{summary.seconds.toFixed(0)} s</Stat>
             </>
           )}
         </dl>
+        <ThemeToggle />
       </header>
       {report.error && (
         <p role="alert" className="border-b bg-status-contradicted-soft px-5 py-2 text-sm text-status-contradicted">
           {report.error}
         </p>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[40fr_35fr_25fr] lg:overflow-hidden">
+      <main
+        id="main"
+        className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[40fr_35fr_25fr] lg:overflow-hidden"
+      >
         <Pane
+          id="pane-thesis"
           title="Thesis"
           className="h-[70svh] lg:h-auto"
           action={
@@ -130,12 +202,20 @@ export function Workbench({
               aria-label="Go to claim"
               value={selectedClaimId ?? ""}
               onChange={(event) => onSelect(event.target.value || null)}
-              className="h-7 max-w-[16rem] rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-7 max-w-[16rem] rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               <option value="">Go to claim…</option>
               {report.claims.map((c) => (
                 <option key={c.claim_id} value={c.claim_id}>
                   {`L${c.line_start} · ${c.cite_key} · ${VARIANT_LABEL[variantOf(c)]}`}
+                </option>
+              ))}
+              {/* A live run's claims without a verdict: listed, so the keyboard
+                  and screen readers learn of them as the margin's "…" pills
+                  show them, but not selectable until the verdict arrives. */}
+              {pending.map((c) => (
+                <option key={c.claim_id} value={c.claim_id} disabled>
+                  {`L${c.line_start} · ${c.cite_key} · Being audited`}
                 </option>
               ))}
             </select>
@@ -149,7 +229,7 @@ export function Workbench({
             onSelect={onSelect}
           />
         </Pane>
-        <Pane title="Evidence" className="lg:border-l" scroll>
+        <Pane id="pane-evidence" title="Evidence" className="lg:border-l" scroll>
           <EvidenceInspector
             runId={report.run_id}
             claims={report.claims}
@@ -159,10 +239,10 @@ export function Workbench({
             loadLineage={loadLineage}
           />
         </Pane>
-        <Pane title="Revision" className="lg:border-l" scroll>
+        <Pane id="pane-revision" title="Revision" className="lg:border-l" scroll>
           <PatchPanel claims={report.claims} claim={claim} onSelect={onSelect} review={review} />
         </Pane>
-      </div>
+      </main>
       {footer}
     </div>
   );
@@ -177,13 +257,17 @@ function Stat({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
+/* A pane is a labelled region and the target of its skip link (tabIndex -1, so
+   the link moves focus into it and the next Tab continues inside the pane). */
 function Pane({
+  id,
   title,
   className,
   scroll = false,
   action,
   children,
 }: {
+  id: string;
   title: string;
   className?: string;
   scroll?: boolean;
@@ -192,8 +276,10 @@ function Pane({
 }) {
   return (
     <section
+      id={id}
+      tabIndex={-1}
       aria-label={title}
-      className={`flex min-h-0 flex-col border-b lg:border-b-0 ${className ?? ""}`}
+      className={`flex min-h-0 flex-col border-b outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset lg:border-b-0 ${className ?? ""}`}
     >
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 px-5">
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">

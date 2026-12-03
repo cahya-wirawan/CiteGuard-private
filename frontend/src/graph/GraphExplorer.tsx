@@ -10,6 +10,7 @@ import { type KeyboardEvent, useId, useMemo, useState } from "react";
 
 import type { ExplorerRelation, GraphEdge, GraphNode, ProjectGraph } from "@/audit/graph";
 import { measurement, resultValue } from "@/audit/lineage";
+import { EmptyState } from "@/components/states";
 import { cn } from "@/lib/utils";
 
 export const RELATION_FILTERS: { relation: ExplorerRelation; label: string }[] = [
@@ -130,7 +131,7 @@ export function GraphExplorer({ graph, relations, onRelationsChange }: GraphExpl
             aria-pressed={active.has(relation)}
             onClick={() => toggle(relation)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50",
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring",
               active.has(relation)
                 ? relation === "CONTRADICTS"
                   ? "border-status-contradicted/50 bg-status-contradicted-soft text-status-contradicted"
@@ -151,10 +152,10 @@ export function GraphExplorer({ graph, relations, onRelationsChange }: GraphExpl
       </div>
 
       {papers.length === 0 ? (
-        <p className="rounded-xl border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">
+        <EmptyState icon={Network} title="The knowledge graph is empty">
           No paper of this project is in the knowledge graph yet. Papers appear here once they are
           indexed.
-        </p>
+        </EmptyState>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <svg

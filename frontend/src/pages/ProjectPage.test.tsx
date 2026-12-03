@@ -80,7 +80,7 @@ test("an audit of a listed chapter is started and opens the workbench", async ()
     "chapters/related-work.tex",
   ]);
   expect(screen.getByLabelText("Bibliography")).toHaveValue("references.bib");
-  expect(await screen.findByText("No audits yet. Start one above.")).toBeInTheDocument();
+  expect(await screen.findByText("No audits yet")).toBeInTheDocument();
 
   await user.selectOptions(chapter, "chapters/related-work.tex");
   await user.type(screen.getByLabelText("Section (optional)"), "Retrieval for Verification");

@@ -4,6 +4,9 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 
 import { type LoginState, useAuthConfig, useCurrentUser, useSetUser } from "@/auth/session";
+import { PageTitle } from "@/components/AppShell";
+import { LoadingState } from "@/components/states";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,9 +21,11 @@ const GOOGLE_ERRORS: Record<string, string> = {
   email_in_use: "This email address already belongs to another CiteGuard account.",
 };
 
-export function AuthLayout({ children }: { children: ReactNode }) {
+export function AuthLayout({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-8 px-4 py-12">
+    <main className="relative flex min-h-svh flex-col items-center justify-center gap-8 px-4 py-12">
+      <PageTitle title={title} />
+      <ThemeToggle className="absolute top-4 right-4" />
       <div className="text-center">
         <p className="font-serif text-4xl font-semibold tracking-tight">CiteGuard</p>
         <p className="mt-2 font-serif text-lg text-muted-foreground italic">
@@ -59,7 +64,7 @@ export function LoginPage() {
 
   const googleError = params.get("error");
   return (
-    <AuthLayout>
+    <AuthLayout title="Log in">
       <Card>
         <CardHeader>
           <CardTitle>
@@ -71,7 +76,7 @@ export function LoginPage() {
           {googleError && (
             <FormError message={GOOGLE_ERRORS[googleError] ?? "Login failed. Please try again."} />
           )}
-          {config.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
+          {config.isPending && <LoadingState />}
           {config.isError && <FormError message={describeError(config.error)} />}
           {config.data?.auth_mode === "dev" && (
             <DevLoginForm loginUrl={config.data.login_url} target={target} />
@@ -139,7 +144,7 @@ function DevLoginForm({ loginUrl, target }: { loginUrl: string; target: string }
       </Button>
       <p className="text-center text-sm text-muted-foreground">
         No account yet?{" "}
-        <Link to="/register" className="text-primary underline-offset-4 hover:underline">
+        <Link to="/register" className="text-primary underline underline-offset-4 hover:decoration-2">
           Register
         </Link>
       </p>

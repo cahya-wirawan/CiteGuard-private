@@ -5,8 +5,8 @@
    transitions as they arrive (Cache router → Retriever → Sanitizer → Judge →
    Quote verifier → …) and its verdict; a claim's row selects it in the panes. */
 
-import { ChevronDown, ChevronUp, ExternalLink, Loader2, Zap } from "lucide-react";
-import { useId, useState } from "react";
+import { ChevronDown, ChevronUp, ExternalLink, Loader2, RotateCw, Zap } from "lucide-react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 
 import { eventVariant } from "@/audit/claims";
 import type { StreamState } from "@/audit/live";
@@ -28,6 +28,8 @@ export interface TelemetryDrawerProps {
   traceUrl: string | null;
   selectedClaimId: string | null;
   onSelect: (claimId: string) => void;
+  /** Opens the stream again once it was lost. */
+  onRetry?: () => void;
   defaultOpen?: boolean;
 }
 
@@ -37,23 +39,39 @@ export function TelemetryDrawer({
   traceUrl,
   selectedClaimId,
   onSelect,
+  onRetry,
   defaultOpen = false,
 }: TelemetryDrawerProps) {
   const [open, setOpen] = useState(defaultOpen);
   const panel = useId();
+  const waitingNote = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  // Escape inside the open drawer closes it and returns focus to its toggle; it
+  // does not reach the workbench, which would clear the selected claim.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !open) return;
+    event.stopPropagation();
+    setOpen(false);
+    toggle.current?.focus();
+  };
   const total = progress.claims.length;
   const failed = progress.end?.type === "RUN_FAILED";
   const label = failed ? "Failed" : STATE_LABEL[state];
 
   return (
-    <section aria-label="Telemetry" className="shrink-0 border-t bg-card/80 backdrop-blur">
+    <section
+      aria-label="Telemetry"
+      onKeyDown={onKeyDown}
+      className="shrink-0 border-t bg-card/80 backdrop-blur"
+    >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2 text-xs">
         <button
+          ref={toggle}
           type="button"
           aria-expanded={open}
           aria-controls={panel}
           onClick={() => setOpen((value) => !value)}
-          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-medium tracking-wide text-muted-foreground uppercase hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-medium tracking-wide text-muted-foreground uppercase hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
         >
           {open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronUp className="size-3.5" aria-hidden />}
           Telemetry
@@ -73,6 +91,16 @@ export function TelemetryDrawer({
           ) : null}
           {label}
         </span>
+        {state === "lost" && onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-primary underline-offset-4 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <RotateCw className="size-3" aria-hidden />
+            Reconnect
+          </button>
+        )}
         <span className="text-muted-foreground">
           <span className="font-mono text-foreground">{progress.done}</span>
           {total > 0 ? ` of ${total}` : ""} claims audited
@@ -90,7 +118,7 @@ export function TelemetryDrawer({
               href={traceUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+              className="inline-flex items-center gap-1 text-primary underline underline-offset-4 hover:decoration-2"
             >
               Open the trace in LangFuse
               <ExternalLink className="size-3" aria-hidden />
@@ -106,19 +134,24 @@ export function TelemetryDrawer({
             {progress.end ? "No claims were found in this chapter." : "Extracting the claims…"}
           </p>
         ) : (
-          <ol className="divide-y">
+          <ol className="divide-y" aria-label="Claims and their agent steps">
             {progress.claims.map((claim) => {
               const labels = stepLabels(claim.steps);
               const selected = claim.claimId === selectedClaimId;
               return (
                 <li key={claim.claimId}>
+                  {/* A claim without a verdict is not in the report yet, so there is
+                      nothing to show in the panes: its row stays focusable (so its
+                      steps can be read) but says it cannot be opened yet. */}
                   <button
                     type="button"
-                    onClick={() => onSelect(claim.claimId)}
-                    disabled={!claim.verdict}
+                    onClick={() => claim.verdict && onSelect(claim.claimId)}
+                    aria-disabled={claim.verdict ? undefined : true}
+                    aria-describedby={claim.verdict ? undefined : waitingNote}
                     aria-current={selected ? "true" : undefined}
                     className={cn(
-                      "flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1.5 text-left text-xs enabled:hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+                      "flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1.5 text-left text-xs focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:outline-none",
+                      claim.verdict ? "hover:bg-accent/60" : "cursor-default",
                       selected && "bg-accent/60",
                     )}
                   >
@@ -162,6 +195,9 @@ export function TelemetryDrawer({
             })}
           </ol>
         )}
+        <p id={waitingNote} hidden>
+          This claim opens in the panes once its verdict arrives.
+        </p>
       </div>
     </section>
   );

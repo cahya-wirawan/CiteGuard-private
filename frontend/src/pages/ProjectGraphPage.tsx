@@ -5,9 +5,9 @@ import { Link, useParams } from "react-router";
 
 import type { ExplorerRelation } from "@/audit/graph";
 import { AppShell } from "@/components/AppShell";
+import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { GraphExplorer, RELATION_FILTERS } from "@/graph/GraphExplorer";
-import { api, ApiError, describeError } from "@/lib/api";
-import { FormError } from "@/pages/LoginPage";
+import { api } from "@/lib/api";
 import { useProject } from "@/projects/queries";
 
 export const projectGraphKey = (projectId: string) => ["project-graph", projectId] as const;
@@ -26,12 +26,12 @@ export function ProjectGraphPage() {
   const [relations, setRelations] = useState<ExplorerRelation[]>(
     RELATION_FILTERS.map((f) => f.relation),
   );
-  const notFound =
-    (project.error instanceof ApiError && project.error.status === 404) ||
-    (graph.error instanceof ApiError && graph.error.status === 404);
+  const notFound = isNotFound(project.error) || isNotFound(graph.error);
 
   return (
-    <AppShell>
+    <AppShell
+      title={notFound ? "Project not found" : `Knowledge graph · ${project.data?.title ?? "Project"}`}
+    >
       <Link
         to={`/projects/${projectId}`}
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -40,12 +40,7 @@ export function ProjectGraphPage() {
         {project.data?.title ?? "Project"}
       </Link>
       {notFound ? (
-        <div className="mt-6">
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">Project not found</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            It does not exist, or it belongs to another account.
-          </p>
-        </div>
+        <NotFoundState title="Project not found" />
       ) : (
         <>
           <h1 className="mt-6 font-serif text-3xl font-semibold tracking-tight">Knowledge graph</h1>
@@ -54,14 +49,12 @@ export function ProjectGraphPage() {
             that disagree across papers.
           </p>
           <div className="mt-6">
-            {graph.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
+            {graph.isPending && <LoadingState label="Loading the knowledge graph…" />}
             {graph.isError && (
-              <FormError
-                message={
-                  graph.error instanceof ApiError && graph.error.status === 503
-                    ? "The knowledge graph is not reachable right now; try again later."
-                    : describeError(graph.error)
-                }
+              <ErrorState
+                error={graph.error}
+                onRetry={() => void graph.refetch()}
+                unavailable="The knowledge graph is not reachable right now; try again later."
               />
             )}
             {graph.data && (
