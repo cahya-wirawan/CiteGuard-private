@@ -191,12 +191,15 @@ def map_bib(
 ) -> BibMapResult:
     entries = read_references(directory)
     benchmark = _arxiv_ids(benchmark_dir / PAPERS)
+    manual = _manual_rows(directory / BIB_MAP)
     result = BibMapResult()
     own_client = client is None
     arxiv = _Arxiv(client or arxiv_client(), sleep)
     failures = 0
     try:
         for index, (key, entry) in enumerate(entries.items()):
+            if key in manual:
+                continue
             if failures == FAILURES:
                 result.errors.append(
                     f"stopped after {FAILURES} failed lookups in a row; "
@@ -214,7 +217,7 @@ def map_bib(
         if own_client:
             arxiv.client.close()
     result.added = _add_papers(directory / PAPERS, result.rows)
-    _write_bib_map(directory / BIB_MAP, result.rows)
+    _write_bib_map(directory / BIB_MAP, list(entries), result.rows, manual)
     return result
 
 
@@ -231,21 +234,36 @@ def _arxiv_ids(path: Path) -> set[str]:
         return {re.sub(r"v\d+$", "", row["arxiv_id"]) for row in csv.DictReader(handle)}
 
 
-def _write_bib_map(path: Path, rows: list[BibMapRow]) -> None:
+def _manual_rows(path: Path) -> dict[str, dict[str, str]]:
+    """Rows a person set to `manual` (a preprint found under another title); they
+    are kept as they are and not looked up again."""
+    if not path.exists():
+        return {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        return {r["bib_key"]: r for r in csv.DictReader(handle) if r["status"] == "manual"}
+
+
+def _write_bib_map(
+    path: Path, keys: list[str], rows: list[BibMapRow], manual: dict[str, dict[str, str]]
+) -> None:
+    looked_up = {row.bib_key: _bib_map_line(row) for row in rows}
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=BIB_MAP_COLUMNS, lineterminator="\n")
         writer.writeheader()
-        for row in rows:
-            writer.writerow(
-                {
-                    "bib_key": row.bib_key,
-                    "status": row.status,
-                    "arxiv_id": row.preprint.arxiv_id if row.preprint else "",
-                    "licence": row.licence or "",
-                    "bib_title": row.bib_title,
-                    "arxiv_title": row.preprint.title if row.preprint else "",
-                }
-            )
+        for key in keys:
+            if (line := manual.get(key) or looked_up.get(key)) is not None:
+                writer.writerow(line)
+
+
+def _bib_map_line(row: BibMapRow) -> dict[str, str]:
+    return {
+        "bib_key": row.bib_key,
+        "status": row.status,
+        "arxiv_id": row.preprint.arxiv_id if row.preprint else "",
+        "licence": row.licence or "",
+        "bib_title": row.bib_title,
+        "arxiv_title": row.preprint.title if row.preprint else "",
+    }
 
 
 def _add_papers(path: Path, rows: list[BibMapRow]) -> list[str]:

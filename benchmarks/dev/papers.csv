@@ -1,1 +1,10 @@
 cite_key,arxiv_id,title,year,licence,sha256
+arend2023magnitude,2303.09966v1,Magnitude-Corrected and Time-Aligned Interpolation of Head-Related Transfer Functions,2023,CC-BY-NC-ND-4.0,efd03cc6087adfa84057e7caadc6725a40cde2e357be38f62b12de6881f02da9
+masuyama2024niirf,2402.17907v1,NIIRF: Neural IIR Filter Field for HRTF Upsampling and Personalization,2024,arXiv-nonexclusive-1.0,5fe4586914ad02e8e490d25ec90c54b4e6c1ceb343a413013f5e9ef8a03bb994
+masuyama2025retrieval,2501.13017v1,Retrieval-Augmented Neural Field for HRTF Upsampling and Personalization,2025,CC-BY-NC-SA-4.0,152a76f38d35ef593f29d3a98ed2a01e82ade8c1bd75c1db8df138199c19a728
+zhang2023hrtf,2210.15196v3,HRTF Field: Unifying Measured HRTF Magnitude Representation with Neural Fields,2022,arXiv-nonexclusive-1.0,fc082f9730920bf1bd9bc5d00100352a9c62617df79d17f84d5789bc73e71061
+hu2026graph,2511.10697v1,Graph Neural Field with Spatial-Correlation Augmentation for HRTF Personalization,2025,arXiv-nonexclusive-1.0,0218e1b0debb2da8fb88d2066d709986d7ab448ff44e27fa09cbb0dac47e42b0
+wang2024latent,2406.03923v5,Latent Neural Operator for Solving Forward and Inverse PDE Problems,2024,CC-BY-NC-SA-4.0,e754d7c2de0e503a0a7038dcc6c758b62e88f5cd861bb62a254001a39a1e7237
+krishnan2026gaia,2607.01128v2,GAIA: Geometry-Adaptive Operator Learning for Forward and Inverse Problems,2026,CC-BY-4.0,5f755acb83cdf94151f83e628d531243ddc87ce51ecd60250d9e9366cb6edacf
+kovachki2023neural,2108.08481v6,Neural Operator: Learning Maps Between Function Spaces,2021,arXiv-nonexclusive-1.0,49cfb7b76ab9b422da6d0c61d6ba8538b9b4dab1cc4b07a8e78dc767f1081165
+lu2021learning,1910.03193v3,DeepONet: Learning nonlinear operators for identifying differential equations based on the universal approximation theorem of operators,2019,CC-BY-NC-SA-4.0,4b0bea3d69cbcb044b4e6b754de87ad3dc6efe7e5f2606cb090bca0e00bbad4a

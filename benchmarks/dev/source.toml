@@ -1,15 +1,15 @@
 # The development set's chapter source (decision P-06; see README.md).
-# Leave arxiv_id empty until the group has chosen the paper.
+# Chosen for P-06: SPARO (arXiv:2610.20400v1), its Introduction.
 
 # The arXiv paper whose LaTeX source holds the chapter, always with its version.
-arxiv_id = ""
+arxiv_id = "2610.20400v1"
 # Its licence as arXiv lists it (CC-BY-4.0, CC-BY-SA-4.0, …, arXiv-nonexclusive-1.0).
-licence = ""
+licence = "arXiv-nonexclusive-1.0"
 # The e-print's sha256; `dev chapter --record-hash` fills it in on the first download.
-sha256 = ""
+sha256 = "07c707a8fb523dda9bc161926272e6c0c1201896ae0b11449aee3d9c162731b3"
 # The main .tex file inside the source (a source that is one gzipped file is main.tex).
-main = ""
+main = "Template.tex"
 # The headings of the sections that form the chapter, in order.
-sections = []
+sections = ["Introduction"]
 # The .bib files inside the source; empty means those the main file names.
 bib = []

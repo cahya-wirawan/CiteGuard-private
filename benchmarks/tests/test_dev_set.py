@@ -10,7 +10,6 @@ import gzip
 import hashlib
 import io
 import json
-import shutil
 import tarfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -107,9 +106,12 @@ def source_toml(sha256: str = "", sections: str = '["Introduction", "Related Wor
 
 @pytest.fixture
 def dev(tmp_path: Path) -> Path:
+    """An empty development set with the fictional source chosen."""
     target = tmp_path / "dev"
-    shutil.copytree(DEV, target, ignore=shutil.ignore_patterns("build", "pdfs"))
+    target.mkdir()
     (target / "source.toml").write_text(source_toml())
+    (target / "papers.csv").write_text("cite_key,arxiv_id,title,year,licence,sha256\n")
+    (target / "seeded_errors.jsonl").write_text("")
     return target
 
 
@@ -142,8 +144,14 @@ def test_the_committed_development_set_passes_its_check() -> None:
     assert report.ok, report.errors
 
 
-def test_an_empty_arxiv_id_means_no_source_chosen_yet() -> None:
-    assert load_source(DEV) is None
+def test_the_committed_source_is_pinned() -> None:
+    source = load_source(DEV)
+    assert source is not None and source.sha256 is not None
+
+
+def test_an_empty_arxiv_id_means_no_source_chosen_yet(dev: Path) -> None:
+    (dev / "source.toml").write_text('arxiv_id = ""\nlicence = ""\nsha256 = ""\n')
+    assert load_source(dev) is None
 
 
 def test_dev_paper_records_take_the_source_bibtex_keys() -> None:
@@ -517,3 +525,25 @@ def test_lookups_stop_when_arxiv_keeps_refusing(dev: Path) -> None:
     assert pauses[:4] == [10.0, 20.0, 40.0, 3.0]
     assert result.errors[0] == "k02020: arXiv lookup failed (429 from export.arxiv.org)"
     assert "3 entries were not looked up" in result.errors[-1]
+
+
+def test_manual_rows_survive_a_new_run_and_are_not_looked_up(dev: Path) -> None:
+    built(dev)
+    (dev / "bib_map.csv").write_text(
+        "bib_key,status,arxiv_id,licence,bib_title,arxiv_title\n"
+        "okafor2021,manual,2104.00009v1,CC0-1.0,Drift in Tidal Gauges,Gauges Drift\n"
+    )
+    searched: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        searched.append(str(request.url))
+        return arxiv_api(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = map_bib(dev, BENCHMARK, client, sleep=lambda _: None)
+    assert [row.bib_key for row in result.rows] == ["lindqvist2019"]
+    assert not any("drift" in url for url in searched)
+    with (dev / "bib_map.csv").open() as handle:
+        rows = list(csv.DictReader(handle))
+    assert [r["bib_key"] for r in rows] == ["okafor2021", "lindqvist2019"]
+    assert rows[0]["status"] == "manual" and rows[0]["arxiv_id"] == "2104.00009v1"
