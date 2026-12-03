@@ -10,7 +10,8 @@ events and drop duplicates (W3-01). `type` is the discriminator:
 """
 
 import uuid
-from typing import Annotated, Literal
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -78,6 +79,11 @@ _adapter: TypeAdapter[ProgressEvent] = TypeAdapter(ProgressEvent)
 def parse_progress_event(data: str | bytes) -> ProgressEvent:
     """Parse one event from JSON. Raises pydantic.ValidationError."""
     return _adapter.validate_json(data)
+
+
+def progress_event_from_dict(data: Mapping[str, Any]) -> ProgressEvent:
+    """Parse one event from its JSON-mode dict, as stored in `audit_events.payload`."""
+    return _adapter.validate_python(data)
 
 
 def is_terminal(event: ProgressEvent) -> bool:
