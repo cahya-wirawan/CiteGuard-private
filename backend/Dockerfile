@@ -28,6 +28,9 @@ RUN uv sync --frozen --no-dev --no-editable --package citeguard-backend ${UV_EXT
 
 FROM python:3.12-slim AS runtime
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
+# The paper_storage volume is mounted here. An empty named volume takes this
+# directory's owner, so the non-root API can write uploads to it.
+RUN mkdir -p /data/papers && chown app:app /data/papers
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY backend/alembic ./alembic

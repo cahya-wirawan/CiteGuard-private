@@ -14,6 +14,7 @@ from sqlalchemy.engine import URL
 pytestmark = pytest.mark.usefixtures("clean_env")
 
 UNREACHABLE_DB = "postgresql+asyncpg://citeguard:x@127.0.0.1:1/citeguard"
+UNREACHABLE_MQ = "amqp://citeguard:x@127.0.0.1:1/"
 PROBLEM = "application/problem+json"
 
 
@@ -44,7 +45,8 @@ def build(**overrides: object) -> FastAPI:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     # raise_server_exceptions=False: see the 500 response a browser would get.
-    with TestClient(build(database_url=UNREACHABLE_DB), raise_server_exceptions=False) as c:
+    api = build(database_url=UNREACHABLE_DB, rabbitmq_url=UNREACHABLE_MQ)
+    with TestClient(api, raise_server_exceptions=False) as c:
         yield c
 
 
@@ -56,18 +58,21 @@ def test_health_reports_the_version(client: TestClient) -> None:
     assert response.json() == {"status": "ok", "version": app.__version__}
 
 
-def test_ready_when_the_database_answers(database: URL) -> None:
+def test_ready_when_the_database_and_rabbitmq_answer(database: URL, rabbitmq: str) -> None:
     url = database.render_as_string(hide_password=False)
-    with TestClient(build(database_url=url)) as client:
+    with TestClient(build(database_url=url, rabbitmq_url=rabbitmq)) as client:
         response = client.get("/api/v1/health/ready")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "checks": {"database": "ok"}}
+    assert response.json() == {"status": "ok", "checks": {"database": "ok", "rabbitmq": "ok"}}
 
 
 def test_not_ready_without_the_database(client: TestClient) -> None:
     response = client.get("/api/v1/health/ready")
     assert response.status_code == 503
-    assert response.json() == {"status": "unavailable", "checks": {"database": "unavailable"}}
+    assert response.json() == {
+        "status": "unavailable",
+        "checks": {"database": "unavailable", "rabbitmq": "unavailable"},
+    }
     assert "127.0.0.1" not in response.text
 
 
@@ -159,6 +164,7 @@ def test_docs_only_in_development(clean_env: pytest.MonkeyPatch) -> None:
         environment="production",
         auth_mode="prod",
         database_url=UNREACHABLE_DB,
+        rabbitmq_url=UNREACHABLE_MQ,
         jwt_secret_key="x" * 32,
         google_client_id="id",
         google_client_secret="secret",

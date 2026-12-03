@@ -1,23 +1,28 @@
-"""Fixtures for tests that need a real PostgreSQL 18 with pgvector.
+"""Fixtures for tests that need a real PostgreSQL 18 with pgvector, or RabbitMQ.
 
 Each test gets an empty, throwaway database on the server that DATABASE_URL
 points to (default: the development database of docker-compose.yml, started
-with `docker compose up -d --wait postgres`). Without a reachable server the
-tests are skipped locally and fail in CI.
+with `docker compose up -d --wait postgres`), and an empty, throwaway RabbitMQ
+virtual host on the broker that RABBITMQ_URL points to (default: the
+development broker, whose management API is on RABBITMQ_MGMT_HOST_PORT, 15672).
+Without a reachable server the tests are skipped locally and fail in CI.
 """
 
 import asyncio
+import contextlib
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import asyncpg
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
 from app.db.session import create_engine, create_session_factory, database_url
-from app.settings import Settings
+from app.settings import DEFAULT_RABBITMQ_URL, Settings
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -89,9 +94,40 @@ async def sessions(migrated_database: URL) -> AsyncIterator[async_sessionmaker[A
         await engine.dispose()
 
 
-# Variables the API settings read. DATABASE_URL is not cleared: the database
-# fixtures above use it to find the server.
-API_ENVIRONMENT = [name.upper() for name in Settings.model_fields if name != "database_url"]
+@pytest.fixture
+def rabbitmq() -> Iterator[str]:
+    """The AMQP URL of an empty virtual host, deleted after the test."""
+    server = urlsplit(os.environ.get("RABBITMQ_URL") or DEFAULT_RABBITMQ_URL)
+    user, password = unquote(server.username or ""), unquote(server.password or "")
+    port = os.environ.get("RABBITMQ_MGMT_HOST_PORT") or "15672"
+    vhost = f"citeguard_test_{uuid.uuid4().hex[:12]}"
+    http = httpx.Client(
+        base_url=f"http://{server.hostname}:{port}/api", auth=(user, password), timeout=5
+    )
+    with http:
+        try:
+            http.put(f"/vhosts/{vhost}").raise_for_status()
+            http.put(
+                f"/permissions/{vhost}/{quote(user, safe='')}",
+                json={"configure": ".*", "write": ".*", "read": ".*"},
+            ).raise_for_status()
+        except httpx.HTTPError as error:
+            with contextlib.suppress(httpx.HTTPError):
+                http.delete(f"/vhosts/{vhost}")
+            if os.environ.get("CI"):
+                raise
+            pytest.skip(f"RabbitMQ management is not usable at {server.hostname}:{port} ({error})")
+        try:
+            yield urlunsplit(server._replace(path=f"/{vhost}"))
+        finally:
+            http.delete(f"/vhosts/{vhost}")
+
+
+# Variables the API settings read. DATABASE_URL and RABBITMQ_URL are not
+# cleared: the fixtures above use them to find the servers.
+API_ENVIRONMENT = [
+    name.upper() for name in Settings.model_fields if name not in ("database_url", "rabbitmq_url")
+]
 
 
 @pytest.fixture

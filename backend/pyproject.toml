@@ -4,6 +4,7 @@ description = "CiteGuard API, audit worker and ingest worker."
 requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
 dependencies = [
+    "aio-pika>=10.2.3",
     "alembic>=1.20.1",
     "argon2-cffi>=25.1.0",
     "asyncpg>=0.32.0",

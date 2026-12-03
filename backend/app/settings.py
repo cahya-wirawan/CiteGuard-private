@@ -5,15 +5,19 @@ rejected when the settings are loaded, so the API never starts with it
 (TDD §8, "Production Safety Gate").
 """
 
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, SecretStr, model_validator
+from pydantic import BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.db.session import DEFAULT_DATABASE_URL
 
 # 256 bits, the minimum for the HS256 signing key (TDD §8).
 MIN_JWT_SECRET_BYTES = 32
+
+# The development broker of docker-compose.yml, as seen from the host.
+DEFAULT_RABBITMQ_URL = "amqp://citeguard:citeguard_mq_dev@127.0.0.1:15673/"
 
 
 def _split_comma(value: Any) -> Any:
@@ -44,6 +48,12 @@ class Settings(BaseSettings):
     cors_origins: CommaSeparated = ["http://localhost:5173"]
     # Where the browser goes after Google login, and where errors are shown.
     frontend_url: str = "http://localhost:5173"
+    rabbitmq_url: str = DEFAULT_RABBITMQ_URL
+    # Uploaded reference PDFs, shared with the ingest worker (the paper_storage
+    # volume in Compose), as <project_id>/<paper_id>.pdf.
+    paper_storage_dir: Path = Path("/data/papers")
+    # The largest reference PDF accepted, in megabytes.
+    paper_max_mb: int = Field(default=50, ge=1, le=500)
 
     jwt_secret_key: OptionalSecret = None
     google_client_id: OptionalStr = None
@@ -77,6 +87,8 @@ class Settings(BaseSettings):
                 )
         if self.environment == "production" and self.database_url == DEFAULT_DATABASE_URL:
             problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
+        if self.environment == "production" and self.rabbitmq_url == DEFAULT_RABBITMQ_URL:
+            problems.append("ENVIRONMENT=production needs RABBITMQ_URL set explicitly")
         if "*" in self.cors_origins:
             problems.append(
                 "CORS_ORIGINS must list origins explicitly: browsers reject '*' "
@@ -85,6 +97,10 @@ class Settings(BaseSettings):
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    @property
+    def paper_max_bytes(self) -> int:
+        return self.paper_max_mb * 1024 * 1024
 
     @property
     def jwt_secret_value(self) -> str:
