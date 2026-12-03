@@ -21,6 +21,7 @@ from citeguard_contracts.events import (
     is_terminal,
     parse_progress_event,
 )
+from citeguard_contracts.patches import PatchDecision, RevisionPatch
 from citeguard_contracts.quotes import normalize_quote, quote_occurs_in
 from citeguard_contracts.tools import (
     PROJECT_HEADER,
@@ -34,6 +35,7 @@ from citeguard_contracts.tools import (
     IndexStatus,
     PageText,
     RawSegment,
+    SourceLines,
     UnifiedDiff,
 )
 from citeguard_contracts.verdict import (
@@ -64,11 +66,14 @@ __all__ = [
     "IndexStatus",
     "IngestPaperRequested",
     "PageText",
+    "PatchDecision",
     "PatchReady",
     "ProgressEvent",
     "RawSegment",
+    "RevisionPatch",
     "RunCompleted",
     "RunFailed",
+    "SourceLines",
     "Switches",
     "UnifiedDiff",
     "VerdictReady",

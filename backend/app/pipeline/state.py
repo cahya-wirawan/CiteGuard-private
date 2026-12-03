@@ -17,7 +17,11 @@ Contracts for the agents of W2-08 and W2-09:
   through `record_audit_verdict`, or a structured answer that fails
   validation), it leaves the output empty and puts the answer under
   `JUDGE_OUTPUT` for `quote_verifier`.
-* `revision_patcher` stores its result under `PATCH` (`output_key="patch"`).
+* `revision_patcher` stores the checked `RevisionPatch` under `PATCH`, or
+  `None` when it proposes nothing. Its model's own answer, a `PatchDecision`,
+  is its `output_key` (`PATCH_DECISION`); the diff and the candidate papers
+  are taken from the tool results (`PATCH_DIFF`, `PATCH_CANDIDATES`), never
+  from the model's text.
 """
 
 import uuid
@@ -66,6 +70,12 @@ SANITIZED_CHUNKS: Final = "temp:sanitized_chunks"
 EVIDENCE: Final = "temp:evidence"
 JUDGE_OUTPUT: Final = "temp:judge_output"
 RETRIEVER_TOOL_CALLS: Final = "temp:retriever_tool_calls"
+# revision_patcher's working keys. It runs after quote_verifier has cleared the
+# judge loop's keys, so they are not in TEMP_KEYS; it resets them itself.
+PATCH_DECISION: Final = "temp:patch_decision"
+PATCH_DIFF: Final = "temp:patch_diff"
+PATCH_CANDIDATES: Final = "temp:patch_candidates"
+PATCHER_TOOL_CALLS: Final = "temp:patcher_tool_calls"
 TEMP_KEYS: Final = (
     RETRIEVED_CHUNKS,
     GRAPH_CONTEXT,
@@ -93,6 +103,11 @@ class ClaimTask(_Model):
         "is not in the corpus, in which case the claim is never cached",
     )
     ablation_profile: AblationProfile = AblationProfile.FULL
+    file_path: str | None = Field(
+        default=None,
+        description="The chapter file the claim is in, relative to the project "
+        "(`ExtractedClaimBatch.file_path`); revision_patcher needs it for a diff",
+    )
 
     @property
     def cite_key(self) -> str:

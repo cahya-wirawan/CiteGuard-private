@@ -48,6 +48,15 @@ class BibEntry(_Result):
     pdf_sha256: str | None = Field(default=None, description="Of the local PDF, if one exists")
 
 
+class SourceLines(_Result):
+    """Lines of a thesis file exactly as written, for `revision_patcher` to edit."""
+
+    file_path: str
+    line_start: int = Field(..., ge=1)
+    line_end: int = Field(..., ge=1)
+    text: str = Field(..., description="The lines verbatim, joined with \\n, no final line break")
+
+
 class UnifiedDiff(_Result):
     """A patch for one file. latex-mcp never writes it to disk."""
 
