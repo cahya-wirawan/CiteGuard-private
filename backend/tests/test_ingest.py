@@ -41,9 +41,10 @@ from app.ingest.visibility import (
     remove_hidden,
     to_rgb,
 )
+from app.messaging.consumer import delivery_count
 from app.messaging.topology import DEAD_LETTER_QUEUE, INGEST_PAPER, declare_topology
 from app.settings import DEFAULT_RABBITMQ_URL
-from app.workers.ingest_worker import delivery_count, handle
+from app.workers.ingest_worker import handle
 from citeguard_contracts import IngestPaperRequested
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4

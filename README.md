@@ -303,6 +303,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `DATABASE_URL` | The database that the migrations, the database tests and `corpus-rag-mcp` (read-only) connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth (the agents' defaults are the Compose development tokens; required when `ENVIRONMENT=production`) |
 | `LATEX_MCP_URL`, `CORPUS_MCP_URL`, `ACADEMIC_MCP_URL` | Where the agents reach the MCP servers (optional; defaults `http://127.0.0.1:8001/mcp` to `8003`, servers run on the host) |
+| `AUDIT_CLAIM_CONCURRENCY` | How many claims of one run the audit worker audits at a time (optional; default 4, 1 to 32) |
 | `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty). `uv run python -m app.tracing_check` sends one test span |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |

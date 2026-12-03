@@ -11,6 +11,10 @@ is a small server from the template with fixed answers (no external API).
 "Done when" of W2-10: one command prints a grounded verdict for one claim. A
 second run of the same claim is answered from the cache without the
 retriever, the judge or the patcher.
+
+The same world audits a whole chapter through the audit worker's
+`ChapterAuditor` (W2-11), with three claims in flight at once;
+`test_audit_worker.py` covers the worker itself with fake agents.
 """
 
 import hashlib
@@ -22,6 +26,7 @@ import shutil
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,12 +35,17 @@ from app.agents.mcp import McpEndpoint, tool_result
 from app.agents.models import litellm_model
 from app.audit.__main__ import Outcome, parse_args, render, run, select_claim
 from app.audit.__main__ import main as audit_main
-from app.audit.pipeline import AgentConfig, ClaimPipeline, cited_paper_hash
+from app.audit.chapter import ChapterAuditor
+from app.audit.chapter import Outcome as RunOutcome
+from app.audit.pipeline import AgentConfig, ClaimExtraction, ClaimPipeline, cited_paper_hash
 from app.audit.settings import AuditSettings
-from app.db.models import Paper, PaperChunk, Project, User, VerifiedClaimCache
-from app.pipeline.cache import MemoryClaimCache
+from app.db.models import AuditRun, Paper, PaperChunk, Project, User, VerifiedClaimCache
+from app.db.repositories import AuditRunRepository, ClaimAuditRepository, RevisionPatchRepository
+from app.pipeline.cache import MemoryClaimCache, SqlClaimCache
+from app.workers.audit_worker import Pipelines
 from citeguard_contracts import (
     AblationProfile,
+    AuditChapterRequested,
     CandidateCitation,
     ExternalPaperRecord,
     ExtractedClaim,
@@ -503,3 +513,170 @@ def test_main_reports_a_configuration_error(
     assert capsys.readouterr().err.startswith(
         "error: running agents needs LITELLM_BASE_URL and LITELLM_API_KEY"
     )
+
+
+# --- a whole chapter through the audit worker (W2-11) ------------------------------
+
+
+class RoutedLlm(ScriptedLlm):
+    """Runs its `steps` first (the extractor, which runs alone), then answers
+    each turn from the script of the cite key the agent's input names, so the
+    claims of a run can be audited concurrently."""
+
+    scripts: dict[str, list[Any]] = {}
+
+    async def generate_content_async(  # type: ignore[override]
+        self, llm_request: LlmRequest, stream: bool = False
+    ) -> AsyncIterator[LlmResponse]:
+        if self.steps:
+            async for response in super().generate_content_async(llm_request, stream):
+                yield response
+            return
+        self.calls += 1
+        first = llm_request.contents[0] if llm_request.contents else None
+        text = " ".join(p.text or "" for p in (first.parts or [])) if first else ""
+        keys = [key for key in self.scripts if key in text]
+        if len(keys) != 1:
+            raise AssertionError(f"cannot tell the claim of this turn: {text[:300]!r}")
+        script = self.scripts[keys[0]]
+        if not script:
+            raise AssertionError(f"the model was asked more often than scripted for {keys[0]}")
+        yield script.pop(0)(llm_request)
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+
+    async def publish(self, event: Any) -> None:
+        self.events.append(event)
+
+
+# The chapter's claims: one supported, one without a paper, one whose paper is
+# still being ingested.
+OKAFOR, NOVAK = "okafor2019", "novak2020"
+
+
+def chapter_extraction(world: World) -> list[Step]:
+    claims = [
+        {"claim_text": "Citation auditing is old.", "cite_key": OKAFOR, "line_start": 6,
+         "line_end": 6, "section": None},
+        {"claim_text": "Dense retrievers reach 71.3% recall@10.", "cite_key": KEY,
+         "line_start": LINE_START, "line_end": LINE_END, "section": None},
+        {"claim_text": "Tables may report 91.8 instead.", "cite_key": NOVAK, "line_start": 22,
+         "line_end": 23, "section": None},
+    ]  # fmt: skip
+    return [
+        call("parse_latex_section", project_id=str(world.project), file_path=CHAPTER),
+        say({"file_path": CHAPTER, "claims": claims}),
+    ]
+
+
+def not_found_verdict(key: str) -> Step:
+    return say(
+        {
+            "claim_id": "copied by the judge",
+            "cite_key": key,
+            "status": "NOT_FOUND",
+            "exact_source_quote": None,
+            "evidence_ref": None,
+            "numeric_mismatch": None,
+            "graph_conflict_detected": False,
+            "reasoning": "No passage of the cited paper was retrieved.",
+            "confidence": 0.6,
+        }
+    )
+
+
+def empty_retrieval(world: World, key: str) -> list[Step]:
+    return [
+        call("search_paper_chunks", project_id=str(world.project), cite_key=key, query="claim"),
+        say("Nothing was found."),
+    ]
+
+
+async def chapter_run(world: World) -> uuid.UUID:
+    async with world.sessions() as session, session.begin():
+        project = await session.get(Project, world.project)
+        assert project is not None
+        run = AuditRun(project_id=world.project, triggered_by=project.owner_id)
+        session.add(run)
+        await session.flush()
+        return run.id
+
+
+async def audit_chapter(
+    world: World, fast: ScriptedLlm, strong: ScriptedLlm
+) -> tuple[uuid.UUID, Recorder]:
+    config = world.config(fast, strong)
+    extraction = ClaimExtraction(config)
+    pipelines = Pipelines(config, SqlClaimCache(world.sessions))
+    recorder = Recorder()
+    run_id = await chapter_run(world)
+    request = AuditChapterRequested(audit_run_id=run_id, project_id=world.project,
+                                    file_path=CHAPTER, requested_at=datetime.now(UTC))  # fmt: skip
+    try:
+        auditor = ChapterAuditor(world.sessions, extraction, pipelines, recorder, concurrency=3)
+        assert await auditor.audit(request) is RunOutcome.COMPLETED
+    finally:
+        await extraction.close()
+        await pipelines.close()
+    return run_id, recorder
+
+
+async def test_a_whole_chapter_through_the_worker_with_the_real_agents(world: World) -> None:
+    fast = RoutedLlm(steps=chapter_extraction(world), stands_in_for=FAST,
+                     scripts={KEY: retrieval(world), OKAFOR: empty_retrieval(world, OKAFOR),
+                              NOVAK: empty_retrieval(world, NOVAK)})  # fmt: skip
+    novak_patch = [
+        call("search_candidate_citations", claim_text="Tables may report 91.8 instead."),
+        say({"rationale": "Cite an indexed source for the table values.",
+             "recommended_citations": [CANDIDATE.doi]}),
+    ]  # fmt: skip
+    strong = RoutedLlm(stands_in_for=STRONG, scripts={
+        KEY: [verdict(world, "SUPPORTED")],
+        OKAFOR: [not_found_verdict(OKAFOR),
+                 say({"rationale": "Nothing to propose.", "recommended_citations": []})],
+        NOVAK: [not_found_verdict(NOVAK), *novak_patch],
+    })  # fmt: skip
+
+    run_id, recorder = await audit_chapter(world, fast, strong)
+
+    assert fast.steps == [] and all(s == [] for s in fast.scripts.values())
+    assert all(s == [] for s in strong.scripts.values())
+    async with world.sessions() as session:
+        run = await AuditRunRepository(session).get(run_id)
+        claims = await ClaimAuditRepository(session).list_for_run(run_id)
+        patches = await RevisionPatchRepository(session).list_for_run(run_id)
+    assert run is not None and run.status == "COMPLETED"
+    assert [(c.line_start, c.cite_key, c.status) for c in claims] == [
+        (6, OKAFOR, "NOT_FOUND"), (14, KEY, "SUPPORTED"), (22, NOVAK, "NOT_FOUND"),
+    ]  # fmt: skip
+    assert claims[1].exact_source_quote == PASSAGE and claims[1].page_number == PAGE
+    (patch,) = patches
+    assert patch.claim_audit_id == claims[2].id and patch.unified_diff == ""
+    assert patch.candidate_citations[0]["doi"] == CANDIDATE.doi
+    types = [e.type for e in recorder.events]
+    assert types[:3] == ["CLAIM_EXTRACTED"] * 3 and types[-1] == "RUN_COMPLETED"
+    assert types.count("VERDICT_READY") == 3 and types.count("PATCH_READY") == 1
+    assert [e.seq for e in recorder.events] == list(range(len(types)))
+
+    # Again, unchanged: the supported claim comes from the cache; the two claims
+    # without an indexed paper are never cached and run again.
+    fast = RoutedLlm(steps=chapter_extraction(world), stands_in_for=FAST,
+                     scripts={OKAFOR: empty_retrieval(world, OKAFOR),
+                              NOVAK: empty_retrieval(world, NOVAK)})  # fmt: skip
+    strong = RoutedLlm(stands_in_for=STRONG, scripts={
+        OKAFOR: [not_found_verdict(OKAFOR),
+                 say({"rationale": "Nothing to propose.", "recommended_citations": []})],
+        NOVAK: [not_found_verdict(NOVAK), *novak_patch[:1],
+                say({"rationale": "Cite an indexed source.", "recommended_citations": []})],
+    })  # fmt: skip
+    run_id, recorder = await audit_chapter(world, fast, strong)
+    async with world.sessions() as session:
+        claims = await ClaimAuditRepository(session).list_for_run(run_id)
+    assert [(c.cite_key, c.cache_hit) for c in claims] == [
+        (OKAFOR, False), (KEY, True), (NOVAK, False),
+    ]  # fmt: skip
+    assert [e.type for e in recorder.events].count("CACHE_HIT") == 1
+    assert recorder.events[-1].cache_hits == 1

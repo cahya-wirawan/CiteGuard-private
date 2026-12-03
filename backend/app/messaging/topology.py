@@ -41,6 +41,11 @@ INGEST_PAPER = CommandQueue("q.ingest.paper", "ingest.paper.requested")
 COMMAND_QUEUES = (AUDIT_CHAPTER, INGEST_PAPER)
 
 
+def progress_routing_key(run_id: object) -> str:
+    """The routing key of a run's progress events on `citeguard.events`."""
+    return f"audit.{run_id}.progress"
+
+
 def command_queue_arguments() -> dict[str, Any]:
     return {
         "x-queue-type": "quorum",
