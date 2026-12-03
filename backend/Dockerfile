@@ -1,6 +1,8 @@
 # Built with the repository root as the context (TDD §11.2):
 #   docker build -f backend/Dockerfile .
-# The API and the audit worker share this image with different commands.
+# The API and the audit worker share this image with different commands. The
+# ingest worker's variant adds the `ingest` extra and Docling's model files:
+#   docker build -f backend/Dockerfile --build-arg UV_EXTRAS="--extra ingest" .
 FROM python:3.12-slim AS builder
 # Same path as the runtime stage: a virtualenv is not relocatable, its
 # console scripts (uvicorn, alembic) hard-code the interpreter path.
@@ -25,17 +27,36 @@ RUN uv sync --frozen --no-dev --no-install-workspace --package citeguard-backend
 COPY contracts/citeguard_contracts contracts/citeguard_contracts
 COPY backend/app backend/app
 RUN uv sync --frozen --no-dev --no-editable --package citeguard-backend ${UV_EXTRAS}
+# Docling's layout and table-structure models (about 670 MB), baked into the
+# ingest image so that the worker never downloads at run time (ADR 0003). OCR
+# is off, so its models are not needed. The directory stays empty otherwise.
+RUN mkdir -p /app/docling-models && if [ -x /app/.venv/bin/docling-tools ]; then \
+        /app/.venv/bin/docling-tools models download layout tableformer \
+            --output-dir /app/docling-models; \
+    fi
 
 FROM python:3.12-slim AS runtime
+ARG UV_EXTRAS=""
+# Ingest image only: fonts for PDFs that do not embed theirs (often Helvetica,
+# Times, Courier). Without them pdfium renders such text blank, and Docling's
+# layout model, which sees the rendered page, mistakes a table for a picture.
+# Liberation is metric-compatible with those three and under the SIL OFL 1.1.
+RUN if [ -n "${UV_EXTRAS}" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends fonts-liberation \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
 # The paper_storage volume is mounted here. An empty named volume takes this
 # directory's owner, so the non-root API can write uploads to it.
 RUN mkdir -p /data/papers && chown app:app /data/papers
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/docling-models /app/docling-models
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+# Docling reads its models from here and Hugging Face is never contacted.
+ENV DOCLING_ARTIFACTS_PATH=/app/docling-models HF_HUB_OFFLINE=1
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

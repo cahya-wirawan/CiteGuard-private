@@ -19,8 +19,9 @@ class IngestPaperRequested(BaseModel):
 
     The worker reads the PDF from the shared paper storage (`/data/papers` in
     Compose) at `pdf_path`, checks it against `doc_sha256`, and sets the paper's
-    `ingest_status`. If no `papers` row with `paper_id` exists (the upload's
-    transaction failed after publishing), the worker drops the message.
+    `ingest_status`. The upload publishes before its transaction commits, so the
+    worker waits up to 10 s for the `papers` row; if none appears (the upload's
+    transaction failed after publishing), it drops the message.
     """
 
     ROUTING_KEY: ClassVar[str] = "ingest.paper.requested"
