@@ -44,6 +44,8 @@ logger = logging.getLogger(__name__)
 # fast worker can see the message before the row (TDD §7.2).
 ROW_WAIT_SECONDS = 10.0
 ROW_POLL_SECONDS = 0.5
+# The longest failure reason stored in papers.ingest_error.
+MAX_REASON = 500
 
 
 class PermanentIngestError(Exception):
@@ -175,7 +177,9 @@ class IngestService:
             graph = await self.graph.index(paper, rows)
             seconds["graph"] = time.perf_counter() - started
         async with self.sessions() as session, session.begin():
-            await PaperRepository(session).set_ingest_status(paper.id, "INDEXED")
+            await PaperRepository(session).set_ingest_status(
+                paper.id, "INDEXED", page_count=parsed.pages
+            )
         return IngestResult(
             Outcome.INDEXED,
             chunks=len(chunks),
@@ -185,6 +189,10 @@ class IngestService:
             graph=graph,
         )
 
-    async def mark_failed(self, paper_id: uuid.UUID) -> None:
+    async def mark_failed(self, paper_id: uuid.UUID, reason: str) -> None:
+        """`reason` is shown to the author in the corpus view: a sentence about
+        the PDF, never an exception's text from a dependency."""
         async with self.sessions() as session, session.begin():
-            await PaperRepository(session).set_ingest_status(paper_id, "FAILED")
+            await PaperRepository(session).set_ingest_status(
+                paper_id, "FAILED", error=reason[:MAX_REASON]
+            )

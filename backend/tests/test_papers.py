@@ -1,15 +1,18 @@
 """Uploading reference papers: the row, the stored PDF and the queued ingest
-command, against a real PostgreSQL and RabbitMQ."""
+command, against a real PostgreSQL and RabbitMQ; and listing them with their
+ingestion state for the corpus view (W3-07)."""
 
 import asyncio
 import hashlib
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import aio_pika
 import pytest
-from app.db.models import Paper
+from app.db.models import Paper, PaperChunk
+from app.db.repositories import PaperRepository
 from app.db.session import create_engine, create_session_factory
 from app.factory import create_app
 from app.messaging.topology import INGEST_PAPER, declare_topology
@@ -280,3 +283,90 @@ def test_staging_checks_the_pdf(tmp_path: Path) -> None:
     assert staged.sha256 == hashlib.sha256(PDF).hexdigest()
     # Only the accepted upload is left in staging.
     assert list((tmp_path / ".staging").iterdir()) == [staged.path]
+
+
+# ---------------------------------------------------------------- the corpus list
+
+
+def seed_chunks(database: URL, project_id: str) -> None:
+    """Moves the project's papers on as the ingest worker would: the first INDEXED
+    with three chunks on two of its five pages, the second FAILED, the rest stay
+    PENDING."""
+
+    async def seed() -> None:
+        engine = create_engine(database)
+        try:
+            async with create_session_factory(engine)() as session, session.begin():
+                repository = PaperRepository(session)
+                rows = await repository.list_for_project(uuid.UUID(project_id))
+                indexed, failed = rows[0], rows[1]
+                session.add_all(
+                    PaperChunk(
+                        paper_id=indexed.id,
+                        page_number=1 + index // 2,
+                        chunk_index=index,
+                        content=f"chunk {index}",
+                        embedding=[1.0] + [0.0] * 1023,
+                    )
+                    for index in range(3)
+                )
+                await repository.set_ingest_status(indexed.id, "INDEXED", page_count=5)
+                await repository.set_ingest_status(
+                    failed.id, "FAILED", error="the PDF has no extractable text"
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(seed())
+
+
+def test_the_list_shows_each_papers_ingestion_state(
+    api: TestClient, migrated_database: URL
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    assert api.get(f"/api/v1/projects/{project_id}/papers").json() == {"items": []}
+    for key in ("lee2024", "chen2023", "zhou2025"):
+        response = upload(api, project_id, cite_key=key, title=f"Paper {key}", year="2024")
+        assert response.status_code == 201, response.text
+        uploaded = response.json()
+        assert uploaded["chunk_count"] == 0
+        assert uploaded["page_count"] is None and uploaded["ingest_error"] is None
+    seed_chunks(migrated_database, project_id)
+
+    response = api.get(f"/api/v1/projects/{project_id}/papers")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    # By cite key.
+    assert [item["cite_key"] for item in items] == ["chen2023", "lee2024", "zhou2025"]
+    states = {
+        item["cite_key"]: (
+            item["ingest_status"],
+            item["page_count"],
+            item["chunk_count"],
+            item["ingest_error"],
+        )
+        for item in items
+    }
+    assert states == {
+        "chen2023": ("INDEXED", 5, 3, None),
+        "lee2024": ("FAILED", None, 0, "the PDF has no extractable text"),
+        "zhou2025": ("PENDING", None, 0, None),
+    }
+    assert items[0]["title"] == "Paper chen2023" and items[0]["pub_year"] == 2024
+
+
+def test_the_list_belongs_to_the_projects_owner(migrated_database: URL, storage: Path) -> None:
+    # Listing needs no broker.
+    with build(migrated_database, UNREACHABLE_MQ, storage) as api:
+        login(api, "alice@example.org")
+        project_id = new_project(api)
+        assert api.get(f"/api/v1/projects/{project_id}/papers").status_code == 200
+        login(api, "bob@example.org")
+        response = api.get(f"/api/v1/projects/{project_id}/papers")
+        assert response.status_code == 404
+        assert response.json()["code"] == "project_not_found"
+        missing = api.get("/api/v1/projects/0190d6f2-0000-7000-8000-000000000000/papers")
+        assert missing.status_code == 404
+        api.cookies.clear()
+        assert api.get(f"/api/v1/projects/{project_id}/papers").status_code == 401

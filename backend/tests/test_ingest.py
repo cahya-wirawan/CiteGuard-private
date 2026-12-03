@@ -44,7 +44,7 @@ from app.ingest.visibility import (
 from app.messaging.consumer import delivery_count
 from app.messaging.topology import DEAD_LETTER_QUEUE, INGEST_PAPER, declare_topology
 from app.settings import DEFAULT_RABBITMQ_URL
-from app.workers.ingest_worker import handle
+from app.workers.ingest_worker import RETRIES_EXHAUSTED, handle
 from citeguard_contracts import IngestPaperRequested
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -465,6 +465,16 @@ async def status_of(sessions: async_sessionmaker[AsyncSession], paper_id: uuid.U
         return paper.ingest_status
 
 
+async def outcome_of(
+    sessions: async_sessionmaker[AsyncSession], paper_id: uuid.UUID
+) -> tuple[str, int | None, str | None]:
+    """(status, page_count, ingest_error) as the corpus view shows them."""
+    async with sessions() as session:
+        paper = await PaperRepository(session).get(paper_id)
+        assert paper is not None
+        return paper.ingest_status, paper.page_count, paper.ingest_error
+
+
 async def test_ingest_writes_chunks_and_marks_the_paper_indexed(
     sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
 ) -> None:
@@ -613,7 +623,7 @@ async def test_worker_indexes_and_acks(
     request = await add_paper(sessions, tmp_path, paper_pdf)
     await publish(rabbitmq, request.model_dump_json().encode())
     assert await run_worker(rabbitmq, service(sessions, tmp_path), 1) == [0]
-    assert await status_of(sessions, request.paper_id) == "INDEXED"
+    assert await outcome_of(sessions, request.paper_id) == ("INDEXED", 2, None)
     assert await queue_depths(rabbitmq) == (0, 0)
 
 
@@ -625,7 +635,9 @@ async def test_worker_retries_then_dead_letters_and_fails_the_paper(
     await publish(rabbitmq, request.model_dump_json().encode())
     counts = await run_worker(rabbitmq, service(sessions, tmp_path, parser), 4)
     assert counts == [0, 1, 2, 3] and parser.calls == 4
-    assert await status_of(sessions, request.paper_id) == "FAILED"
+    # The reason is the fixed sentence, never the exception's text.
+    assert await outcome_of(sessions, request.paper_id) == ("FAILED", None, RETRIES_EXHAUSTED)
+    assert "LiteLLM" not in RETRIES_EXHAUSTED
     assert await queue_depths(rabbitmq) == (0, 1)
 
 
@@ -636,7 +648,11 @@ async def test_worker_dead_letters_a_permanent_failure_at_once(
     parser = FailingParser(UnparseablePdf("not a PDF Docling can read"))
     await publish(rabbitmq, request.model_dump_json().encode())
     assert await run_worker(rabbitmq, service(sessions, tmp_path, parser), 1) == [0]
-    assert await status_of(sessions, request.paper_id) == "FAILED"
+    assert await outcome_of(sessions, request.paper_id) == (
+        "FAILED",
+        None,
+        "not a PDF Docling can read",
+    )
     assert await queue_depths(rabbitmq) == (0, 1)
 
 

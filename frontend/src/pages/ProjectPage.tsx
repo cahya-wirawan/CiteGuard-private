@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronRight, Library } from "lucide-react";
 import { Link, useParams } from "react-router";
 
 import { AppShell } from "@/components/AppShell";
@@ -38,6 +38,21 @@ export function ProjectPage() {
       {project.data && (
         <div className="mt-6">
           <h1 className="font-serif text-3xl font-semibold tracking-tight">{project.data.title}</h1>
+          <Link
+            to={`/projects/${project.data.id}/corpus`}
+            className="mt-6 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+          >
+            <span className="flex items-center gap-3">
+              <Library className="size-5 text-muted-foreground" aria-hidden />
+              <span>
+                <span className="block font-medium">Corpus</span>
+                <span className="text-sm text-muted-foreground">
+                  The cited papers' PDFs and their indexing
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </Link>
           <p className="mt-6 rounded-xl border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">
             The audit workbench for this project comes in a later release.
           </p>

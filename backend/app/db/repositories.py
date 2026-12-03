@@ -5,7 +5,7 @@ A repository wraps an `AsyncSession` and flushes but never commits (see
 those the implementation plan already names: login lookups (W1-09), the
 ownership check (W1-10), ingestion status (W2-02), the claim cache (W2-06),
 audit run state (W2-11), the report (W2-12), the extraction cache (W2-13),
-patch review (W3-04) and author memories (W3-05).
+patch review (W3-04), author memories (W3-05) and the corpus list (W3-07).
 """
 
 import uuid
@@ -122,10 +122,34 @@ class PaperRepository(Repository[Paper]):
         )
         return result.all()
 
-    async def set_ingest_status(self, paper_id: uuid.UUID, status: IngestStatus) -> bool:
-        """Returns False if the paper does not exist."""
+    async def list_with_chunk_counts(self, project_id: uuid.UUID) -> list[tuple[Paper, int]]:
+        """The project's papers by cite key, each with its number of chunks."""
+        chunks = (
+            select(func.count())
+            .select_from(PaperChunk)
+            .where(PaperChunk.paper_id == Paper.id)
+            .scalar_subquery()
+        )
+        result = await self.session.execute(
+            select(Paper, chunks).where(Paper.project_id == project_id).order_by(Paper.cite_key)
+        )
+        return [(paper, count) for paper, count in result.all()]
+
+    async def set_ingest_status(
+        self,
+        paper_id: uuid.UUID,
+        status: IngestStatus,
+        *,
+        page_count: int | None = None,
+        error: str | None = None,
+    ) -> bool:
+        """Returns False if the paper does not exist. `page_count` belongs to
+        INDEXED and `error` to FAILED; both are cleared by any other change."""
         return await _updated(
-            self.session, update(Paper).where(Paper.id == paper_id).values(ingest_status=status)
+            self.session,
+            update(Paper)
+            .where(Paper.id == paper_id)
+            .values(ingest_status=status, page_count=page_count, ingest_error=error),
         )
 
 

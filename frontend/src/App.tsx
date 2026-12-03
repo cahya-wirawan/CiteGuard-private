@@ -22,6 +22,13 @@ export function createQueryClient(): QueryClient {
   });
 }
 
+// Loaded when first opened, to keep the first page small.
+const CorpusPage = lazy(() =>
+  import("@/pages/CorpusPage").then((module) => ({ default: module.CorpusPage })),
+);
+
+const pageFallback = <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
+
 // The workbench over recorded data, in the development server only (and in tests).
 const RecordedWorkbenchPage = import.meta.env.DEV
   ? lazy(() => import("@/pages/RecordedWorkbenchPage"))
@@ -45,6 +52,16 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <ProjectPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/projects/:projectId/corpus"
+        element={
+          <RequireAuth>
+            <Suspense fallback={pageFallback}>
+              <CorpusPage />
+            </Suspense>
           </RequireAuth>
         }
       />
