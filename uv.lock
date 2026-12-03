@@ -628,6 +628,9 @@ dependencies = [
     { name = "citeguard-contracts" },
     { name = "citeguard-mcp-common" },
     { name = "httpx" },
+    { name = "lightrag-hku" },
+    { name = "neo4j" },
+    { name = "numpy" },
 ]
 
 [package.metadata]
@@ -636,6 +639,9 @@ requires-dist = [
     { name = "citeguard-contracts", editable = "contracts" },
     { name = "citeguard-mcp-common", editable = "mcp-servers/mcp-common" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "lightrag-hku", specifier = "==1.5.8" },
+    { name = "neo4j", specifier = ">=6.4.1" },
+    { name = "numpy", specifier = ">=2.0" },
 ]
 
 [[package]]
