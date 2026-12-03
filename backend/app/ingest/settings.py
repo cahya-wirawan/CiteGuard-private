@@ -12,11 +12,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.db.session import DEFAULT_DATABASE_URL
 from app.ingest.visibility import VisibilityRules
-from app.settings import DEFAULT_RABBITMQ_URL, OptionalSecret, OptionalStr
+from app.settings import (
+    DEFAULT_NEO4J_URI,
+    DEFAULT_RABBITMQ_URL,
+    DEV_NEO4J_PASSWORD,
+    OptionalSecret,
+    OptionalStr,
+)
 
 # The development values of docker-compose.yml, as seen from the host.
 DEV_LIGHTRAG_DB_PASSWORD = "citeguard_lightrag_dev"
-DEV_NEO4J_PASSWORD = "citeguard_neo4j_dev"
 
 
 class IngestSettings(BaseSettings):
@@ -44,7 +49,7 @@ class IngestSettings(BaseSettings):
     postgres_password: SecretStr = SecretStr(DEV_LIGHTRAG_DB_PASSWORD)
     postgres_database: str = "citeguard"
     # Neo4j, for LightRAG's graph and the typed graph of §5.2.
-    neo4j_uri: str = "bolt://127.0.0.1:7687"
+    neo4j_uri: str = DEFAULT_NEO4J_URI
     neo4j_username: str = "neo4j"
     neo4j_password: SecretStr = SecretStr(DEV_NEO4J_PASSWORD)
     # LightRAG keeps a small state file here; it need not persist.

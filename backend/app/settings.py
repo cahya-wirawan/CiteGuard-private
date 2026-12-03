@@ -18,6 +18,9 @@ MIN_JWT_SECRET_BYTES = 32
 
 # The development broker of docker-compose.yml, as seen from the host.
 DEFAULT_RABBITMQ_URL = "amqp://citeguard:citeguard_mq_dev@127.0.0.1:15673/"
+# The development Neo4j of docker-compose.yml, as seen from the host.
+DEFAULT_NEO4J_URI = "bolt://127.0.0.1:7687"
+DEV_NEO4J_PASSWORD = "citeguard_neo4j_dev"
 
 
 def _split_comma(value: Any) -> Any:
@@ -54,6 +57,11 @@ class Settings(BaseSettings):
     paper_storage_dir: Path = Path("/data/papers")
     # The largest reference PDF accepted, in megabytes.
     paper_max_mb: int = Field(default=50, ge=1, le=500)
+    # The knowledge graph (TDD §5.2), read by the lineage and graph views
+    # (W3-08). The API only reads it; the ingest worker writes it.
+    neo4j_uri: str = DEFAULT_NEO4J_URI
+    neo4j_username: str = "neo4j"
+    neo4j_password: SecretStr = SecretStr(DEV_NEO4J_PASSWORD)
 
     jwt_secret_key: OptionalSecret = None
     google_client_id: OptionalStr = None
@@ -89,6 +97,10 @@ class Settings(BaseSettings):
             problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
         if self.environment == "production" and self.rabbitmq_url == DEFAULT_RABBITMQ_URL:
             problems.append("ENVIRONMENT=production needs RABBITMQ_URL set explicitly")
+        if self.environment == "production" and (
+            self.neo4j_password.get_secret_value() == DEV_NEO4J_PASSWORD
+        ):
+            problems.append("ENVIRONMENT=production needs NEO4J_PASSWORD set explicitly")
         if "*" in self.cors_origins:
             problems.append(
                 "CORS_ORIGINS must list origins explicitly: browsers reject '*' "

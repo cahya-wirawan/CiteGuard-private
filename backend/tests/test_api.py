@@ -169,6 +169,7 @@ def test_docs_only_in_development(clean_env: pytest.MonkeyPatch) -> None:
         google_client_id="id",
         google_client_secret="secret",
         google_redirect_uri="https://citeguard.example/cb",
+        neo4j_password="secret",
     )
     with TestClient(production) as client:
         assert client.get("/api/v1/docs").status_code == 404

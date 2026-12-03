@@ -40,11 +40,14 @@ from citeguard_contracts import (
     AuditChapterRequested,
     AuditReport,
     CandidateCitation,
+    ClaimLineage,
     ClaimVerificationVerdict,
     EvidenceCitation,
     ExtractedClaim,
     ExtractedClaimBatch,
+    GraphNode,
     ProgressEvent,
+    ProjectGraph,
     ReportPatch,
 )
 from citeguard_contracts import RevisionPatch as PatchContract
@@ -857,23 +860,32 @@ def recorded(report: dict[str, Any]) -> dict[str, Any]:
            if claim["patch"] and claim["patch"]["reviewed_at"] else {})
         for claim in fixed["claims"]
     ]  # fmt: skip
+    return cast(dict[str, Any], stable_ids(fixed))
+
+
+def stable_ids(document: Any) -> Any:
+    """Each UUID replaced, in order of first appearance, by a fixed UUID v7."""
     names: dict[str, str] = {}
 
     def rename(match: re.Match[str]) -> str:
         value = match.group(0)
-        if value.startswith("0193a6f0-"):  # the scripted chunk IDs are stable already
+        if value.startswith("0193a6f0-"):  # the scripted chunk and paper IDs are stable
             return value
         return names.setdefault(value, f"0193a6f1-{len(names) + 1:04x}-7000-8000-000000000000")
 
-    return json.loads(UUID_PATTERN.sub(rename, json.dumps(fixed)))  # type: ignore[no-any-return]
+    return json.loads(UUID_PATTERN.sub(rename, json.dumps(document)))
 
 
 def check_recorded_fixture(report: dict[str, Any]) -> None:
-    text = json.dumps(recorded(report), indent=2, ensure_ascii=False) + "\n"
+    check_golden(REPORT_FIXTURE, recorded(report))
+
+
+def check_golden(path: Path, document: Any) -> None:
+    text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     if os.environ.get("UPDATE_GOLDEN"):
-        REPORT_FIXTURE.parent.mkdir(parents=True, exist_ok=True)
-        REPORT_FIXTURE.write_text(text)
-    assert REPORT_FIXTURE.read_text() == text, "run with UPDATE_GOLDEN=1 to record it again"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    assert path.read_text() == text, "run with UPDATE_GOLDEN=1 to record it again"
 
 
 def test_the_recorded_fixture_is_a_valid_report() -> None:
@@ -884,3 +896,343 @@ def test_the_recorded_fixture_is_a_valid_report() -> None:
 def test_the_fixture_chapter_is_the_sample_chapter() -> None:
     """The frontend renders the report over its own copy of the chapter."""
     assert (FIXTURES / "related-work.tex").read_text() == SAMPLE_CHAPTER.read_text()
+
+
+# --- the knowledge-graph views (W3-08) --------------------------------------------------
+#
+# "Done when" of W3-08: the seeded contradiction is visible from the claim it
+# affects (`test_a_claims_lineage_shows_the_seeded_contradiction`). The sample
+# chapter's papers are written into the project's graph as the ingest worker
+# writes them (W2-03): `MetricExtractor` with a scripted model reads the chunks,
+# and `GraphStore` writes the papers, their results, the citations and the
+# CONTRADICTS edges. marsh2022 re-measures novak2020's TabQuote on QuoteBench
+# (89.5 against 91.8) and cites it. LightRAG is not involved: the views read the
+# typed graph only. The paper IDs are fixed (in creation order, as UUID v7 are),
+# so that the recorded lineage is stable.
+
+LINEAGE_FIXTURE = FIXTURES / "claim-lineage.json"
+GRAPH_FIXTURE = FIXTURES / "project-graph.json"
+
+
+def graph_paper_id(number: int) -> uuid.UUID:
+    return uuid.UUID(f"0193a6f0-0001-7000-8000-{number:012d}")
+
+
+def chunk_id(number: int) -> uuid.UUID:
+    """The chunk IDs the scripted verdicts cite (`evidence`)."""
+    return uuid.UUID(f"0193a6f0-0000-7000-8000-{number:012d}")
+
+
+# (cite key, document hash, title, year, [(chunk number, page, text)]), in upload order.
+GRAPH_PAPERS = [
+    ("okafor2019", DOC_OKAFOR, "A Taxonomy of Citation Errors in Theses", 2019, [
+        (1, 2, "Citation auditing dates back to the earliest citation indexes of the 1960s."),
+        (3, 5, "Later systems compared claims with the cited text."),
+    ]),
+    ("lindqvist2021", DOC_LINDQVIST, "Dense Retrieval for Claim Verification", 2021, [
+        (2, 1, "Our verifier compares each claim with the passage of the cited paper that "
+               "it paraphrases."),
+        (4, 4, "Table 2: the dense retriever reaches 71.3% recall@10 on the Scholarly Claims "
+               "test split."),
+    ]),
+    ("novak2020", DOC_NOVAK, "Numbers in Tables are Hard to Quote", 2020, [
+        (6, 7, "Table 3 reports 91.8 where the abstract states 94.2. TabQuote reaches 91.8 "
+               "exact-match accuracy on the QuoteBench test split."),
+        (7, 11, "Quotes that cross a page break remain an open problem."),
+    ]),
+    ("marsh2022", DOC_MARSH, "Fusion Retrieval: When Lexical Beats Dense", 2022, [
+        (5, 6, "BM25 reaches a recall@10 of 62.4% on the same split. Re-running TabQuote on "
+               "QuoteBench gives 89.5 exact-match accuracy on the test split, below the 91.8 "
+               "of Numbers in Tables are Hard to Quote."),
+    ]),
+]  # fmt: skip
+
+
+def reported(method: str, role: str, dataset: str, metric: str, value: str, unit: str | None
+             ) -> dict[str, Any]:  # fmt: skip
+    return {
+        "method": method, "role": role, "dataset": dataset, "dataset_version": None,
+        "metric": metric, "value": value, "unit": unit, "split": "test",
+    }  # fmt: skip
+
+
+# What the scripted fast model extracts from a passage containing the key.
+GRAPH_RESULTS = {
+    "71.3% recall@10": [
+        reported("dense retriever", "proposes", "Scholarly Claims", "recall@10", "71.3", "%"),
+    ],
+    "TabQuote reaches 91.8": [
+        reported("TabQuote", "proposes", "QuoteBench", "exact-match accuracy", "91.8", None),
+    ],
+    "BM25 reaches": [
+        reported("BM25", "evaluates", "Scholarly Claims", "recall@10", "62.4", "%"),
+        reported("TabQuote", "evaluates", "QuoteBench", "exact-match accuracy", "89.5", None),
+    ],
+}
+
+
+class ScriptedResults:
+    """The fast model's result extraction (W2-03), answered from GRAPH_RESULTS."""
+
+    async def complete(
+        self,
+        messages: Any,
+        response_format: dict[str, Any] | None = None,
+        temperature: float | None = None,
+    ) -> str:
+        passage = str(messages[-1]["content"])
+        results = [r for key, rs in GRAPH_RESULTS.items() if key in passage for r in rs]
+        return json.dumps({"results": results})
+
+
+NEO4J_URI = os.environ.get("NEO4J_URI") or "bolt://127.0.0.1:7687"
+NEO4J_AUTH = (
+    os.environ.get("NEO4J_USERNAME") or "neo4j",
+    os.environ.get("NEO4J_PASSWORD") or "citeguard_neo4j_dev",
+)
+
+
+@pytest.fixture
+def graph_workspaces() -> Iterator[list[str]]:
+    """Neo4j for these synchronous tests: the workspaces put in the list are
+    deleted afterwards. Skipped locally without Neo4j, failing in CI."""
+    from neo4j import GraphDatabase
+    from neo4j.exceptions import Neo4jError, ServiceUnavailable
+
+    with GraphDatabase.driver(NEO4J_URI, auth=NEO4J_AUTH) as driver:
+        try:
+            driver.verify_connectivity()
+        except (OSError, ServiceUnavailable, Neo4jError) as error:
+            if os.environ.get("CI"):
+                raise
+            pytest.skip(f"Neo4j is not reachable at {NEO4J_URI} ({error})")
+        workspaces: list[str] = []
+        try:
+            yield workspaces
+        finally:
+            if workspaces:
+                driver.execute_query(
+                    "MATCH (n) WHERE n.workspace IN $names DETACH DELETE n", names=workspaces
+                )
+
+
+def workspace_of(database: URL, project_id: str) -> str:
+    async def load() -> str:
+        engine = create_engine(database)
+        try:
+            async with create_session_factory(engine)() as session:
+                project = await session.get(Project, uuid.UUID(project_id))
+                assert project is not None
+                return project.lightrag_workspace
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(load())
+
+
+def seed_graph(workspace: str, project_id: str) -> None:
+    """The sample chapter's papers in the project's graph, as the ingest worker
+    writes them (W2-03), with the result extraction scripted."""
+    from app.graph.metrics import MetricExtractor
+    from app.graph.store import ChunkNode, GraphStore, PaperNode
+    from neo4j import AsyncGraphDatabase
+
+    async def run() -> None:
+        driver = AsyncGraphDatabase.driver(NEO4J_URI, auth=NEO4J_AUTH)
+        try:
+            store = GraphStore(driver)
+            await store.ensure_schema()
+            extractor = MetricExtractor(ScriptedResults())
+            for number, (key, doc, title, year, chunks) in enumerate(GRAPH_PAPERS, start=1):
+                facts = await extractor.extract(
+                    [(index, text) for index, (_, _, text) in enumerate(chunks)], title
+                )
+                await store.write_paper(
+                    workspace,
+                    PaperNode(
+                        graph_paper_id(number), uuid.UUID(project_id), doc, key, title, year, None
+                    ),  # fmt: skip
+                    [
+                        ChunkNode(chunk_id(chunk), page, index)
+                        for index, (chunk, page, _) in enumerate(chunks)
+                    ],
+                    facts,
+                )
+            # marsh2022 names the titles of lindqvist2021 and novak2020 (W2-03 CITES).
+            await store.set_citations(
+                workspace, graph_paper_id(4), [str(graph_paper_id(2)), str(graph_paper_id(3))], []
+            )
+            assert await store.refresh_contradictions(workspace) == 1
+        finally:
+            await driver.close()
+
+    asyncio.run(run())
+
+
+def lineage_of(api: TestClient, run_id: uuid.UUID | str, claim_id: uuid.UUID | str) -> Any:
+    return api.get(f"/api/v1/audits/{run_id}/claims/{claim_id}/lineage")
+
+
+def nodes_by_id(lineage: ClaimLineage) -> dict[str, GraphNode]:
+    return {node.node_id: node for node in lineage.nodes}
+
+
+def test_a_claims_lineage_shows_the_seeded_contradiction(
+    api: TestClient, migrated_database: URL, rabbitmq: str, graph_workspaces: list[str]
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq, remember=("dubois2023", 44))
+    report_json = api.get(f"/api/v1/audits/{run_id}/report").json()
+    report = AuditReport.model_validate(report_json)
+    workspace = workspace_of(migrated_database, str(report.project_id))
+    graph_workspaces.append(workspace)
+    seed_graph(workspace, str(report.project_id))
+    by_key = {(c.cite_key, c.line_start): c for c in report.claims}
+
+    claim = by_key["novak2020", 22]
+    assert claim.graph_conflict_detected
+    response = lineage_of(api, run_id, claim.claim_id)
+
+    assert response.status_code == 200, response.text
+    lineage = ClaimLineage.model_validate(response.json())
+    nodes = nodes_by_id(lineage)
+    novak, marsh = f"paper:{graph_paper_id(3)}", f"paper:{graph_paper_id(4)}"
+    assert lineage.claim_id == claim.claim_id and lineage.graph_conflict_detected
+    assert lineage.paper == novak and nodes[novak].cite_key == "novak2020"
+    assert lineage.chunk == f"chunk:{chunk_id(6)}" and nodes[lineage.chunk].page_number == 7
+    assert not lineage.truncated
+    # The contradiction: from the later paper to the earlier, with both values.
+    [conflict] = [e for e in lineage.edges if e.relation == "CONTRADICTS"]
+    assert (conflict.source, conflict.target) == (marsh, novak)
+    assert (conflict.method, conflict.dataset, conflict.metric, conflict.split) == (
+        "TabQuote", "QuoteBench", "exact-match accuracy", "test"
+    )  # fmt: skip
+    assert (conflict.value, conflict.other_value) == ("89.5", "91.8")
+    # The two results that disagree, each with the page it is reported on.
+    results = {
+        (n.cite_key, n.value_text, n.page_number)
+        for n in lineage.nodes
+        if n.kind == "METRIC_RESULT" and n.method == "TabQuote"
+    }
+    assert results == {("novak2020", "91.8", 7), ("marsh2022", "89.5", 6)}
+    # The evidence chunk's own result is joined to it; marsh2022 cites novak2020.
+    novak_result = next(
+        n.node_id for n in lineage.nodes if n.kind == "METRIC_RESULT" and n.value_text == "91.8"
+    )
+    relations = {(e.source, e.target, e.relation) for e in lineage.edges}
+    assert (novak_result, lineage.chunk, "EXTRACTED_FROM") in relations
+    assert (novak, lineage.chunk, "CONTAINS") in relations
+    assert (marsh, novak, "CITES") in relations
+    assert (novak, "method:tabquote", "PROPOSES") in relations
+    # Every edge joins two nodes of the answer.
+    assert all(e.source in nodes and e.target in nodes for e in lineage.edges)
+
+    # From the contradicted paper's side, the same edge, outgoing.
+    marsh_lineage = ClaimLineage.model_validate(
+        lineage_of(api, run_id, by_key["marsh2022", 14].claim_id).json()
+    )
+    assert [(e.source, e.target) for e in marsh_lineage.edges if e.relation == "CONTRADICTS"] == [
+        (marsh, novak)
+    ]
+    # A cited paper that is not in the graph has no lineage.
+    missing = ClaimLineage.model_validate(
+        lineage_of(api, run_id, by_key["dubois2023", 44].claim_id).json()
+    )
+    assert (missing.paper, missing.chunk, missing.nodes, missing.edges) == (None, None, [], [])
+
+    # The workbench's recorded lineage of every claim, with the report's IDs.
+    check_recorded_fixture(report_json)
+    lineages = {str(c.claim_id): lineage_of(api, run_id, c.claim_id).json() for c in report.claims}
+    document = stable_ids({"report": report_json, "lineages": lineages})
+    check_golden(LINEAGE_FIXTURE, document["lineages"])
+
+
+def test_another_users_claim_lineage_looks_like_a_missing_one(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    claim_id = api.get(f"/api/v1/audits/{run_id}/report").json()["claims"][0]["claim_id"]
+
+    missing_claim = lineage_of(api, run_id, uuid.uuid4())
+    assert missing_claim.status_code == 404
+    assert missing_claim.json()["code"] == "claim_not_found"
+    missing_run = lineage_of(api, uuid.uuid4(), claim_id)
+    assert missing_run.status_code == 404 and missing_run.json()["code"] == "audit_not_found"
+
+    login(api, "mallory@example.org")
+    foreign = lineage_of(api, run_id, claim_id)
+    assert foreign.status_code == 404 and foreign.json()["code"] == "audit_not_found"
+    api.cookies.clear()
+    assert lineage_of(api, run_id, claim_id).status_code == 401
+
+
+def test_without_neo4j_the_graph_views_answer_503_and_the_report_still_works(
+    migrated_database: URL, rabbitmq: str, tmp_path: Path
+) -> None:
+    settings = Settings(
+        database_url=migrated_database.render_as_string(hide_password=False),
+        rabbitmq_url=rabbitmq,
+        paper_storage_dir=tmp_path / "papers",
+        jwt_secret_key=SecretStr(SECRET),
+        neo4j_uri="bolt://127.0.0.1:1",
+    )
+    with TestClient(create_app(settings)) as api:
+        login(api, "alice@example.org")
+        run_id = finished_run(api, migrated_database, rabbitmq)
+        report = api.get(f"/api/v1/audits/{run_id}/report")
+        assert report.status_code == 200
+        claim_id = report.json()["claims"][0]["claim_id"]
+
+        lineage = lineage_of(api, run_id, claim_id)
+        graph = api.get(f"/api/v1/projects/{report.json()['project_id']}/graph")
+
+    for response in (lineage, graph):
+        assert response.status_code == 503, response.text
+        assert response.json()["code"] == "graph_unavailable"
+        assert "bolt" not in response.text  # the reason is logged, not returned
+
+
+def test_the_project_graph_has_the_relations_asked_for(
+    api: TestClient, migrated_database: URL, rabbitmq: str, graph_workspaces: list[str]
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    other_project = new_project(api)
+    workspace = workspace_of(migrated_database, project_id)
+    graph_workspaces.append(workspace)
+    seed_graph(workspace, project_id)
+    url = f"/api/v1/projects/{project_id}/graph"
+
+    everything = ProjectGraph.model_validate(api.get(url).json())
+    assert everything.relations == ["CITES", "CONTRADICTS", "REPORTED_METRIC"]
+    papers = sorted(n.cite_key or "" for n in everything.nodes if n.kind == "PAPER")
+    assert papers == ["lindqvist2021", "marsh2022", "novak2020", "okafor2019"]
+    relations = {e.relation for e in everything.edges}
+    assert {"CITES", "CONTRADICTS", "REPORTED_METRIC", "PROPOSES", "EVALUATES"} <= relations
+    values = sorted(n.value_text or "" for n in everything.nodes if n.kind == "METRIC_RESULT")
+    assert values == ["62.4", "71.3", "89.5", "91.8"]
+    nodes = {n.node_id for n in everything.nodes}
+    assert all(e.source in nodes and e.target in nodes for e in everything.edges)
+    assert not everything.truncated
+    # The explorer's recorded data (/dev/graph).
+    check_golden(GRAPH_FIXTURE, stable_ids(api.get(url).json()))
+
+    cites = ProjectGraph.model_validate(api.get(url, params={"relation": "CITES"}).json())
+    assert cites.relations == ["CITES"]
+    assert {e.relation for e in cites.edges} == {"CITES"}
+    assert {n.kind for n in cites.nodes} == {"PAPER"}
+    conflicts = ProjectGraph.model_validate(
+        api.get(url, params=[("relation", "CONTRADICTS"), ("relation", "CITES")]).json()
+    )
+    assert conflicts.relations == ["CITES", "CONTRADICTS"]
+    [edge] = [e for e in conflicts.edges if e.relation == "CONTRADICTS"]
+    assert (edge.value, edge.other_value) == ("89.5", "91.8")
+
+    # Another project of the same author has a graph of its own.
+    empty = ProjectGraph.model_validate(api.get(f"/api/v1/projects/{other_project}/graph").json())
+    assert (empty.nodes, empty.edges) == ([], [])
+    assert api.get(url, params={"relation": "SUPERSEDES"}).status_code == 422
+    login(api, "mallory@example.org")
+    foreign = api.get(url)
+    assert foreign.status_code == 404 and foreign.json()["code"] == "project_not_found"

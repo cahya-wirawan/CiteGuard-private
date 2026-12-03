@@ -1,4 +1,5 @@
-"""The frontend's report types (`frontend/src/audit/report.ts`) match the contract.
+"""The frontend's report and graph types (`frontend/src/audit/report.ts` and
+`graph.ts`) match the contract.
 
 The TypeScript interfaces are written by hand. This test reads them and checks,
 per model, that the field names, which fields are nullable and the sets of
@@ -21,12 +22,22 @@ from citeguard_contracts import (
     RunSummary,
 )
 from citeguard_contracts.ablation import AblationProfile
+from citeguard_contracts.graph import (
+    ClaimLineage,
+    ExplorerRelation,
+    GraphEdge,
+    GraphEdgeRelation,
+    GraphNode,
+    GraphNodeKind,
+    ProjectGraph,
+)
 from citeguard_contracts.reports import AuditRunStatus, ReviewState
 from citeguard_contracts.tools import CandidateCitation, Source
 from citeguard_contracts.verdict import EntailmentStatus, EvidenceCitation
 from pydantic import BaseModel
 
-TYPES = Path(__file__).resolve().parents[2] / "frontend/src/audit/report.ts"
+AUDIT = Path(__file__).resolve().parents[2] / "frontend/src/audit"
+TYPES = [AUDIT / "report.ts", AUDIT / "graph.ts"]
 
 INTERFACES: dict[str, type[BaseModel]] = {
     "EvidenceCitation": EvidenceCitation,
@@ -36,6 +47,10 @@ INTERFACES: dict[str, type[BaseModel]] = {
     "ReportClaim": ReportClaim,
     "RunSummary": RunSummary,
     "AuditReport": AuditReport,
+    "GraphNode": GraphNode,
+    "GraphEdge": GraphEdge,
+    "ClaimLineage": ClaimLineage,
+    "ProjectGraph": ProjectGraph,
 }
 
 ALIASES: dict[str, Any] = {
@@ -44,11 +59,14 @@ ALIASES: dict[str, Any] = {
     "ReviewState": ReviewState,
     "CitationSource": Source,
     "AblationProfile": AblationProfile,
+    "GraphNodeKind": GraphNodeKind,
+    "GraphEdgeRelation": GraphEdgeRelation,
+    "ExplorerRelation": ExplorerRelation,
 }
 
 
 def source() -> str:
-    return TYPES.read_text()
+    return "\n".join(path.read_text() for path in TYPES)
 
 
 def interfaces() -> dict[str, dict[str, str]]:

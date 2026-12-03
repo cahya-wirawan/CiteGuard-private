@@ -1,8 +1,9 @@
 /* The evidence inspector (TDD §9.3, centre pane): the selected claim's verdict,
    the numeric delta, the verbatim quote with its page, and the judge's reasoning.
    A finding that matched a remembered exception (W3-05) shows both the
-   "remembered" status and the verdict as found. Without a selection it shows
-   the run's verdict counts. */
+   "remembered" status and the verdict as found. The knowledge-graph mini-view
+   (W3-08) shows the cited paper's lineage and conflicts. Without a selection it
+   shows the run's verdict counts. */
 
 import { BookmarkCheck, ChevronLeft, ChevronRight, Network, TriangleAlert } from "lucide-react";
 
@@ -15,6 +16,7 @@ import {
   variantOf,
   verdictVariant,
 } from "@/audit/claims";
+import { LineageSection, type LoadLineage } from "@/audit/LineageView";
 import type { ReportClaim } from "@/audit/report";
 import { CachedBadge, StatusBadge } from "@/audit/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -25,13 +27,23 @@ export function lineLabel(start: number, end: number): string {
 }
 
 export interface EvidenceInspectorProps {
+  runId: string;
   claims: readonly ReportClaim[];
   group: ClaimGroup | null;
   claim: ReportClaim | null;
   onSelect: (claimId: string) => void;
+  /** Loads a claim's knowledge-graph lineage (W3-08); without it, no mini-view. */
+  loadLineage?: LoadLineage;
 }
 
-export function EvidenceInspector({ claims, group, claim, onSelect }: EvidenceInspectorProps) {
+export function EvidenceInspector({
+  runId,
+  claims,
+  group,
+  claim,
+  onSelect,
+  loadLineage,
+}: EvidenceInspectorProps) {
   const index = claim ? claims.indexOf(claim) : -1;
   const step = (by: number) => {
     const next = claims[(index + by + claims.length) % claims.length];
@@ -54,7 +66,13 @@ export function EvidenceInspector({ claims, group, claim, onSelect }: EvidenceIn
         </div>
       </div>
       {claim && group ? (
-        <ClaimEvidence group={group} claim={claim} onSelect={onSelect} />
+        <ClaimEvidence
+          runId={runId}
+          group={group}
+          claim={claim}
+          onSelect={onSelect}
+          loadLineage={loadLineage}
+        />
       ) : (
         <RunOverview claims={claims} />
       )}
@@ -104,13 +122,17 @@ function RunOverview({ claims }: { claims: readonly ReportClaim[] }) {
 }
 
 function ClaimEvidence({
+  runId,
   group,
   claim,
   onSelect,
+  loadLineage,
 }: {
+  runId: string;
   group: ClaimGroup;
   claim: ReportClaim;
   onSelect: (claimId: string) => void;
+  loadLineage?: LoadLineage;
 }) {
   const variant = variantOf(claim);
   const delta = claim.numeric_mismatch ? parseNumericMismatch(claim.numeric_mismatch) : null;
@@ -216,15 +238,19 @@ function ClaimEvidence({
         </p>
       )}
 
-      {claim.graph_conflict_detected && (
-        <div className="flex gap-2 rounded-lg border p-3 text-sm">
-          <Network className="mt-0.5 size-4 shrink-0 text-status-cached" aria-hidden />
-          <p>
-            <strong className="font-medium">Knowledge-graph conflict.</strong> Another paper in the
-            corpus reports a different value for this finding. The lineage view is not available
-            yet.
-          </p>
-        </div>
+      {loadLineage ? (
+        // Keyed by claim, so the section opens afresh for each claim.
+        <LineageSection key={claim.claim_id} runId={runId} claim={claim} load={loadLineage} />
+      ) : (
+        claim.graph_conflict_detected && (
+          <div className="flex gap-2 rounded-lg border p-3 text-sm">
+            <Network className="mt-0.5 size-4 shrink-0 text-status-cached" aria-hidden />
+            <p>
+              <strong className="font-medium">Knowledge-graph conflict.</strong> Another paper in
+              the corpus reports a different value for this finding.
+            </p>
+          </div>
+        )
       )}
 
       <section aria-label="Reasoning">
