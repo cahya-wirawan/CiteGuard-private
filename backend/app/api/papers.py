@@ -19,17 +19,17 @@ from pathlib import Path
 from typing import Annotated, cast
 
 from citeguard_contracts import IngestPaperRequested
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import SessionDep, SettingsDep
+from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.auth.deps import OwnedProject
 from app.db.base import generate_uuidv7
 from app.db.models import IngestStatus, Paper
 from app.db.repositories import PaperRepository
-from app.messaging.broker import BrokerUnavailable, Publisher
+from app.messaging.broker import BrokerUnavailable
 from app.papers.storage import NotAPdf, PaperStorage, PdfTooLarge, StagedPdf, relative_path
 
 router = APIRouter(prefix="/projects", tags=["papers"])
@@ -39,11 +39,6 @@ CITE_KEY_PATTERN = r"^[A-Za-z0-9_\-:.+/]+$"
 PDF_MEDIA_TYPE = "application/pdf"
 # Room for the form fields and the multipart framing around the PDF.
 FORM_OVERHEAD_BYTES = 64 * 1024
-
-
-def get_publisher(request: Request) -> Publisher:
-    publisher: Publisher = request.app.state.broker
-    return publisher
 
 
 def get_storage(settings: SettingsDep) -> PaperStorage:
@@ -93,7 +88,7 @@ async def upload_paper(
     project: OwnedProject,
     db: SessionDep,
     settings: SettingsDep,
-    publisher: Annotated[Publisher, Depends(get_publisher)],
+    publisher: PublisherDep,
     storage: Annotated[PaperStorage, Depends(get_storage)],
     file: Annotated[UploadFile, File(description="The paper as a PDF")],
     cite_key: Annotated[str, Form(pattern=CITE_KEY_PATTERN, max_length=200)],

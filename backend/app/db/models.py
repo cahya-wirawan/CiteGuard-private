@@ -151,6 +151,14 @@ class AuditRun(UUIDv7TimestampMixin, Base):
     )
     triggered_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(Text, server_default=text("'QUEUED'"))
+    # What was asked for (`AuditChapterRequested`), kept so that the report can
+    # say what it covers before the run has finished.
+    file_path: Mapped[str] = mapped_column(Text)
+    section_heading: Mapped[str | None] = mapped_column(Text)
+    bib_path: Mapped[str | None] = mapped_column(Text)
+    # No CHECK: the profiles are `citeguard_contracts.AblationProfile`, and adding
+    # one must not need a migration (citeguard_contracts/ablation.py).
+    ablation_profile: Mapped[str] = mapped_column(Text, server_default=text("'full'"))
     otel_trace_id: Mapped[str | None] = mapped_column(Text)
     metrics_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

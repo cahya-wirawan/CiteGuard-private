@@ -147,6 +147,15 @@ class AuditRunRepository(Repository[AuditRun]):
 
     model = AuditRun
 
+    async def get_for_owner(self, run_id: uuid.UUID, owner_id: uuid.UUID) -> AuditRun | None:
+        """The run if its project belongs to `owner_id`: one query, so that a run
+        of another user's project and a missing run look the same."""
+        return await self.session.scalar(
+            select(AuditRun)
+            .join(Project, AuditRun.project_id == Project.id)
+            .where(AuditRun.id == run_id, Project.owner_id == owner_id)
+        )
+
     async def list_for_project(self, project_id: uuid.UUID) -> Sequence[AuditRun]:
         result = await self.session.scalars(
             select(AuditRun).where(AuditRun.project_id == project_id).order_by(AuditRun.id.desc())

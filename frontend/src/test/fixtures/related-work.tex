@@ -1,0 +1,44 @@
+% Sample chapter for the latex-mcp golden tests. The papers, authors and
+% results are fictional; it exercises the parser, not the literature.
+\chapter{Related Work}
+\label{chap:related}
+
+Citation auditing has a long history in scholarly communication \cite{okafor2019}.
+Early tools only checked that every key resolved to an entry.% trailing comment
+Later systems compared claims with the cited text \citep{lindqvist2021, okafor2019}.
+
+\section{Retrieval for Verification}
+\label{sec:retrieval}
+
+% A full-line comment between two paragraphs.
+Dense retrievers reach 71.3\% recall@10 on the Scholarly Claims benchmark
+\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \SI{64.8}{\percent}
+on the same split~\citet*{marsh2022}.
+Hybrid retrieval combines both, e.g.\ by reciprocal rank fusion
+\citep[see][Sec.~3]{marsh2022}.
+Marsh et al. report that fusion helps most for numeric claims \citeyearpar{marsh2022}.
+
+\subsection{Handling Numbers}
+Numeric claims are \textbf{hard}: a value of $94.2$ in a thesis may come from
+a table that reports 91.8 instead \parencite{novak2020}.\footnote{See also
+\textcite{okafor2019} for a taxonomy of citation errors.}
+\begin{equation}
+  \mathrm{F}_1 = \frac{2PR}{P+R} \label{eq:f1}
+\end{equation}
+\emph{Exact} matching of quotes avoids these errors (cf.\ Fig.~\ref{fig:pipeline}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/pipeline.pdf}
+  \caption{The verification pipeline of \citet{lindqvist2021}.}
+  \label{fig:pipeline}
+\end{figure}
+
+\section{Open Problems}
+Three problems remain open:
+\begin{itemize}
+  \item quote grounding across page breaks \cite{novak2020};
+  \item drift in secondary citations \autocite{okafor2019};
+  \item scalability to whole theses.
+\end{itemize}
+Does any system address all three? None that we know of \citep{dubois2023}.

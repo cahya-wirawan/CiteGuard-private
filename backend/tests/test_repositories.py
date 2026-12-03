@@ -81,7 +81,7 @@ async def seed(sessions: Sessions, email: str = "owner@example.org") -> Graph:
             Paper(project_id=project.id, cite_key="smith2020", doc_sha256=SHA)
         )
         run = await AuditRunRepository(session).add(
-            AuditRun(project_id=project.id, triggered_by=user.id)
+            AuditRun(project_id=project.id, triggered_by=user.id, file_path="ch.tex")
         )
         claim = await ClaimAuditRepository(session).add(claim_audit(run.id, line_start=10))
     return Graph(user, project, paper, run, claim)
@@ -163,6 +163,7 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
         lambda g: AuditRun(
             project_id=g.project.id,
             triggered_by=g.user.id,
+            file_path="chapters/intro.tex",
             otel_trace_id="0af7651916cd43dd8448eb211c80319c",
             metrics_summary={"claims": 12},
         ),
@@ -415,7 +416,7 @@ async def test_audit_runs_are_listed_newest_first(sessions: Sessions) -> None:
     graph = await seed(sessions)
     async with sessions() as session, session.begin():
         newer = await AuditRunRepository(session).add(
-            AuditRun(project_id=graph.project.id, triggered_by=graph.user.id)
+            AuditRun(project_id=graph.project.id, triggered_by=graph.user.id, file_path="ch.tex")
         )
     async with sessions() as session:
         listed = await AuditRunRepository(session).list_for_project(graph.project.id)

@@ -1,0 +1,240 @@
+{
+  "run_id": "0193a6f1-0001-7000-8000-000000000000",
+  "project_id": "0193a6f1-0002-7000-8000-000000000000",
+  "status": "COMPLETED",
+  "file_path": "chapters/related-work.tex",
+  "section_heading": "Retrieval for Verification",
+  "ablation_profile": "full",
+  "trace_id": null,
+  "created_at": "2026-11-30T09:14:02.381000Z",
+  "started_at": "2026-11-30T09:14:02.904000Z",
+  "completed_at": "2026-11-30T09:15:47.120000Z",
+  "summary": {
+    "claims_total": 8,
+    "claims_dropped": 0,
+    "cache_hits": 1,
+    "patches": 2,
+    "ungrounded": 1,
+    "statuses": {
+      "NOT_FOUND": 1,
+      "SUPPORTED": 5,
+      "CONTRADICTED": 1,
+      "PARTIALLY_SUPPORTED": 1
+    },
+    "seconds": 104.2
+  },
+  "error": null,
+  "claims": [
+    {
+      "claim_id": "0193a6f1-0003-7000-8000-000000000000",
+      "claim_text": "Citation auditing has a long history in scholarly communication \\cite{okafor2019}.",
+      "cite_key": "okafor2019",
+      "line_start": 6,
+      "line_end": 6,
+      "status": "SUPPORTED",
+      "confidence": 0.91,
+      "exact_source_quote": "Citation auditing dates back to the earliest citation indexes of the 1960s.",
+      "evidence_ref": {
+        "doc_sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+        "cite_key": "okafor2019",
+        "page_number": 2,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000001"
+      },
+      "numeric_mismatch": null,
+      "graph_conflict_detected": false,
+      "reasoning": "The paper traces citation auditing to early citation indexes.",
+      "cache_hit": false,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": null
+    },
+    {
+      "claim_id": "0193a6f1-0004-7000-8000-000000000000",
+      "claim_text": "Later systems compared claims with the cited text \\citep{lindqvist2021, okafor2019}.",
+      "cite_key": "lindqvist2021",
+      "line_start": 8,
+      "line_end": 8,
+      "status": "SUPPORTED",
+      "confidence": 0.88,
+      "exact_source_quote": "Our verifier compares each claim with the passage of the cited paper that it paraphrases.",
+      "evidence_ref": {
+        "doc_sha256": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "cite_key": "lindqvist2021",
+        "page_number": 1,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000002"
+      },
+      "numeric_mismatch": null,
+      "graph_conflict_detected": false,
+      "reasoning": "The cited system compares claims with the cited text.",
+      "cache_hit": true,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": null
+    },
+    {
+      "claim_id": "0193a6f1-0005-7000-8000-000000000000",
+      "claim_text": "Later systems compared claims with the cited text \\citep{lindqvist2021, okafor2019}.",
+      "cite_key": "okafor2019",
+      "line_start": 8,
+      "line_end": 8,
+      "status": "PARTIALLY_SUPPORTED",
+      "confidence": 0.52,
+      "exact_source_quote": "Later systems compared claims with the cited text.",
+      "evidence_ref": {
+        "doc_sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+        "cite_key": "okafor2019",
+        "page_number": 5,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000003"
+      },
+      "numeric_mismatch": null,
+      "graph_conflict_detected": false,
+      "reasoning": "The taxonomy mentions such systems but does not describe them.",
+      "cache_hit": false,
+      "ungrounded": true,
+      "ungrounded_reason": "the quote is not verbatim in the retrieved chunks",
+      "patch": null
+    },
+    {
+      "claim_id": "0193a6f1-0006-7000-8000-000000000000",
+      "claim_text": "Dense retrievers reach 71.3\\% recall@10 on the Scholarly Claims benchmark \\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{64.8}{\\percent} on the same split~\\citet*{marsh2022}.",
+      "cite_key": "lindqvist2021",
+      "line_start": 14,
+      "line_end": 16,
+      "status": "SUPPORTED",
+      "confidence": 0.95,
+      "exact_source_quote": "the dense retriever reaches 71.3% recall@10 on the Scholarly Claims test split",
+      "evidence_ref": {
+        "doc_sha256": "4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "cite_key": "lindqvist2021",
+        "page_number": 4,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000004"
+      },
+      "numeric_mismatch": null,
+      "graph_conflict_detected": false,
+      "reasoning": "The number and the benchmark match the paper's results table.",
+      "cache_hit": false,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": null
+    },
+    {
+      "claim_id": "0193a6f1-0007-7000-8000-000000000000",
+      "claim_text": "Dense retrievers reach 71.3\\% recall@10 on the Scholarly Claims benchmark \\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{64.8}{\\percent} on the same split~\\citet*{marsh2022}.",
+      "cite_key": "marsh2022",
+      "line_start": 14,
+      "line_end": 16,
+      "status": "CONTRADICTED",
+      "confidence": 0.93,
+      "exact_source_quote": "BM25 reaches a recall@10 of 62.4% on the same split.",
+      "evidence_ref": {
+        "doc_sha256": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e",
+        "cite_key": "marsh2022",
+        "page_number": 6,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000005"
+      },
+      "numeric_mismatch": "thesis=64.8% vs paper=62.4%",
+      "graph_conflict_detected": false,
+      "reasoning": "The paper reports 62.4% for lexical retrieval, the thesis 64.8%.",
+      "cache_hit": false,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": {
+        "patch_id": "0193a6f1-0008-7000-8000-000000000000",
+        "file_path": "chapters/related-work.tex",
+        "line_start": 15,
+        "line_end": 15,
+        "unified_diff": "--- a/chapters/related-work.tex\n+++ b/chapters/related-work.tex\n@@ -12,7 +12,7 @@\n \n % A full-line comment between two paragraphs.\n Dense retrievers reach 71.3\\% recall@10 on the Scholarly Claims benchmark\n-\\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{64.8}{\\percent}\n+\\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{62.4}{\\percent}\n on the same split~\\citet*{marsh2022}.\n Hybrid retrieval combines both, e.g.\\ by reciprocal rank fusion\n \\citep[see][Sec.~3]{marsh2022}.\n",
+        "candidate_citations": [],
+        "rationale": "Marsh et al. report 62.4% for BM25 on the same split, not 64.8%.",
+        "review_state": "PENDING"
+      }
+    },
+    {
+      "claim_id": "0193a6f1-0009-7000-8000-000000000000",
+      "claim_text": "Numeric claims are \\textbf{hard}: a value of $94.2$ in a thesis may come from a table that reports 91.8 instead \\parencite{novak2020}.\\footnote{See also",
+      "cite_key": "novak2020",
+      "line_start": 22,
+      "line_end": 23,
+      "status": "SUPPORTED",
+      "confidence": 0.81,
+      "exact_source_quote": "Table 3 reports 91.8 where the abstract states 94.2.",
+      "evidence_ref": {
+        "doc_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "cite_key": "novak2020",
+        "page_number": 7,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000006"
+      },
+      "numeric_mismatch": null,
+      "graph_conflict_detected": true,
+      "reasoning": "The paper describes this discrepancy; a later corpus paper reports a different value for the same table.",
+      "cache_hit": false,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": null
+    },
+    {
+      "claim_id": "0193a6f1-000a-7000-8000-000000000000",
+      "claim_text": "\\item quote grounding across page breaks \\cite{novak2020};",
+      "cite_key": "novak2020",
+      "line_start": 40,
+      "line_end": 40,
+      "status": "SUPPORTED",
+      "confidence": 0.86,
+      "exact_source_quote": "Quotes that cross a page break remain an open problem.",
+      "evidence_ref": {
+        "doc_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "cite_key": "novak2020",
+        "page_number": 11,
+        "chunk_id": "0193a6f0-0000-7000-8000-000000000007"
+      },
+      "numeric_mismatch": null,
+      "graph_conflict_detected": false,
+      "reasoning": "The paper names page breaks as unsolved for quote grounding.",
+      "cache_hit": false,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": null
+    },
+    {
+      "claim_id": "0193a6f1-000b-7000-8000-000000000000",
+      "claim_text": "Does any system address all three? None that we know of \\citep{dubois2023}.",
+      "cite_key": "dubois2023",
+      "line_start": 44,
+      "line_end": 44,
+      "status": "NOT_FOUND",
+      "confidence": 0.4,
+      "exact_source_quote": null,
+      "evidence_ref": null,
+      "numeric_mismatch": null,
+      "graph_conflict_detected": false,
+      "reasoning": "The cited book has not been uploaded, so there is no evidence.",
+      "cache_hit": false,
+      "ungrounded": false,
+      "ungrounded_reason": null,
+      "patch": {
+        "patch_id": "0193a6f1-000c-7000-8000-000000000000",
+        "file_path": null,
+        "line_start": 44,
+        "line_end": 44,
+        "unified_diff": null,
+        "candidate_citations": [
+          {
+            "source": "openalex",
+            "title": "A Survey of Citation Verification Systems",
+            "authors": [
+              "Ines Varga",
+              "Tomasz Lind"
+            ],
+            "year": 2024,
+            "doi": "10.5555/fictional.2024.031",
+            "arxiv_id": null,
+            "cite_key": null,
+            "relevance": 0.74
+          }
+        ],
+        "rationale": "dubois2023 is not in the corpus; this survey covers the same question.",
+        "review_state": "PENDING"
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.messaging.broker import Publisher
 from app.settings import Settings
 
 
@@ -20,5 +21,11 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
+def get_publisher(request: Request) -> Publisher:
+    publisher: Publisher = request.app.state.broker
+    return publisher
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+PublisherDep = Annotated[Publisher, Depends(get_publisher)]

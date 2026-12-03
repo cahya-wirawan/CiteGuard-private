@@ -1,0 +1,626 @@
+"""The audits API (W2-12): starting a run and reading its report, against a real
+PostgreSQL and RabbitMQ.
+
+"Done when" of W2-12: the report for a finished run contains every claim, its
+quote and page, and its patch (`test_a_finished_run_reports_every_claim_quote_and_patch`).
+That run is created through the API, audited by the W2-11 worker
+(`ChapterAuditor`) with a scripted extractor and claim runner in place of the
+agents, and fetched through the API. Its report is also the recorded fixture
+the frontend renders (W2-15), `frontend/src/test/fixtures/audit-report.json`,
+compared here after replacing IDs and times; `UPDATE_GOLDEN=1` rewrites it.
+"""
+
+import asyncio
+import json
+import os
+import re
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import aio_pika
+import pytest
+from app.agents.claim_extractor import ExtractionRequest, GroundedClaims
+from app.api.audits import project_relative
+from app.audit.chapter import ChapterAuditor, Outcome
+from app.db.models import AuditRun
+from app.db.repositories import AuditRunRepository
+from app.db.session import create_engine, create_session_factory
+from app.factory import create_app
+from app.messaging.topology import AUDIT_CHAPTER, declare_topology
+from app.pipeline.state import ClaimResult, ClaimTask
+from app.settings import Settings
+from citeguard_contracts import (
+    AblationProfile,
+    AuditChapterRequested,
+    AuditReport,
+    CandidateCitation,
+    ClaimVerificationVerdict,
+    EvidenceCitation,
+    ExtractedClaim,
+    ExtractedClaimBatch,
+    ProgressEvent,
+)
+from citeguard_contracts import RevisionPatch as PatchContract
+from fastapi.testclient import TestClient
+from httpx2 import Cookies
+from latex_mcp.diff import replace_lines
+from pydantic import SecretStr
+from sqlalchemy import select
+from sqlalchemy.engine import URL
+
+pytestmark = pytest.mark.usefixtures("clean_env")
+
+SECRET = "s" * 40
+UNREACHABLE_MQ = "amqp://citeguard:x@127.0.0.1:1/"
+REPO = Path(__file__).resolve().parents[2]
+SAMPLE_CHAPTER = REPO / "mcp-servers/latex-mcp/tests/fixtures/sample/chapters/related-work.tex"
+FIXTURES = REPO / "frontend/src/test/fixtures"
+REPORT_FIXTURE = FIXTURES / "audit-report.json"
+CHAPTER = "chapters/related-work.tex"
+
+
+def build(database: URL, rabbitmq_url: str, tmp_path: Path) -> TestClient:
+    settings = Settings(
+        database_url=database.render_as_string(hide_password=False),
+        rabbitmq_url=rabbitmq_url,
+        paper_storage_dir=tmp_path / "papers",
+        jwt_secret_key=SecretStr(SECRET),
+    )
+    return TestClient(create_app(settings))
+
+
+@pytest.fixture
+def api(migrated_database: URL, rabbitmq: str, tmp_path: Path) -> Iterator[TestClient]:
+    with build(migrated_database, rabbitmq, tmp_path) as client:
+        yield client
+
+
+def login(api: TestClient, email: str) -> Cookies:
+    api.cookies.clear()
+    response = api.post(
+        "/api/v1/auth/dev/register", json={"email": email, "password": "correct horse"}
+    )
+    assert response.status_code == 201, response.text
+    return Cookies(api.cookies)
+
+
+def new_project(api: TestClient) -> str:
+    response = api.post("/api/v1/projects", json={"title": "Thesis"})
+    assert response.status_code == 201, response.text
+    project_id: str = response.json()["id"]
+    return project_id
+
+
+def start(api: TestClient, project_id: str, **body: Any) -> Any:
+    return api.post(
+        f"/api/v1/projects/{project_id}/audits",
+        json={"file_path": CHAPTER, "bib_path": "references.bib"} | body,
+    )
+
+
+def queued(rabbitmq: str) -> list[aio_pika.abc.AbstractIncomingMessage]:
+    """Takes every message in q.audit.chapter."""
+
+    async def drain() -> list[aio_pika.abc.AbstractIncomingMessage]:
+        connection = await aio_pika.connect(rabbitmq)
+        async with connection:
+            channel = await connection.channel()
+            queue = (await declare_topology(channel)).queues[AUDIT_CHAPTER.name]
+            messages = []
+            while (message := await queue.get(timeout=2, fail=False)) is not None:
+                await message.ack()
+                messages.append(message)
+            return messages
+
+    return asyncio.run(drain())
+
+
+def runs(database: URL) -> list[AuditRun]:
+    async def load() -> list[AuditRun]:
+        engine = create_engine(database)
+        try:
+            async with create_session_factory(engine)() as session:
+                return list((await session.scalars(select(AuditRun))).all())
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(load())
+
+
+# --- creating a run ------------------------------------------------------------------
+
+
+def test_create_queues_a_run_and_publishes_its_command(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+
+    response = start(
+        api,
+        project_id,
+        file_path="./chapters\\related-work.tex",
+        section_heading="  Open Problems ",
+    )
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert response.headers["location"] == f"/api/v1/audits/{body['id']}/report"
+    assert body["project_id"] == project_id
+    assert body["status"] == "QUEUED"
+    assert body["file_path"] == CHAPTER
+    assert body["section_heading"] == "Open Problems"
+    assert body["bib_path"] == "references.bib"
+    assert body["ablation_profile"] == "full"
+    assert uuid.UUID(body["id"]).version == 7
+
+    [row] = runs(migrated_database)
+    assert str(row.id) == body["id"]
+    assert (row.status, row.file_path, row.ablation_profile) == ("QUEUED", CHAPTER, "full")
+
+    [message] = queued(rabbitmq)
+    assert message.message_id == body["id"]
+    command = AuditChapterRequested.model_validate_json(message.body)
+    assert str(command.audit_run_id) == body["id"]
+    assert str(command.project_id) == project_id
+    assert command.file_path == CHAPTER
+    assert command.section_heading == "Open Problems"
+    assert command.bib_path == "references.bib"
+    assert command.ablation_profile is AblationProfile.FULL
+
+
+@pytest.mark.parametrize(
+    ("value", "normal"),
+    [
+        ("chapters/intro.tex", "chapters/intro.tex"),
+        ("./chapters//intro.tex", "chapters/intro.tex"),
+        ("chapters\\intro.md", "chapters/intro.md"),
+        (" Intro.TEX ", "Intro.TEX"),
+    ],
+)
+def test_chapter_paths_are_normalised(value: str, normal: str) -> None:
+    assert project_relative(value, (".tex", ".md")) == normal
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "  ",
+        ".",
+        "/data/projects/x/chapters/intro.tex",
+        "~/thesis/intro.tex",
+        "../intro.tex",
+        "chapters/../../intro.tex",
+        "chapters\\..\\..\\intro.tex",
+        "chapters/intro.pdf",
+        "chapters/intro",
+        ".tex",
+        "chapters/intro\x00.tex",
+    ],
+)
+def test_bad_chapter_paths_are_refused(value: str) -> None:
+    with pytest.raises(ValueError, match="path|file"):
+        project_relative(value, (".tex", ".md"))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"file_path": "../secret.tex"},
+        {"file_path": "chapters/intro.docx"},
+        {"bib_path": "references.txt"},
+        {"bib_path": "/etc/references.bib"},
+        {"ablation_profile": "unsanitized"},
+        {"section_heading": "x" * 301},
+    ],
+)
+def test_bad_requests_are_refused_before_anything_is_kept(
+    api: TestClient, migrated_database: URL, rabbitmq: str, body: dict[str, Any]
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+
+    response = start(api, project_id, **body)
+
+    assert response.status_code == 422, response.text
+    assert runs(migrated_database) == []
+    assert queued(rabbitmq) == []
+
+
+def test_another_users_project_cannot_be_audited(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    login(api, "mallory@example.org")
+
+    response = start(api, project_id)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "project_not_found"
+    assert runs(migrated_database) == []
+    assert queued(rabbitmq) == []
+
+
+def test_starting_needs_a_login(api: TestClient) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    api.cookies.clear()
+
+    assert start(api, project_id).status_code == 401
+
+
+def test_without_rabbitmq_nothing_is_kept_and_the_answer_is_503(
+    migrated_database: URL, tmp_path: Path
+) -> None:
+    with build(migrated_database, UNREACHABLE_MQ, tmp_path) as api:
+        login(api, "alice@example.org")
+        project_id = new_project(api)
+
+        response = start(api, project_id)
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "broker_unavailable"
+    assert runs(migrated_database) == []
+
+
+# --- the report ----------------------------------------------------------------------
+
+DOC_LINDQVIST = "4c" * 32
+DOC_MARSH = "9e" * 32
+DOC_NOVAK = "a1" * 32
+DOC_OKAFOR = "0f" * 32
+
+
+def sentence(first: int, last: int) -> str:
+    lines = SAMPLE_CHAPTER.read_text().splitlines()
+    return " ".join(line.strip() for line in lines[first - 1 : last])
+
+
+def extracted(key: str, first: int, last: int) -> ExtractedClaim:
+    return ExtractedClaim(
+        claim_text=sentence(first, last), cite_key=key, line_start=first, line_end=last
+    )
+
+
+# The claims of the fictional sample chapter (latex-mcp's test fixture), in
+# document order, as the claim extractor would ground them.
+SAMPLE_CLAIMS = [
+    extracted("okafor2019", 6, 6),
+    extracted("lindqvist2021", 8, 8),
+    extracted("okafor2019", 8, 8),
+    extracted("lindqvist2021", 14, 16),
+    extracted("marsh2022", 14, 16),
+    extracted("novak2020", 22, 23),
+    extracted("novak2020", 40, 40),
+    extracted("dubois2023", 44, 44),
+]
+
+
+def evidence(task: ClaimTask, doc: str, page: int, chunk: int) -> EvidenceCitation:
+    return EvidenceCitation(
+        doc_sha256=doc,
+        cite_key=task.cite_key,
+        page_number=page,
+        chunk_id=str(uuid.UUID(f"0193a6f0-0000-7000-8000-{chunk:012d}")),
+    )
+
+
+def result(task: ClaimTask, verdict: dict[str, Any], **fields: Any) -> ClaimResult:
+    return ClaimResult(
+        claim_id=task.claim_id,
+        cite_key=task.cite_key,
+        claim_fingerprint=fields.pop("fingerprint", task.fingerprint()),
+        verdict=ClaimVerificationVerdict(
+            claim_id=str(task.claim_id), cite_key=task.cite_key, **verdict
+        ),
+        **fields,
+    )
+
+
+def diff(line_start: int, line_end: int, replacement: str) -> str:
+    return replace_lines(SAMPLE_CHAPTER.read_text(), CHAPTER, line_start, line_end, replacement)
+
+
+def scripted(task: ClaimTask) -> ClaimResult:
+    """Each claim's outcome, chosen to show every case the report has: a cache
+    hit, an ungrounded verdict, a numeric contradiction with a diff, a graph
+    conflict, and a missing paper with a citation-only patch."""
+    match (task.cite_key, task.claim.line_start):
+        case ("okafor2019", 6):
+            return result(task, {
+                "status": "SUPPORTED",
+                "exact_source_quote": "Citation auditing dates back to the earliest citation "
+                                      "indexes of the 1960s.",
+                "evidence_ref": evidence(task, DOC_OKAFOR, 2, 1),
+                "reasoning": "The paper traces citation auditing to early citation indexes.",
+                "confidence": 0.91,
+            })  # fmt: skip
+        case ("lindqvist2021", 8):
+            return result(task, {
+                "status": "SUPPORTED",
+                "exact_source_quote": "Our verifier compares each claim with the passage of "
+                                      "the cited paper that it paraphrases.",
+                "evidence_ref": evidence(task, DOC_LINDQVIST, 1, 2),
+                "reasoning": "The cited system compares claims with the cited text.",
+                "confidence": 0.88,
+            }, cache_hit=True)  # fmt: skip
+        case ("okafor2019", 8):
+            return result(task, {
+                "status": "PARTIALLY_SUPPORTED",
+                "exact_source_quote": "Later systems compared claims with the cited text.",
+                "evidence_ref": evidence(task, DOC_OKAFOR, 5, 3),
+                "reasoning": "The taxonomy mentions such systems but does not describe them.",
+                "confidence": 0.52,
+            }, ungrounded=True, ungrounded_reason="the quote is not verbatim in the retrieved "
+                                                  "chunks")  # fmt: skip
+        case ("lindqvist2021", 14):
+            return result(task, {
+                "status": "SUPPORTED",
+                "exact_source_quote": "the dense retriever reaches 71.3% recall@10 on the "
+                                      "Scholarly Claims test split",
+                "evidence_ref": evidence(task, DOC_LINDQVIST, 4, 4),
+                "reasoning": "The number and the benchmark match the paper's results table.",
+                "confidence": 0.95,
+            })  # fmt: skip
+        case ("marsh2022", 14):
+            patch = PatchContract(
+                file_path=CHAPTER, line_start=15, line_end=15,
+                unified_diff=diff(15, 15, "\\citep[p.~4]{lindqvist2021}, while lexical "
+                                          "retrieval reaches \\SI{62.4}{\\percent}"),
+                rationale="Marsh et al. report 62.4% for BM25 on the same split, not 64.8%.",
+            )  # fmt: skip
+            return result(task, {
+                "status": "CONTRADICTED",
+                "exact_source_quote": "BM25 reaches a recall@10 of 62.4% on the same split.",
+                "evidence_ref": evidence(task, DOC_MARSH, 6, 5),
+                "numeric_mismatch": "thesis=64.8% vs paper=62.4%",
+                "reasoning": "The paper reports 62.4% for lexical retrieval, the thesis 64.8%.",
+                "confidence": 0.93,
+            }, patch=patch.model_dump(mode="json"))  # fmt: skip
+        case ("novak2020", 22):
+            return result(task, {
+                "status": "SUPPORTED",
+                "exact_source_quote": "Table 3 reports 91.8 where the abstract states 94.2.",
+                "evidence_ref": evidence(task, DOC_NOVAK, 7, 6),
+                "graph_conflict_detected": True,
+                "reasoning": "The paper describes this discrepancy; a later corpus paper "
+                             "reports a different value for the same table.",
+                "confidence": 0.81,
+            })  # fmt: skip
+        case ("novak2020", 40):
+            return result(task, {
+                "status": "SUPPORTED",
+                "exact_source_quote": "Quotes that cross a page break remain an open problem.",
+                "evidence_ref": evidence(task, DOC_NOVAK, 11, 7),
+                "reasoning": "The paper names page breaks as unsolved for quote grounding.",
+                "confidence": 0.86,
+            })  # fmt: skip
+        case ("dubois2023", 44):
+            patch = PatchContract(
+                file_path=None, line_start=44, line_end=44,
+                candidate_citations=[CandidateCitation(
+                    source="openalex", title="A Survey of Citation Verification Systems",
+                    authors=["Ines Varga", "Tomasz Lind"], year=2024,
+                    doi="10.5555/fictional.2024.031", relevance=0.74,
+                )],
+                rationale="dubois2023 is not in the corpus; this survey covers the same question.",
+            )  # fmt: skip
+            return result(task, {
+                "status": "NOT_FOUND",
+                "reasoning": "The cited book has not been uploaded, so there is no evidence.",
+                "confidence": 0.4,
+            }, fingerprint=None, patch=patch.model_dump(mode="json"))  # fmt: skip
+    raise AssertionError(f"no script for {task.cite_key} on line {task.claim.line_start}")
+
+
+class ScriptedExtractor:
+    async def extract(self, request: ExtractionRequest) -> GroundedClaims:
+        batch = ExtractedClaimBatch(file_path=request.file_path, claims=SAMPLE_CLAIMS)
+        return GroundedClaims(batch, [])
+
+
+class ScriptedRunner:
+    async def run(self, task: ClaimTask) -> ClaimResult:
+        return scripted(task)
+
+    async def close(self) -> None:
+        pass
+
+
+class Events:
+    async def publish(self, event: ProgressEvent) -> None:
+        pass
+
+
+def audit(database: URL, command: AuditChapterRequested) -> Outcome:
+    """What the audit worker does with the command, with the agents scripted."""
+
+    async def run() -> Outcome:
+        engine = create_engine(database)
+        try:
+            sessions = create_session_factory(engine)
+            auditor = ChapterAuditor(
+                sessions, ScriptedExtractor(), lambda _: ScriptedRunner(), Events(), concurrency=1
+            )
+            return await auditor.audit(command)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+def finished_run(api: TestClient, database: URL, rabbitmq: str) -> str:
+    project_id = new_project(api)
+    response = start(api, project_id, section_heading="Retrieval for Verification")
+    assert response.status_code == 202, response.text
+    [message] = queued(rabbitmq)
+    assert audit(database, AuditChapterRequested.model_validate_json(message.body)) == (
+        Outcome.COMPLETED
+    )
+    run_id: str = response.json()["id"]
+    return run_id
+
+
+def test_a_finished_run_reports_every_claim_quote_and_patch(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+
+    response = api.get(f"/api/v1/audits/{run_id}/report")
+
+    assert response.status_code == 200, response.text
+    report = AuditReport.model_validate(response.json())
+    assert str(report.run_id) == run_id
+    assert report.status == "COMPLETED"
+    assert report.file_path == CHAPTER
+    assert report.section_heading == "Retrieval for Verification"
+    assert report.ablation_profile is AblationProfile.FULL
+    assert report.started_at is not None and report.completed_at is not None
+    assert report.error is None
+    assert report.summary is not None
+    assert (report.summary.claims_total, report.summary.cache_hits) == (8, 1)
+    assert (report.summary.patches, report.summary.ungrounded) == (2, 1)
+
+    # Every claim, in document order, with its quote and page.
+    assert [(c.cite_key, c.line_start, c.line_end) for c in report.claims] == [
+        (c.cite_key, c.line_start, c.line_end) for c in SAMPLE_CLAIMS
+    ]
+    assert [c.claim_text for c in report.claims] == [c.claim_text for c in SAMPLE_CLAIMS]
+    for claim in report.claims:
+        if claim.status == "NOT_FOUND":
+            assert claim.exact_source_quote is None and claim.evidence_ref is None
+        else:
+            assert claim.exact_source_quote and claim.evidence_ref is not None
+            assert claim.evidence_ref.page_number >= 1
+    by_key = {(c.cite_key, c.line_start): c for c in report.claims}
+    assert by_key["lindqvist2021", 8].cache_hit
+    assert by_key["okafor2019", 8].ungrounded
+    assert by_key["okafor2019", 8].ungrounded_reason
+    assert by_key["novak2020", 22].graph_conflict_detected
+    assert by_key["lindqvist2021", 14].evidence_ref.page_number == 4  # type: ignore[union-attr]
+
+    # Its patches: a diff of the contradicted number, and a citation-only one.
+    contradicted = by_key["marsh2022", 14]
+    assert contradicted.numeric_mismatch == "thesis=64.8% vs paper=62.4%"
+    assert contradicted.patch is not None
+    assert contradicted.patch.file_path == CHAPTER
+    assert (contradicted.patch.line_start, contradicted.patch.line_end) == (15, 15)
+    assert contradicted.patch.unified_diff is not None
+    assert "+\\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{62.4}" in (
+        contradicted.patch.unified_diff
+    )
+    assert contradicted.patch.review_state == "PENDING"
+    missing = by_key["dubois2023", 44]
+    assert missing.patch is not None
+    assert missing.patch.unified_diff is None and missing.patch.file_path is None
+    assert [c.doi for c in missing.patch.candidate_citations] == ["10.5555/fictional.2024.031"]
+    assert sum(c.patch is not None for c in report.claims) == 2
+
+    check_recorded_fixture(response.json())
+
+
+def test_a_queued_run_reports_what_it_will_audit(api: TestClient, rabbitmq: str) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    run_id = start(api, project_id).json()["id"]
+
+    report = AuditReport.model_validate(api.get(f"/api/v1/audits/{run_id}/report").json())
+
+    assert report.status == "QUEUED"
+    assert report.file_path == CHAPTER
+    assert report.claims == [] and report.summary is None and report.error is None
+    assert report.started_at is None and report.trace_id is None
+
+
+def test_a_failed_run_reports_its_error(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    run_id = start(api, project_id).json()["id"]
+
+    async def fail() -> None:
+        engine = create_engine(migrated_database)
+        try:
+            async with create_session_factory(engine)() as session, session.begin():
+                runs = AuditRunRepository(session)
+                await runs.mark_failed(uuid.UUID(run_id), "ToolInputError: no such file", {})
+        finally:
+            await engine.dispose()
+
+    asyncio.run(fail())
+    report = AuditReport.model_validate(api.get(f"/api/v1/audits/{run_id}/report").json())
+
+    assert report.status == "FAILED"
+    assert report.error == "ToolInputError: no such file"
+    assert report.summary is None and report.completed_at is not None
+
+
+def test_another_users_run_looks_like_a_missing_one(api: TestClient, rabbitmq: str) -> None:
+    login(api, "alice@example.org")
+    run_id = start(api, new_project(api)).json()["id"]
+    login(api, "mallory@example.org")
+
+    foreign = api.get(f"/api/v1/audits/{run_id}/report")
+    missing = api.get(f"/api/v1/audits/{uuid.uuid4()}/report")
+
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json()["code"] == missing.json()["code"] == "audit_not_found"
+    assert foreign.json()["detail"] == missing.json()["detail"]
+
+
+def test_the_report_needs_a_login(api: TestClient, rabbitmq: str) -> None:
+    login(api, "alice@example.org")
+    run_id = start(api, new_project(api)).json()["id"]
+    api.cookies.clear()
+
+    assert api.get(f"/api/v1/audits/{run_id}/report").status_code == 401
+
+
+# --- the recorded fixture --------------------------------------------------------------
+
+UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TIMES = {
+    "created_at": "2026-11-30T09:14:02.381000Z",
+    "started_at": "2026-11-30T09:14:02.904000Z",
+    "completed_at": "2026-11-30T09:15:47.120000Z",
+}
+
+
+def recorded(report: dict[str, Any]) -> dict[str, Any]:
+    """The report with stable IDs and times: each UUID is replaced, in order of
+    first appearance, by a fixed UUID v7, so references between fields hold."""
+    fixed = report | {k: TIMES[k] for k in TIMES if report.get(k)}
+    fixed["summary"] = fixed["summary"] | {"seconds": 104.2}
+    names: dict[str, str] = {}
+
+    def rename(match: re.Match[str]) -> str:
+        value = match.group(0)
+        if value.startswith("0193a6f0-"):  # the scripted chunk IDs are stable already
+            return value
+        return names.setdefault(value, f"0193a6f1-{len(names) + 1:04x}-7000-8000-000000000000")
+
+    return json.loads(UUID_PATTERN.sub(rename, json.dumps(fixed)))  # type: ignore[no-any-return]
+
+
+def check_recorded_fixture(report: dict[str, Any]) -> None:
+    text = json.dumps(recorded(report), indent=2, ensure_ascii=False) + "\n"
+    if os.environ.get("UPDATE_GOLDEN"):
+        REPORT_FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+        REPORT_FIXTURE.write_text(text)
+    assert REPORT_FIXTURE.read_text() == text, "run with UPDATE_GOLDEN=1 to record it again"
+
+
+def test_the_recorded_fixture_is_a_valid_report() -> None:
+    report = AuditReport.model_validate_json(REPORT_FIXTURE.read_text())
+    assert report.status == "COMPLETED" and len(report.claims) == len(SAMPLE_CLAIMS)
+
+
+def test_the_fixture_chapter_is_the_sample_chapter() -> None:
+    """The frontend renders the report over its own copy of the chapter."""
+    assert (FIXTURES / "related-work.tex").read_text() == SAMPLE_CHAPTER.read_text()
