@@ -12,7 +12,7 @@ arXiv asks automated clients for no more than one request every three seconds.
 import csv
 import hashlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,9 +52,17 @@ def write_hashes(directory: Path, hashes: dict[str, str]) -> None:
         writer.writerows(rows)
 
 
+def arxiv_client() -> httpx.Client:
+    return httpx.Client(
+        timeout=httpx.Timeout(60.0, connect=10.0),
+        follow_redirects=True,
+        headers={"User-Agent": f"CiteGuard-benchmark/{__version__}"},
+    )
+
+
 def fetch(
     directory: Path,
-    papers: list[PaperRecord],
+    papers: Sequence[PaperRecord],
     client: httpx.Client | None = None,
     record_hashes: bool = False,
     sleep: Callable[[float], None] = time.sleep,
@@ -63,11 +71,7 @@ def fetch(
     target = directory / PDF_DIR
     target.mkdir(exist_ok=True)
     own_client = client is None
-    client = client or httpx.Client(
-        timeout=httpx.Timeout(60.0, connect=10.0),
-        follow_redirects=True,
-        headers={"User-Agent": f"CiteGuard-benchmark/{__version__}"},
-    )
+    client = client or arxiv_client()
     hashes: dict[str, str] = {}
     first = True
     try:

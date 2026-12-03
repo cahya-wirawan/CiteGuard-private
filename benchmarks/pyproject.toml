@@ -8,6 +8,8 @@ dependencies = [
     # process (citeguard_bench.injection); the backend is a workspace member.
     "citeguard-backend",
     "citeguard-contracts",
+    # The development set reads the arXiv source's .bib with latex-mcp's parser.
+    "latex-mcp",
     "httpx>=0.29.0",
     # The injection suite: the visibility check reads PDFs with pdfplumber (MIT),
     # and reportlab (BSD) draws the suite's PDFs.
@@ -36,3 +38,4 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "../VERSION" }]
 [tool.uv.sources]
 citeguard-backend = { workspace = true }
 citeguard-contracts = { workspace = true }
+latex-mcp = { workspace = true }

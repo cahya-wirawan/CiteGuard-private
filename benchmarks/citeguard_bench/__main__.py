@@ -4,7 +4,9 @@ uv run python -m citeguard_bench injection build | check
 uv run python -m citeguard_bench injection defences [--parser lines|docling] [--write]
 uv run python -m citeguard_bench injection run --profile full --profile unsanitized
     [--repeat 3] [--no-clean] [--attack H1 ...] [--projects-root DIR] [--out FILE]
-uv run python -m citeguard_bench injection score FILE [FILE ...]"""
+uv run python -m citeguard_bench injection score FILE [FILE ...]
+uv run python -m citeguard_bench dev chapter [--record-hash] | seed | map-bib | check
+uv run python -m citeguard_bench dev fetch [--record-hashes]"""
 
 import argparse
 import asyncio
@@ -13,11 +15,12 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from citeguard_bench.dataset import Report, validate
+from citeguard_bench.dataset import Report, read_papers, validate
 from citeguard_bench.fetch import fetch
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 RESULTS = Path(__file__).resolve().parents[1] / "results"
+DEV = Path(__file__).resolve().parents[1] / "dev"
 
 
 def print_report(report: Report) -> None:
@@ -70,10 +73,28 @@ def main(argv: list[str] | None = None) -> int:
     live.add_argument("--out", type=Path, help="results file (default benchmarks/results/…)")
     scorer = steps.add_parser("score", help="score result files together")
     scorer.add_argument("files", nargs="+", type=Path)
+    dev = commands.add_parser("dev", help="the development set from an arXiv source (P-06)")
+    dev.add_argument("--dir", type=Path, default=DEV, help="the development set's directory")
+    dev_steps = dev.add_subparsers(dest="step", required=True)
+    chapter = dev_steps.add_parser(
+        "chapter", help="download the arXiv source, write the chapter and its .bib to build/"
+    )
+    chapter.add_argument(
+        "--record-hash", action="store_true", help="write the e-print's sha256 into source.toml"
+    )
+    dev_steps.add_parser("seed", help="apply seeded_errors.jsonl to the chapter")
+    dev_steps.add_parser(
+        "map-bib", help="find the cited papers on arXiv; write bib_map.csv and papers.csv"
+    )
+    dev_fetch = dev_steps.add_parser("fetch", help="download the cited papers' PDFs")
+    dev_fetch.add_argument("--record-hashes", action="store_true")
+    dev_steps.add_parser("check", help="check the development set's files")
     args = parser.parse_args(argv)
 
     if args.command == "injection":
         return injection_main(args)
+    if args.command == "dev":
+        return dev_main(args)
 
     if args.command == "validate":
         report = validate(args.data, final=args.final)
@@ -93,6 +114,82 @@ def main(argv: list[str] | None = None) -> int:
     for line in result.errors:
         print(f"  {line}", file=sys.stderr)
     return 1 if result.errors else 0
+
+
+def dev_main(args: argparse.Namespace) -> int:
+    from citeguard_bench.dev.records import DevError
+
+    try:
+        return dev_step(args)
+    except DevError as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def dev_step(args: argparse.Namespace) -> int:
+    from citeguard_bench.dev.records import (
+        DevError,
+        DevPaperRecord,
+        load_seeded_errors,
+        load_source,
+    )
+
+    directory: Path = args.dir
+    if args.step == "check":
+        from citeguard_bench.dev.check import check
+
+        report = check(directory, args.data)
+        print_report(report)
+        return 0 if report.ok else 1
+    if args.step == "fetch":
+        report = Report()
+        papers = read_papers(directory, report, DevPaperRecord)
+        if report.errors:
+            print("\n".join(report.errors), file=sys.stderr)
+            return 1
+        result = fetch(directory, papers, record_hashes=args.record_hashes)
+        print(
+            f"{len(result.downloaded)} downloaded, {len(result.present)} already present, "
+            f"{len(result.recorded)} hashes recorded in papers.csv"
+        )
+        for line in result.errors:
+            print(f"  {line}", file=sys.stderr)
+        return 1 if result.errors else 0
+    if args.step == "map-bib":
+        from citeguard_bench.dev.bibmap import map_bib
+
+        mapped = map_bib(directory, args.data)
+        for row in mapped.rows:
+            found = row.preprint.arxiv_id if row.preprint else "-"
+            print(f"  {row.bib_key}: {row.status} {found} {row.licence or ''}".rstrip())
+        print(f"{len(mapped.added)} added to papers.csv; review bib_map.csv before committing")
+        for line in mapped.errors:
+            print(f"  {line}", file=sys.stderr)
+        return 1 if mapped.errors else 0
+    if args.step == "seed":
+        from citeguard_bench.dev.chapter import seed
+
+        placed = seed(directory, load_seeded_errors(directory))
+        for seeded in placed:
+            print(f"  {seeded.error_id} line {seeded.line}: {seeded.failure_mode}")
+        print(f"{len(placed)} seeded errors in build/chapter_seeded.tex")
+        return 0
+
+    from citeguard_bench.dev.chapter import build_chapter
+    from citeguard_bench.dev.source import prepare_source
+
+    source = load_source(directory)
+    if source is None:
+        raise DevError("source.toml names no arXiv paper yet (decision P-06)")
+    root = prepare_source(directory, source, record_hash=args.record_hash)
+    built = build_chapter(directory, source, root)
+    print(
+        f"{built.lines} lines, {built.citations} citations of {len(built.cited_keys)} keys "
+        f"in build/chapter_clean.tex"
+    )
+    if built.missing_keys:
+        print(f"  not in the source's .bib: {', '.join(built.missing_keys)}", file=sys.stderr)
+    return 0
 
 
 def injection_main(args: argparse.Namespace) -> int:
