@@ -236,13 +236,13 @@ The scaffold exists: the Python workspace, the Python packages and the frontend 
 Prerequisites: Python 3.12, [`uv`](https://docs.astral.sh/uv/), Node 22 or later with `corepack`, and Docker with Compose.
 
 ```bash
-uv sync --all-packages      # install all Python projects and tools into .venv
+uv sync --all-packages --extra graph  # install all Python projects and tools into .venv
 uv run pytest               # run the Python tests
 uv run ruff check           # lint
 uv run ruff format          # format
 uv run mypy                 # type-check
 
-docker compose up -d --wait postgres                # the migrations and their tests need PostgreSQL
+docker compose up -d --wait                         # the database, messaging and graph tests need the data services
 uv run alembic -c backend/alembic.ini upgrade head  # create or update the database schema
 
 cd frontend
@@ -252,7 +252,7 @@ corepack pnpm typecheck     # type-check
 corepack pnpm dev           # development server on http://localhost:5173
 ```
 
-The PDF parser Docling (with a CPU build of PyTorch, about 1.8 GB installed) is in the backend's `ingest` extra, which `uv sync --all-packages` leaves out. To work on ingestion, install it with `uv sync --all-packages --extra ingest`; the Docling tests then run too, and `uv run python -m app.ingest.check paper.pdf` shows how a PDF is parsed, cleaned of hidden text and chunked. A later plain `uv sync --all-packages` removes the extra again.
+The PDF parser Docling (with a CPU build of PyTorch, about 1.8 GB installed) is in the backend's `ingest` extra, which `uv sync --all-packages` leaves out. LightRAG and the Neo4j driver are in the smaller `graph` extra, which CI installs and which the knowledge-graph tests need (without it they are left out). To work on ingestion, install both with `uv sync --all-packages --extra ingest`; the Docling tests then run too, and `uv run python -m app.ingest.check paper.pdf` shows how a PDF is parsed, cleaned of hidden text and chunked. A later sync without `--extra ingest` removes it again.
 
 `corepack` runs the pnpm version pinned in `frontend/package.json`. After `corepack enable pnpm`, plain `pnpm` works too. More detail is in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup).
 
@@ -304,6 +304,8 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty). `uv run python -m app.tracing_check` sends one test span |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
 | `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_DATABASE`, `NEO4J_URI`, `NEO4J_USERNAME` | LightRAG's and the knowledge graph's connections in the ingest worker and `corpus-rag-mcp`, where `POSTGRES_PASSWORD` is the `citeguard_lightrag` role's (set by Compose; a host-run worker defaults to the development services on `127.0.0.1`; `POSTGRES_PASSWORD` and `NEO4J_PASSWORD` are required when `ENVIRONMENT=production`) |
+| `LIGHTRAG_WORKING_DIR` | LightRAG's state directory in the ingest worker (optional; default `/tmp/citeguard-lightrag`; need not persist) |
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
 The compose file in the TDD ships development defaults for most of these. Replace every one of them before any non-local deployment.

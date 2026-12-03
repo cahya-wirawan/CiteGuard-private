@@ -7,12 +7,16 @@ LiteLLM server, or with development connection strings in production.
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.db.session import DEFAULT_DATABASE_URL
 from app.ingest.visibility import VisibilityRules
 from app.settings import DEFAULT_RABBITMQ_URL, OptionalSecret, OptionalStr
+
+# The development values of docker-compose.yml, as seen from the host.
+DEV_LIGHTRAG_DB_PASSWORD = "citeguard_lightrag_dev"
+DEV_NEO4J_PASSWORD = "citeguard_neo4j_dev"
 
 
 class IngestSettings(BaseSettings):
@@ -28,6 +32,23 @@ class IngestSettings(BaseSettings):
     litellm_api_key: OptionalSecret = None
     # The default is the documented one (ADR 0001); the value comes from MODEL_EMBEDDING.
     model_embedding: str = "baai/bge-m3"
+    # LightRAG's entity extraction and the result extraction (ADR 0001, fast tier).
+    model_fast: str = "openai/gpt-6-luna"
+
+    # LightRAG's PostgreSQL connection (TDD §5.1): the citeguard_lightrag role,
+    # whose search path is the `lightrag` schema. LightRAG reads these names
+    # from the environment itself; lightrag_environment() passes them on.
+    postgres_host: str = "127.0.0.1"
+    postgres_port: int = 15432
+    postgres_user: str = "citeguard_lightrag"
+    postgres_password: SecretStr = SecretStr(DEV_LIGHTRAG_DB_PASSWORD)
+    postgres_database: str = "citeguard"
+    # Neo4j, for LightRAG's graph and the typed graph of §5.2.
+    neo4j_uri: str = "bolt://127.0.0.1:7687"
+    neo4j_username: str = "neo4j"
+    neo4j_password: SecretStr = SecretStr(DEV_NEO4J_PASSWORD)
+    # LightRAG keeps a small state file here; it need not persist.
+    lightrag_working_dir: Path = Path("/tmp/citeguard-lightrag")
 
     # The visibility check (ADR 0003). Turning it off is part of the
     # `unsanitized` ablation profile; it applies when a paper is ingested, so
@@ -45,9 +66,30 @@ class IngestSettings(BaseSettings):
             problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
         if self.environment == "production" and self.rabbitmq_url == DEFAULT_RABBITMQ_URL:
             problems.append("ENVIRONMENT=production needs RABBITMQ_URL set explicitly")
+        if self.environment == "production" and (
+            self.postgres_password.get_secret_value() == DEV_LIGHTRAG_DB_PASSWORD
+        ):
+            problems.append("ENVIRONMENT=production needs POSTGRES_PASSWORD (LightRAG's role)")
+        if self.environment == "production" and (
+            self.neo4j_password.get_secret_value() == DEV_NEO4J_PASSWORD
+        ):
+            problems.append("ENVIRONMENT=production needs NEO4J_PASSWORD set explicitly")
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    def lightrag_environment(self) -> dict[str, str]:
+        """The variables LightRAG reads its connections from."""
+        return {
+            "POSTGRES_HOST": self.postgres_host,
+            "POSTGRES_PORT": str(self.postgres_port),
+            "POSTGRES_USER": self.postgres_user,
+            "POSTGRES_PASSWORD": self.postgres_password.get_secret_value(),
+            "POSTGRES_DATABASE": self.postgres_database,
+            "NEO4J_URI": self.neo4j_uri,
+            "NEO4J_USERNAME": self.neo4j_username,
+            "NEO4J_PASSWORD": self.neo4j_password.get_secret_value(),
+        }
 
     @property
     def visibility_rules(self) -> VisibilityRules:

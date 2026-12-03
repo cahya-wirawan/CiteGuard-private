@@ -1,7 +1,8 @@
 # Built with the repository root as the context (TDD §11.2):
 #   docker build -f backend/Dockerfile .
 # The API and the audit worker share this image with different commands. The
-# ingest worker's variant adds the `ingest` extra and Docling's model files:
+# ingest worker's variant adds the `ingest` extra, Docling's model files and
+# tiktoken's encoding:
 #   docker build -f backend/Dockerfile --build-arg UV_EXTRAS="--extra ingest" .
 FROM python:3.12-slim AS builder
 # Same path as the runtime stage: a virtualenv is not relocatable, its
@@ -19,7 +20,8 @@ COPY mcp-servers/latex-mcp/pyproject.toml mcp-servers/latex-mcp/
 COPY mcp-servers/corpus-rag-mcp/pyproject.toml mcp-servers/corpus-rag-mcp/
 COPY mcp-servers/academic-search-mcp/pyproject.toml mcp-servers/academic-search-mcp/
 # Empty for the API and the audit worker. The ingest worker is built with
-# UV_EXTRAS="--extra ingest", which adds Docling and pdfplumber (ADR 0003).
+# UV_EXTRAS="--extra ingest", which adds Docling and pdfplumber (ADR 0003) and,
+# through the `graph` extra, LightRAG and the Neo4j driver.
 ARG UV_EXTRAS=""
 # Step 1, cached until a manifest or the lock changes: third-party packages only.
 RUN uv sync --frozen --no-dev --no-install-workspace --package citeguard-backend ${UV_EXTRAS}
@@ -33,6 +35,12 @@ RUN uv sync --frozen --no-dev --no-editable --package citeguard-backend ${UV_EXT
 RUN mkdir -p /app/docling-models && if [ -x /app/.venv/bin/docling-tools ]; then \
         /app/.venv/bin/docling-tools models download layout tableformer \
             --output-dir /app/docling-models; \
+    fi
+# The tiktoken encoding LightRAG counts tokens with (o200k, via gpt-4o-mini),
+# baked in for the same reason. Empty in the API image.
+RUN mkdir -p /app/tiktoken-cache && if [ -x /app/.venv/bin/lightrag-download-cache ]; then \
+        /app/.venv/bin/lightrag-download-cache --cache-dir /app/tiktoken-cache \
+            --models gpt-4o-mini; \
     fi
 
 FROM python:3.12-slim AS runtime
@@ -52,11 +60,14 @@ RUN mkdir -p /data/papers && chown app:app /data/papers
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/docling-models /app/docling-models
+COPY --from=builder /app/tiktoken-cache /app/tiktoken-cache
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 # Docling reads its models from here and Hugging Face is never contacted.
 ENV DOCLING_ARTIFACTS_PATH=/app/docling-models HF_HUB_OFFLINE=1
+# LightRAG's tokenizer reads its encoding from here (ingest image).
+ENV TIKTOKEN_CACHE_DIR=/app/tiktoken-cache
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

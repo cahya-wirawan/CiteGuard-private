@@ -56,6 +56,20 @@ jobs:
           --health-interval 5s
           --health-timeout 10s
           --health-retries 24
+      # The knowledge-graph tests need Neo4j (LightRAG's graph and the typed
+      # graph). Without APOC: only LightRAG's whole-graph export uses it, and the
+      # plugin download at start-up would make CI depend on another server.
+      neo4j:
+        image: neo4j:5.26-community
+        env:
+          NEO4J_AUTH: neo4j/citeguard_neo4j_dev
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p citeguard_neo4j_dev 'RETURN 1'"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v7
       # setup-uv has no moving v10 tag, only exact releases, so pin the release.
@@ -63,8 +77,9 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        # --locked fails if uv.lock does not match the manifests.
-        run: uv sync --all-packages --locked
+        # --locked fails if uv.lock does not match the manifests. The graph extra
+        # (LightRAG, the Neo4j driver) is installed; the ingest extra (Docling) is not.
+        run: uv sync --all-packages --locked --extra graph
       - name: Lint
         run: uv run ruff check --output-format=github
       - name: Format

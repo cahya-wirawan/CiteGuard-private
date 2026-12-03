@@ -69,6 +69,12 @@ ignore_missing_imports = true
 module = ["docling", "docling.*", "docling_core", "docling_core.*"]
 ignore_missing_imports = true
 
+# LightRAG ships no type information. Both it and the Neo4j driver are in the
+# backend's `graph` extra; CI installs it, and mypy then checks against neo4j's types.
+[[tool.mypy.overrides]]
+module = ["lightrag", "lightrag.*", "neo4j", "neo4j.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "backend/tests", "benchmarks/tests", "contracts/tests", "mcp-servers"]
 # Several packages have a tests/ directory; importlib mode keeps test modules
