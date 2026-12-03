@@ -3,13 +3,16 @@
     1. wait briefly for the papers row (the upload publishes before it commits);
     2. read the PDF from the paper storage and check its SHA-256;
     3. parse it (Docling), find hidden words (pdfplumber) and remove them;
-    4. chunk, embed, and in one transaction replace the paper's chunks and set
-       `ingest_status = 'INDEXED'`.
+    4. chunk, embed, and in one transaction replace the paper's chunks;
+    5. build the paper's knowledge graph (LightRAG and the typed Neo4j nodes,
+       `app.graph.indexer`), then set `ingest_status = 'INDEXED'`.
+
+Without a graph indexer (tests of the earlier steps) step 5 only sets the status.
 
 Errors fall in two groups. `PermanentIngestError` (wrong hash, missing file, a PDF
 Docling cannot convert, no text) will not go away on a retry: the worker marks the
 paper `FAILED` and dead-letters the message at once. Anything else (database,
-LiteLLM) is retried by redelivery; the worker marks the paper `FAILED` only on the
+LiteLLM, Neo4j) is retried by redelivery; the worker marks the paper `FAILED` only on the
 last delivery.
 """
 
@@ -18,10 +21,11 @@ import hashlib
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any, Protocol
 
 from citeguard_contracts import IngestPaperRequested
 from sqlalchemy import delete
@@ -46,6 +50,10 @@ class PermanentIngestError(Exception):
     """The paper cannot be ingested, however often the message is retried."""
 
 
+class GraphIndexer(Protocol):
+    async def index(self, paper: Paper, chunks: Sequence[PaperChunk]) -> Any: ...
+
+
 class Outcome(StrEnum):
     INDEXED = "indexed"
     ALREADY_INDEXED = "already_indexed"
@@ -59,6 +67,7 @@ class IngestResult:
     pages: int = 0
     hidden: FilterReport | None = None
     seconds: dict[str, float] | None = None
+    graph: Any = None
 
 
 def sha256_file(path: Path) -> str:
@@ -79,6 +88,7 @@ class IngestService:
         rules: VisibilityRules | None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         row_wait_seconds: float = ROW_WAIT_SECONDS,
+        graph: GraphIndexer | None = None,
     ) -> None:
         self.sessions = sessions
         self.storage_dir = storage_dir
@@ -88,6 +98,7 @@ class IngestService:
         self.rules = rules
         self._sleep = sleep
         self._row_wait_seconds = row_wait_seconds
+        self.graph = graph
         # Docling is CPU-bound and its converter is not documented as thread-safe:
         # one paper is parsed at a time, while others wait for LiteLLM or the database.
         self._parse_lock = asyncio.Lock()
@@ -142,21 +153,36 @@ class IngestService:
         vectors = await self.embedder.embed([chunk.text for chunk in chunks])
         seconds["embed"] = time.perf_counter() - started
 
+        rows = [
+            PaperChunk(
+                paper_id=paper.id,
+                page_number=chunk.page,
+                chunk_index=chunk.index,
+                content=chunk.text,
+                embedding=vector,
+            )
+            for chunk, vector in zip(chunks, vectors, strict=True)
+        ]
         async with self.sessions() as session, session.begin():
             await session.execute(delete(PaperChunk).where(PaperChunk.paper_id == paper.id))
-            session.add_all(
-                PaperChunk(
-                    paper_id=paper.id,
-                    page_number=chunk.page,
-                    chunk_index=chunk.index,
-                    content=chunk.text,
-                    embedding=vector,
-                )
-                for chunk, vector in zip(chunks, vectors, strict=True)
-            )
+            session.add_all(rows)
+
+        # The paper stays PENDING until its graph exists: a failure here is
+        # retried by redelivery, which replaces the chunks and redoes the graph.
+        graph: Any = None
+        if self.graph is not None:
+            started = time.perf_counter()
+            graph = await self.graph.index(paper, rows)
+            seconds["graph"] = time.perf_counter() - started
+        async with self.sessions() as session, session.begin():
             await PaperRepository(session).set_ingest_status(paper.id, "INDEXED")
         return IngestResult(
-            Outcome.INDEXED, chunks=len(chunks), pages=parsed.pages, hidden=report, seconds=seconds
+            Outcome.INDEXED,
+            chunks=len(chunks),
+            pages=parsed.pages,
+            hidden=report,
+            seconds=seconds,
+            graph=graph,
         )
 
     async def mark_failed(self, paper_id: uuid.UUID) -> None:

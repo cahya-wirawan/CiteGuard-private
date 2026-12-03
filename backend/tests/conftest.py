@@ -1,19 +1,26 @@
-"""Fixtures for tests that need a real PostgreSQL 18 with pgvector, or RabbitMQ.
+"""Fixtures for tests that need a real PostgreSQL 18 with pgvector, RabbitMQ or Neo4j.
 
 Each test gets an empty, throwaway database on the server that DATABASE_URL
 points to (default: the development database of docker-compose.yml, started
 with `docker compose up -d --wait postgres`), and an empty, throwaway RabbitMQ
 virtual host on the broker that RABBITMQ_URL points to (default: the
 development broker, whose management API is on RABBITMQ_MGMT_HOST_PORT, 15672).
+Neo4j Community has a single database, so a test that writes to it gets the
+`neo4j` fixture and registers each workspace it uses; the fixture deletes those
+workspaces' nodes and LightRAG's indexes afterwards (server: NEO4J_URI, default
+the development Neo4j on bolt://127.0.0.1:7687).
 Without a reachable server the tests are skipped locally and fail in CI.
 """
 
 import asyncio
 import contextlib
+import importlib.util
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import asyncpg
@@ -27,6 +34,13 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 BACKEND = Path(__file__).resolve().parents[1]
+
+# The knowledge-graph tests need the backend's `graph` extra (`uv sync
+# --all-packages --extra graph`, as CI installs). Without it they are left out
+# locally; in CI a missing extra fails the run instead.
+collect_ignore = (
+    [] if importlib.util.find_spec("lightrag") or os.environ.get("CI") else ["test_graph.py"]
+)
 
 
 def _execute(url: URL, sql: str) -> None:
@@ -121,6 +135,64 @@ def rabbitmq() -> Iterator[str]:
             yield urlunsplit(server._replace(path=f"/{vhost}"))
         finally:
             http.delete(f"/vhosts/{vhost}")
+
+
+DEV_NEO4J_URI = "bolt://127.0.0.1:7687"
+DEV_NEO4J_PASSWORD = "citeguard_neo4j_dev"
+
+
+@dataclass
+class Neo4jServer:
+    uri: str
+    username: str
+    password: str
+    driver: Any
+    workspaces: list[str] = field(default_factory=list)
+
+    def workspace(self) -> str:
+        """A fresh workspace name in the projects' format, removed after the test."""
+        name = f"p{uuid.uuid4().hex}"
+        self.workspaces.append(name)
+        return name
+
+
+@pytest.fixture
+async def neo4j() -> AsyncIterator[Neo4jServer]:
+    """The Neo4j server; the registered workspaces are deleted after the test."""
+    from neo4j import AsyncGraphDatabase
+    from neo4j.exceptions import Neo4jError, ServiceUnavailable
+
+    uri = os.environ.get("NEO4J_URI") or DEV_NEO4J_URI
+    username = os.environ.get("NEO4J_USERNAME") or "neo4j"
+    password = os.environ.get("NEO4J_PASSWORD") or DEV_NEO4J_PASSWORD
+    driver = AsyncGraphDatabase.driver(uri, auth=(username, password))
+    try:
+        await asyncio.wait_for(driver.verify_connectivity(), timeout=10)
+    except (OSError, ServiceUnavailable, Neo4jError, TimeoutError) as error:
+        await driver.close()
+        if os.environ.get("CI"):
+            raise
+        pytest.skip(f"Neo4j is not reachable at {uri} ({error})")
+    server = Neo4jServer(uri, username, password, driver)
+    try:
+        yield server
+    finally:
+        if server.workspaces:
+            await driver.execute_query(
+                "MATCH (n) WHERE n.workspace IN $names DETACH DELETE n", names=server.workspaces
+            )
+            for name in server.workspaces:
+                # LightRAG labels its entities with the workspace name.
+                await driver.execute_query(f"MATCH (n:`{name}`) DETACH DELETE n")
+            records, _, _ = await driver.execute_query(
+                "SHOW INDEXES YIELD name, labelsOrTypes "
+                "WHERE any(label IN coalesce(labelsOrTypes, []) WHERE label IN $names) "
+                "RETURN name",
+                names=server.workspaces,
+            )
+            for record in records:
+                await driver.execute_query(f"DROP INDEX `{record['name']}` IF EXISTS")
+        await driver.close()
 
 
 # Variables the API settings read. DATABASE_URL and RABBITMQ_URL are not

@@ -13,6 +13,7 @@ Consumes `q.ingest.paper` with prefetch 4 and runs `IngestService` per message:
 import asyncio
 import contextlib
 import logging
+import os
 import signal
 from typing import Any
 
@@ -26,6 +27,7 @@ from app.embeddings import LiteLlmEmbedder
 from app.ingest.parsing import PdfParser
 from app.ingest.service import IngestService, Outcome, PermanentIngestError
 from app.ingest.settings import IngestSettings
+from app.llm import LiteLlmChat
 from app.messaging.topology import DELIVERY_LIMIT, INGEST_PAPER, declare_topology
 
 logger = logging.getLogger("app.workers.ingest_worker")
@@ -70,7 +72,12 @@ async def handle(service: IngestService, message: AbstractIncomingMessage) -> No
     elif result.outcome is Outcome.INDEXED:
         timings = ", ".join(f"{k} {v:.1f}s" for k, v in (result.seconds or {}).items())
         logger.info(
-            "%s indexed: %d pages, %d chunks (%s)", paper, result.pages, result.chunks, timings
+            "%s indexed: %d pages, %d chunks, graph %s (%s)",
+            paper,
+            result.pages,
+            result.chunks,
+            result.graph,
+            timings,
         )
     await message.ack()
 
@@ -93,20 +100,43 @@ def docling_parser() -> PdfParser:
 
 
 async def run(settings: IngestSettings, stop: asyncio.Event) -> None:
+    # Imported here: the graph extra is only in the ingest image.
+    from neo4j import AsyncGraphDatabase
+
+    from app.graph.indexer import KnowledgeGraphIndexer
+    from app.graph.lightrag_index import LightRagIndex
+    from app.graph.metrics import PROMPT_SHA256, MetricExtractor
+    from app.graph.store import GraphStore
+
+    # LightRAG reads its connections from the environment (TDD §5.1).
+    os.environ.update(settings.lightrag_environment())
     engine = create_engine(settings.database_url)
+    sessions = create_session_factory(engine)
     assert settings.litellm_base_url and settings.litellm_api_key  # checked by the settings
-    embedder = LiteLlmEmbedder(
-        settings.litellm_base_url,
-        settings.litellm_api_key.get_secret_value(),
-        settings.model_embedding,
+    api_key = settings.litellm_api_key.get_secret_value()
+    embedder = LiteLlmEmbedder(settings.litellm_base_url, api_key, settings.model_embedding)
+    chat = LiteLlmChat(settings.litellm_base_url, api_key, settings.model_fast)
+    driver = AsyncGraphDatabase.driver(
+        settings.neo4j_uri,
+        auth=(settings.neo4j_username, settings.neo4j_password.get_secret_value()),
     )
+    store = GraphStore(driver)
+    await store.ensure_schema()
+    lightrag = LightRagIndex(
+        chat=chat,
+        embedder=embedder,
+        embedding_model=settings.model_embedding,
+        working_dir=settings.lightrag_working_dir,
+    )
+    logger.info("result extraction prompt sha256 %s", PROMPT_SHA256[:12])
     logger.info("loading Docling")
     service = IngestService(
-        create_session_factory(engine),
+        sessions,
         settings.paper_storage_dir,
         await asyncio.to_thread(docling_parser),
         embedder,
         settings.visibility_rules if settings.hidden_text_filter else None,
+        graph=KnowledgeGraphIndexer(sessions, lightrag, MetricExtractor(chat), store),
     )
     if not settings.hidden_text_filter:
         logger.warning("HIDDEN_TEXT_FILTER is off: hidden PDF text will be indexed")
@@ -127,6 +157,9 @@ async def run(settings: IngestSettings, stop: asyncio.Event) -> None:
         logger.info("stopped")
     finally:
         await connection.close()
+        await lightrag.close()
+        await driver.close()
+        await chat.close()
         await embedder.close()
         await engine.dispose()
 

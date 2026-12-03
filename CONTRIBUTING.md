@@ -89,7 +89,7 @@ Some changes affect everyone. Announce them in the group channel and get agreeme
 
 | Job | What it runs |
 | :--- | :--- |
-| **Python** | `uv sync --all-packages --locked`, `ruff check`, `ruff format --check`, `mypy` (strict), `pytest -m "not live"` |
+| **Python** | `uv sync --all-packages --locked --extra graph`, `ruff check`, `ruff format --check`, `mypy` (strict), `pytest -m "not live"` |
 | **Frontend** | `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build` |
 | **Changelog** | Pull requests only: fails unless `CHANGELOG.md` changed or the `skip-changelog` label is set |
 
@@ -115,7 +115,7 @@ The Python projects (`backend/` and the three MCP servers) form one uv workspace
 
 | Purpose | Command |
 | :--- | :--- |
-| Install all Python projects and tools | `uv sync --all-packages` |
+| Install all Python projects and tools | `uv sync --all-packages --extra graph` |
 | Run all Python tests | `uv run pytest` |
 | Run one test | `uv run pytest path/to/test_file.py::test_name` |
 | Run the tests of one project | `uv run pytest backend` |
