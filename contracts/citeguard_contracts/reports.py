@@ -29,7 +29,8 @@ class _Report(BaseModel):
 
 class ReportPatch(_Report):
     """A suggested revision of the claim's lines (`revision_patches`). The author
-    applies it; CiteGuard never writes to the thesis."""
+    applies it; CiteGuard never writes to the thesis. Accepting it only records the
+    author's decision (`PATCH /patches/{patch_id}`, which answers this model)."""
 
     patch_id: uuid.UUID
     file_path: str | None = Field(..., description="Relative to the project; None without a diff")
@@ -41,6 +42,9 @@ class ReportPatch(_Report):
     candidate_citations: list[CandidateCitation]
     rationale: str
     review_state: ReviewState
+    reviewed_at: AwareDatetime | None = Field(
+        ..., description="When the author accepted or dismissed it; None while PENDING"
+    )
 
 
 class ReportClaim(_Report):

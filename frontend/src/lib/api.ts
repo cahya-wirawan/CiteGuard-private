@@ -9,6 +9,8 @@
  * request is retried once.
  */
 
+import type { ReportPatch, ReviewState } from "@/audit/report";
+
 export const API_BASE = "/api/v1";
 
 export interface FieldError {
@@ -153,6 +155,13 @@ export const api = {
   getProject: (id: string) => request<Project>(`/projects/${encodeURIComponent(id)}`),
 
   createProject: (title: string) => request<Project>("/projects", json({ title })),
+
+  /** Records the author's decision on a suggested patch (PENDING undoes it). */
+  reviewPatch: (patchId: string, reviewState: ReviewState) =>
+    request<ReportPatch>(`/patches/${encodeURIComponent(patchId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ review_state: reviewState }),
+    }),
 };
 
 /** A sentence for the person, for any error the API client throws. */

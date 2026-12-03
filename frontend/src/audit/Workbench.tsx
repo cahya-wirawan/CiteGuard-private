@@ -11,6 +11,7 @@ import { groupClaims, locateGroups, VARIANT_LABEL, variantOf } from "@/audit/cla
 import { EvidenceInspector } from "@/audit/EvidenceInspector";
 import { PatchPanel } from "@/audit/PatchPanel";
 import type { AuditReport } from "@/audit/report";
+import type { PatchReviewControl } from "@/audit/review";
 import { ThesisViewer } from "@/audit/ThesisViewer";
 
 export interface WorkbenchProps {
@@ -21,9 +22,18 @@ export interface WorkbenchProps {
   onSelect: (claimId: string | null) => void;
   /** Shown next to the file name, such as a note that the data is recorded. */
   badge?: ReactNode;
+  /** Accepting and dismissing patches (`usePatchReview`); read-only without it. */
+  review?: PatchReviewControl;
 }
 
-export function Workbench({ report, source, selectedClaimId, onSelect, badge }: WorkbenchProps) {
+export function Workbench({
+  report,
+  source,
+  selectedClaimId,
+  onSelect,
+  badge,
+  review,
+}: WorkbenchProps) {
   const groups = useMemo(() => groupClaims(report.claims), [report.claims]);
   const located = useMemo(() => locateGroups(source, groups), [source, groups]);
   const claim = report.claims.find((c) => c.claim_id === selectedClaimId) ?? null;
@@ -131,7 +141,7 @@ export function Workbench({ report, source, selectedClaimId, onSelect, badge }: 
           />
         </Pane>
         <Pane title="Revision" className="lg:border-l" scroll>
-          <PatchPanel claims={report.claims} claim={claim} onSelect={onSelect} />
+          <PatchPanel claims={report.claims} claim={claim} onSelect={onSelect} review={review} />
         </Pane>
       </div>
     </div>

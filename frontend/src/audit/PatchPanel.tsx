@@ -1,25 +1,33 @@
 /* The revision and memory panel (TDD §9.3, right pane): the selected claim's
-   suggested patch as a unified diff, its alternative citations, and the memory
-   action. Accepting, dismissing and remembering need the patch review API and
-   long-term memory, so those buttons are shown but disabled for now. Without a
-   selection the panel lists the run's patches. */
+   suggested patch as a unified diff with Copy and Download, Accept, Dismiss and
+   Undo (PATCH /patches/{id}, through `review`), its alternative citations, and
+   the memory action. "Remember this exception" needs long-term memory (W3-05), so
+   it is shown but disabled for now. Without a selection the panel lists the run's
+   patches with their review state. */
 
-import { BookmarkPlus, Check, Copy, ExternalLink, X } from "lucide-react";
+import { BookmarkPlus, Check, CircleDashed, Copy, Download, ExternalLink, Undo2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { parseUnifiedDiff, variantOf } from "@/audit/claims";
 import { lineLabel } from "@/audit/EvidenceInspector";
 import type { CandidateCitation, ReportClaim, ReportPatch, ReviewState } from "@/audit/report";
+import type { PatchReviewControl } from "@/audit/review";
 import { StatusBadge } from "@/audit/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-const NOT_YET = "Patch review is not available yet";
+const NO_REVIEW = "Reviewing needs a live audit";
 
 const REVIEW_LABEL: Record<ReviewState, string> = {
   PENDING: "Pending review",
   ACCEPTED: "Accepted",
   DISMISSED: "Dismissed",
+};
+
+const REVIEW_ICON: Record<ReviewState, typeof Check> = {
+  PENDING: CircleDashed,
+  ACCEPTED: Check,
+  DISMISSED: X,
 };
 
 const SOURCE_LABEL: Record<CandidateCitation["source"], string> = {
@@ -32,9 +40,11 @@ export interface PatchPanelProps {
   claims: readonly ReportClaim[];
   claim: ReportClaim | null;
   onSelect: (claimId: string) => void;
+  /** Accept, Dismiss and Undo; without it the buttons are disabled. */
+  review?: PatchReviewControl;
 }
 
-export function PatchPanel({ claims, claim, onSelect }: PatchPanelProps) {
+export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps) {
   if (!claim) {
     const patched = claims.filter((other) => other.patch);
     return (
@@ -59,6 +69,9 @@ export function PatchPanel({ claims, claim, onSelect }: PatchPanelProps) {
                 <span className="text-muted-foreground">
                   {lineLabel(other.line_start, other.line_end)} ·{" "}
                   {other.patch?.unified_diff ? "text change" : "alternative citation"}
+                  {other.patch && other.patch.review_state !== "PENDING" && (
+                    <> · {REVIEW_LABEL[other.patch.review_state].toLowerCase()}</>
+                  )}
                 </span>
               </button>
             </li>
@@ -72,7 +85,7 @@ export function PatchPanel({ claims, claim, onSelect }: PatchPanelProps) {
   return (
     <div className="flex flex-col gap-5">
       {claim.patch ? (
-        <PatchView patch={claim.patch} />
+        <PatchView patch={claim.patch} citeKey={claim.cite_key} review={review} />
       ) : (
         <p className="text-sm text-muted-foreground">
           {claim.ungrounded
@@ -101,29 +114,95 @@ export function PatchPanel({ claims, claim, onSelect }: PatchPanelProps) {
   );
 }
 
-function PatchView({ patch }: { patch: ReportPatch }) {
+function PatchView({
+  patch,
+  citeKey,
+  review,
+}: {
+  patch: ReportPatch;
+  citeKey: string;
+  review?: PatchReviewControl;
+}) {
+  const ReviewIcon = REVIEW_ICON[patch.review_state];
+  const saving = review?.pendingPatchId === patch.patch_id;
+  const error = review?.error?.patchId === patch.patch_id ? review.error.message : null;
+  const decide = (state: ReviewState) => review?.submit(patch.patch_id, state);
   return (
     <section aria-label="Suggested revision" className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Suggested revision
         </h3>
-        <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+        <span
+          role="status"
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs",
+            patch.review_state === "ACCEPTED"
+              ? "bg-status-supported-soft text-status-supported"
+              : "bg-muted text-muted-foreground",
+          )}
+        >
+          <ReviewIcon className="size-3" aria-hidden />
           {REVIEW_LABEL[patch.review_state]}
         </span>
       </div>
       <p className="text-sm leading-relaxed">{patch.rationale}</p>
       {patch.unified_diff && <DiffView diff={patch.unified_diff} />}
-      <div className="flex flex-wrap gap-2">
-        {patch.unified_diff && <CopyButton text={patch.unified_diff} />}
-        <Button size="sm" disabled title={NOT_YET}>
-          <Check aria-hidden />
-          Accept
-        </Button>
-        <Button variant="ghost" size="sm" disabled title={NOT_YET}>
-          <X aria-hidden />
-          Dismiss
-        </Button>
+      {patch.unified_diff && (
+        <div className="flex flex-wrap gap-2">
+          <CopyButton text={patch.unified_diff} />
+          <DownloadButton diff={patch.unified_diff} name={patchFileName(patch, citeKey)} />
+        </div>
+      )}
+      <div className="flex flex-col gap-2 border-t pt-4" aria-busy={saving}>
+        {patch.review_state === "PENDING" ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={!review || saving}
+              title={review ? undefined : NO_REVIEW}
+              onClick={() => decide("ACCEPTED")}
+            >
+              <Check aria-hidden />
+              Accept
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!review || saving}
+              title={review ? undefined : NO_REVIEW}
+              onClick={() => decide("DISMISSED")}
+            >
+              <X aria-hidden />
+              Dismiss
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="text-sm text-muted-foreground">
+              {patch.review_state === "ACCEPTED"
+                ? patch.unified_diff
+                  ? "Apply it to your file yourself, e.g. with git apply; CiteGuard never changes the thesis."
+                  : "Update the citation in your file yourself; CiteGuard never changes the thesis."
+                : "This suggestion is dismissed for this run."}
+            </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!review || saving}
+              title={review ? undefined : NO_REVIEW}
+              onClick={() => decide("PENDING")}
+            >
+              <Undo2 aria-hidden />
+              Undo
+            </Button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-status-contradicted">
+            The decision was not saved: {error}
+          </p>
+        )}
       </div>
       {patch.candidate_citations.length > 0 && (
         <section aria-label="Alternative citations" className="flex flex-col gap-2">
@@ -201,6 +280,34 @@ function CopyButton({ text }: { text: string }) {
     <Button variant="outline" size="sm" onClick={copy}>
       {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
       {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy patch"}
+    </Button>
+  );
+}
+
+/** e.g. related-work-L15.patch, or marsh2022-L15.patch without a file. */
+export function patchFileName(patch: ReportPatch, citeKey: string): string {
+  const stem = patch.file_path?.split("/").pop()?.replace(/\.[^.]+$/, "") || citeKey;
+  const lines =
+    patch.line_start === patch.line_end
+      ? `L${patch.line_start}`
+      : `L${patch.line_start}-${patch.line_end}`;
+  return `${stem}-${lines}.patch`;
+}
+
+function DownloadButton({ diff, name }: { diff: string; name: string }) {
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([diff], { type: "text/x-diff" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    // The click has started the download; the URL is not needed after this task.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+  return (
+    <Button variant="outline" size="sm" onClick={download}>
+      <Download aria-hidden />
+      Download .patch
     </Button>
   );
 }

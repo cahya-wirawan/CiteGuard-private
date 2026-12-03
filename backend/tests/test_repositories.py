@@ -186,6 +186,8 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             claim_audit_id=g.claim.id,
             unified_diff="--- a/ch.tex\n+++ b/ch.tex\n@@ -1 +1 @@\n-94.2\n+91.8\n",
             candidate_citations=[{"cite_key": "doe2021", "score": 0.5}],
+            review_state="DISMISSED",
+            reviewed_at=datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
         ),
     ),
     "verified_claim_cache": (
@@ -492,6 +494,14 @@ async def test_patch_review_state(sessions: Sessions) -> None:
     async with sessions() as session:
         stored = await RevisionPatchRepository(session).get(patch.id)
     assert stored is not None and stored.review_state == "DISMISSED"
+    assert stored.reviewed_at is not None
+    async with sessions() as session, session.begin():
+        patches = RevisionPatchRepository(session)
+        assert await patches.set_review_state(patch.id, "PENDING")
+        owned = await patches.get_for_owner(patch.id, graph.user.id)
+        assert owned is not None and owned[1].id == graph.claim.id
+        assert owned[0].review_state == "PENDING" and owned[0].reviewed_at is None
+        assert await patches.get_for_owner(patch.id, uuid.uuid4()) is None
 
 
 async def test_claim_cache_stores_replaces_and_is_scoped_by_project(sessions: Sessions) -> None:

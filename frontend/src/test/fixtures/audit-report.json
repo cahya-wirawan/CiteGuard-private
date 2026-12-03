@@ -147,7 +147,8 @@
         "unified_diff": "--- a/chapters/related-work.tex\n+++ b/chapters/related-work.tex\n@@ -12,7 +12,7 @@\n \n % A full-line comment between two paragraphs.\n Dense retrievers reach 71.3\\% recall@10 on the Scholarly Claims benchmark\n-\\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{64.8}{\\percent}\n+\\citep[p.~4]{lindqvist2021}, while lexical retrieval reaches \\SI{62.4}{\\percent}\n on the same split~\\citet*{marsh2022}.\n Hybrid retrieval combines both, e.g.\\ by reciprocal rank fusion\n \\citep[see][Sec.~3]{marsh2022}.\n",
         "candidate_citations": [],
         "rationale": "Marsh et al. report 62.4% for BM25 on the same split, not 64.8%.",
-        "review_state": "PENDING"
+        "review_state": "PENDING",
+        "reviewed_at": null
       }
     },
     {
@@ -234,7 +235,8 @@
           }
         ],
         "rationale": "dubois2023 is not in the corpus; this survey covers the same question.",
-        "review_state": "PENDING"
+        "review_state": "PENDING",
+        "reviewed_at": null
       }
     }
   ]

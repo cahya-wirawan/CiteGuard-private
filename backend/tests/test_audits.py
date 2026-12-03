@@ -42,6 +42,7 @@ from citeguard_contracts import (
     ExtractedClaim,
     ExtractedClaimBatch,
     ProgressEvent,
+    ReportPatch,
 )
 from citeguard_contracts import RevisionPatch as PatchContract
 from fastapi.testclient import TestClient
@@ -614,6 +615,105 @@ def test_the_report_needs_a_login(api: TestClient, rabbitmq: str) -> None:
     api.cookies.clear()
 
     assert api.get(f"/api/v1/audits/{run_id}/report").status_code == 401
+
+
+# --- reviewing patches (W3-04) ---------------------------------------------------------
+
+
+def patches_of(api: TestClient, run_id: str) -> dict[str, dict[str, Any]]:
+    """The run's patches by cite key, as a fresh GET of the report (a reload) shows them."""
+    response = api.get(f"/api/v1/audits/{run_id}/report")
+    assert response.status_code == 200, response.text
+    return {c["cite_key"]: c["patch"] for c in response.json()["claims"] if c["patch"]}
+
+
+def review(api: TestClient, patch_id: str, body: Any) -> Any:
+    return api.patch(f"/api/v1/patches/{patch_id}", json=body)
+
+
+def test_accepting_and_dismissing_persist_across_reloads(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    before = patches_of(api, run_id)
+    diff, citation_only = before["marsh2022"], before["dubois2023"]
+    assert diff["review_state"] == citation_only["review_state"] == "PENDING"
+    assert diff["reviewed_at"] is None
+
+    accepted = review(api, diff["patch_id"], {"review_state": "ACCEPTED"})
+    dismissed = review(api, citation_only["patch_id"], {"review_state": "DISMISSED"})
+
+    assert accepted.status_code == dismissed.status_code == 200, accepted.text
+    # The answer is the patch as the report shows it, with the decision.
+    answer = ReportPatch.model_validate(accepted.json())
+    assert answer.review_state == "ACCEPTED" and answer.reviewed_at is not None
+    assert answer.model_dump(mode="json", exclude={"review_state", "reviewed_at"}) == {
+        k: v for k, v in diff.items() if k not in ("review_state", "reviewed_at")
+    }
+    after = patches_of(api, run_id)
+    assert after["marsh2022"]["review_state"] == "ACCEPTED"
+    assert after["marsh2022"]["reviewed_at"] == accepted.json()["reviewed_at"]
+    assert after["dubois2023"]["review_state"] == "DISMISSED"
+    assert after["dubois2023"]["unified_diff"] is None
+
+    # A decision can be changed or undone, and repeating one is harmless.
+    assert review(api, diff["patch_id"], {"review_state": "DISMISSED"}).status_code == 200
+    assert review(api, diff["patch_id"], {"review_state": "DISMISSED"}).status_code == 200
+    undone = review(api, citation_only["patch_id"], {"review_state": "PENDING"})
+    assert undone.status_code == 200
+    assert undone.json()["review_state"] == "PENDING" and undone.json()["reviewed_at"] is None
+    final = patches_of(api, run_id)
+    assert final["marsh2022"]["review_state"] == "DISMISSED"
+    assert final["dubois2023"]["review_state"] == "PENDING"
+    assert final["dubois2023"]["reviewed_at"] is None
+
+
+def test_another_users_patch_looks_like_a_missing_one(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    alice = login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    patch_id = patches_of(api, run_id)["marsh2022"]["patch_id"]
+    login(api, "mallory@example.org")
+
+    foreign = review(api, patch_id, {"review_state": "DISMISSED"})
+    missing = review(api, str(uuid.uuid4()), {"review_state": "DISMISSED"})
+
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json()["code"] == missing.json()["code"] == "patch_not_found"
+    assert foreign.json()["detail"] == missing.json()["detail"]
+    api.cookies = alice
+    assert patches_of(api, run_id)["marsh2022"]["review_state"] == "PENDING"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"review_state": "APPLIED"},
+        {"review_state": "accepted"},
+        {},
+        # `remember` belongs to long-term memory (W3-05) and is not accepted yet.
+        {"review_state": "DISMISSED", "remember": True},
+    ],
+)
+def test_bad_reviews_are_refused(
+    api: TestClient, migrated_database: URL, rabbitmq: str, body: dict[str, Any]
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    patch_id = patches_of(api, run_id)["marsh2022"]["patch_id"]
+
+    response = review(api, patch_id, body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_failed"
+    assert patches_of(api, run_id)["marsh2022"]["review_state"] == "PENDING"
+
+
+def test_reviewing_needs_a_login(api: TestClient) -> None:
+    response = review(api, str(uuid.uuid4()), {"review_state": "ACCEPTED"})
+    assert response.status_code == 401
 
 
 # --- the recorded fixture --------------------------------------------------------------

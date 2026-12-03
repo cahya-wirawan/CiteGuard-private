@@ -249,10 +249,33 @@ class RevisionPatchRepository(Repository[RevisionPatch]):
         )
         return result.all()
 
+    async def get_for_owner(
+        self, patch_id: uuid.UUID, owner_id: uuid.UUID
+    ) -> tuple[RevisionPatch, ClaimAudit] | None:
+        """The patch and its claim if the run's project belongs to `owner_id`: one
+        query, so that another user's patch and a missing one look the same."""
+        row = (
+            await self.session.execute(
+                select(RevisionPatch, ClaimAudit)
+                .join(ClaimAudit, RevisionPatch.claim_audit_id == ClaimAudit.id)
+                .join(AuditRun, ClaimAudit.audit_run_id == AuditRun.id)
+                .join(Project, AuditRun.project_id == Project.id)
+                .where(RevisionPatch.id == patch_id, Project.owner_id == owner_id)
+            )
+        ).first()
+        return (row[0], row[1]) if row is not None else None
+
     async def set_review_state(self, patch_id: uuid.UUID, state: ReviewState) -> bool:
+        """Records the author's decision: `reviewed_at` is now for ACCEPTED and
+        DISMISSED, and cleared when the review goes back to PENDING."""
         return await _updated(
             self.session,
-            update(RevisionPatch).where(RevisionPatch.id == patch_id).values(review_state=state),
+            update(RevisionPatch)
+            .where(RevisionPatch.id == patch_id)
+            .values(
+                review_state=state,
+                reviewed_at=None if state == "PENDING" else func.now(),
+            ),
         )
 
 

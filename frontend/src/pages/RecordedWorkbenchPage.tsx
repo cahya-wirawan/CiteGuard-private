@@ -1,17 +1,57 @@
 /* The workbench over the recorded audit report (src/test/fixtures), for working
    on the interface without a backend. It is routed at /dev/workbench in the
    development server only, so the fixture never reaches a production build. The
-   live workbench, on a run started from the browser, follows with the live API. */
+   live workbench, on a run started from the browser, follows with the live API
+   (W3-03).
 
+   The report goes through React Query like a live one, and patch decisions use
+   the same `usePatchReview` hook; instead of PATCH /patches/{id} they are kept in
+   this browser's localStorage, so a reload shows them as the API would. */
+
+import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 
-import type { AuditReport } from "@/audit/report";
+import type { AuditReport, ReportPatch, ReviewState } from "@/audit/report";
+import { auditReportKey, findPatch, usePatchReview, withPatch } from "@/audit/review";
 import { Workbench } from "@/audit/Workbench";
 import recorded from "@/test/fixtures/audit-report.json";
 import source from "@/test/fixtures/related-work.tex?raw";
 
-const report = recorded as AuditReport;
+const fixture = recorded as AuditReport;
+export const RECORDED_REVIEWS_KEY = "citeguard.recorded-reviews";
+
+type Decisions = Record<string, Pick<ReportPatch, "review_state" | "reviewed_at">>;
+
+function readDecisions(): Decisions {
+  try {
+    return JSON.parse(localStorage.getItem(RECORDED_REVIEWS_KEY) ?? "{}") as Decisions;
+  } catch {
+    return {};
+  }
+}
+
+function recordedReport(): AuditReport {
+  const decisions = readDecisions();
+  return Object.entries(decisions).reduce(
+    (report, [patchId, decision]) => withPatch(report, patchId, (p) => ({ ...p, ...decision })),
+    fixture,
+  );
+}
+
+async function reviewRecorded(patchId: string, reviewState: ReviewState): Promise<ReportPatch> {
+  const patch = findPatch(fixture, patchId);
+  if (!patch) throw new Error("No such patch in the recorded report.");
+  const decision = {
+    review_state: reviewState,
+    reviewed_at: reviewState === "PENDING" ? null : new Date().toISOString(),
+  };
+  localStorage.setItem(
+    RECORDED_REVIEWS_KEY,
+    JSON.stringify({ ...readDecisions(), [patchId]: decision }),
+  );
+  return { ...patch, ...decision };
+}
 
 export default function RecordedWorkbenchPage() {
   const [params, setParams] = useSearchParams();
@@ -21,12 +61,20 @@ export default function RecordedWorkbenchPage() {
       setParams(claimId ? { claim: claimId } : {}, { replace: true }),
     [setParams],
   );
+  const { data: report } = useQuery({
+    queryKey: auditReportKey(fixture.run_id),
+    queryFn: async () => recordedReport(),
+    staleTime: Infinity,
+  });
+  const review = usePatchReview(fixture.run_id, reviewRecorded);
+  if (!report) return null;
   return (
     <Workbench
       report={report}
       source={source}
       selectedClaimId={selected}
       onSelect={onSelect}
+      review={review}
       badge={
         <span className="rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground">
           Recorded data

@@ -227,6 +227,8 @@ class RevisionPatch(UUIDv7TimestampMixin, Base):
         JSONB, server_default=text("'[]'::jsonb")
     )
     review_state: Mapped[str] = mapped_column(Text, server_default=text("'PENDING'"))
+    # Set when the author accepts or dismisses the patch, cleared when undone.
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class VerifiedClaimCache(UUIDv7TimestampMixin, Base):

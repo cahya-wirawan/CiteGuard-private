@@ -50,6 +50,7 @@ export interface ReportPatch {
   candidate_citations: CandidateCitation[];
   rationale: string;
   review_state: ReviewState;
+  reviewed_at: string | null;
 }
 
 export interface ReportClaim {
