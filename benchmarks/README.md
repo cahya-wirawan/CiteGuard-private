@@ -15,7 +15,7 @@ Run `validate` before every commit to `data/`. CI runs it as part of the tests (
 
 - **Write every claim yourself, from the paper, without a model.** Do not use CiteGuard, a chatbot or any model with the paper in context to write a claim, find its evidence or decide a label (EVALUATION.md, "Labelling procedure", rule 5). A model-written claim makes the benchmark measure the model against itself.
 - **Paraphrase.** A claim is one sentence in thesis style. `validate` warns when a claim shares 8 or more consecutive words with its quote.
-- **No development papers.** A paper in the P-06 development bibliography never goes into the benchmark.
+- **No development papers.** A paper in the P-06 development bibliography ([`dev/`](dev/README.md)) never goes into the benchmark; `python -m citeguard_bench dev check` fails when one does.
 - **Never tune on the benchmark.** Change prompts and thresholds on the development set only.
 
 ## Adding a paper

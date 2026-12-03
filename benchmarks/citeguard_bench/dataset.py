@@ -59,7 +59,11 @@ class Report:
         return not self.errors
 
 
-def read_papers(directory: Path, report: Report) -> list[PaperRecord]:
+def read_papers(
+    directory: Path, report: Report, record: type[PaperRecord] = PaperRecord
+) -> list[PaperRecord]:
+    """The rows of papers.csv; `record` is the row type (the development set's
+    allows any BibTeX key as `cite_key`)."""
     path = directory / PAPERS
     if not path.exists():
         report.errors.append(f"{PAPERS}: missing")
@@ -74,7 +78,7 @@ def read_papers(directory: Path, report: Report) -> list[PaperRecord]:
             values: dict[str, str | None] = {k: (v or "").strip() for k, v in row.items()}
             values["sha256"] = values["sha256"] or None
             try:
-                papers.append(PaperRecord.model_validate(values))
+                papers.append(record.model_validate(values))
             except ValidationError as error:
                 report.errors.append(f"{PAPERS}:{number}: {_brief(error)}")
     keys = Counter(p.cite_key for p in papers)
