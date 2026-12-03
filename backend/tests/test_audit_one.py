@@ -1,0 +1,505 @@
+"""The thin slice (W2-10): one claim end to end with `python -m app.audit`.
+
+Everything is real except the models and academic-search-mcp: the command's
+own code path (`run`), the three agents and the extractor as the settings
+assemble them, the deterministic nodes, latex-mcp on a copy of the fictional
+sample project, corpus-rag-mcp on a migrated PostgreSQL database holding the
+cited paper's chunk, and the claim cache in that database. The models are
+scripted `BaseLlm`s with the production models' capabilities; academic-search
+is a small server from the template with fixed answers (no external API).
+
+"Done when" of W2-10: one command prints a grounded verdict for one claim. A
+second run of the same claim is answered from the cache without the
+retriever, the judge or the patcher.
+"""
+
+import hashlib
+import io
+import json
+import math
+import re
+import shutil
+import uuid
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from app.agents.mcp import McpEndpoint, tool_result
+from app.agents.models import litellm_model
+from app.audit.__main__ import Outcome, parse_args, render, run, select_claim
+from app.audit.__main__ import main as audit_main
+from app.audit.pipeline import AgentConfig, ClaimPipeline, cited_paper_hash
+from app.audit.settings import AuditSettings
+from app.db.models import Paper, PaperChunk, Project, User, VerifiedClaimCache
+from app.pipeline.cache import MemoryClaimCache
+from citeguard_contracts import (
+    AblationProfile,
+    CandidateCitation,
+    ExternalPaperRecord,
+    ExtractedClaim,
+)
+from citeguard_mcp.server import create_server
+from corpus_rag_mcp.embeddings import DIMENSIONS
+from corpus_rag_mcp.server import build_server as build_corpus_server
+from corpus_rag_mcp.store import CorpusStore, pg_dsn
+from fastmcp import FastMCP
+from fastmcp.utilities.tests import asgi_server
+from google.adk.models._capabilities import LlmCapabilities
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
+from google.genai import types
+from latex_mcp.server import build_server as build_latex_server
+from pydantic import SecretStr
+from sqlalchemy import select
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+ROOT = Path(__file__).resolve().parents[2]
+SAMPLE = ROOT / "mcp-servers" / "latex-mcp" / "tests" / "fixtures" / "sample"
+CHAPTER = "chapters/related-work.tex"
+TOKENS = {"latex": "test-latex-token", "corpus": "test-corpus-token", "academic": "test-ac-token"}
+DOC = "ab" * 32
+KEY = "lindqvist2021"
+# Lines 14-16 of the sample chapter: one sentence citing lindqvist2021 and marsh2022.
+LINE_START, LINE_END = 14, 16
+PASSAGE = "On the Scholarly Claims benchmark, dense retrieval reaches 71.3% recall@10."
+PAGE = 4
+
+# The production models, resolved by ADK without a network call.
+FAST = litellm_model("openai/gpt-6-luna", "http://litellm.invalid", "unused")
+STRONG = litellm_model("openai/gpt-6.1-terra", "http://litellm.invalid", "unused")
+
+Step = Callable[[LlmRequest], LlmResponse]
+
+
+class ScriptedLlm(BaseLlm):
+    """Answers each model turn with the next step of its script and reports the
+    capabilities ADK resolves for the production model it stands in for."""
+
+    model: str = "scripted"
+    steps: list[Any] = []
+    calls: int = 0
+    stands_in_for: Any = None
+
+    @property
+    def capabilities(self) -> LlmCapabilities:
+        return cast(BaseLlm, self.stands_in_for).capabilities
+
+    async def generate_content_async(  # type: ignore[override]
+        self, llm_request: LlmRequest, stream: bool = False
+    ) -> AsyncIterator[LlmResponse]:
+        self.calls += 1
+        if not self.steps:
+            raise AssertionError("the model was asked more often than scripted")
+        yield self.steps.pop(0)(llm_request)
+
+
+_ids = iter(range(1_000_000))
+
+
+def call(name: str, **args: Any) -> Step:
+    function_call = types.FunctionCall(id=f"call-{next(_ids)}", name=name, args=args)
+    content = types.Content(role="model", parts=[types.Part(function_call=function_call)])
+    return lambda _: LlmResponse(content=content)
+
+
+def say(payload: Any) -> Step:
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    return lambda _: LlmResponse(content=types.Content(role="model", parts=[types.Part(text=text)]))
+
+
+class HashingEmbedder:
+    """Deterministic, model-free embeddings (feature hashing of word tokens)."""
+
+    TOKEN = re.compile(r"[a-z0-9]+(?:[.,\-][a-z0-9]+)*")
+
+    async def embed_query(self, text: str) -> list[float]:
+        vector = [0.0] * DIMENSIONS
+        for token in self.TOKEN.findall(text.lower()):
+            digest = hashlib.sha256(token.encode()).digest()
+            vector[int.from_bytes(digest[:4], "big") % DIMENSIONS] += 1.0
+        norm = math.sqrt(sum(v * v for v in vector)) or 1.0
+        return [v / norm for v in vector]
+
+
+CANDIDATE = CandidateCitation(
+    source="openalex", title="Auditing Citations at Scale", year=2022,
+    doi="10.5555/fictional.2022.17", relevance=0.8,
+)  # fmt: skip
+
+
+def academic_server() -> FastMCP:
+    server = create_server("academic-search-mcp", "test", TOKENS["academic"])
+
+    @server.tool
+    async def search_candidate_citations(
+        claim_text: str, year_min: int | None = None, limit: int = 5
+    ) -> list[CandidateCitation]:
+        return [CANDIDATE]
+
+    @server.tool
+    async def lookup_paper_by_identifier(identifier: str) -> ExternalPaperRecord:
+        raise AssertionError("not scripted")
+
+    return server
+
+
+# --- the world: database, files and servers --------------------------------------
+
+
+@dataclass
+class World:
+    project: uuid.UUID
+    chunk: uuid.UUID
+    projects_root: Path
+    settings: AuditSettings
+    sessions: async_sessionmaker[AsyncSession]
+    latex: McpEndpoint
+    corpus: McpEndpoint
+    academic: McpEndpoint
+
+    @property
+    def chapter(self) -> Path:
+        return self.projects_root / str(self.project) / CHAPTER
+
+    def config(self, fast: ScriptedLlm, strong: ScriptedLlm) -> AgentConfig:
+        return AgentConfig(fast, strong, self.latex, self.corpus, self.academic)
+
+    async def cache_rows(self) -> list[VerifiedClaimCache]:
+        async with self.sessions() as session:
+            return list((await session.scalars(select(VerifiedClaimCache))).all())
+
+
+async def seed(sessions: async_sessionmaker[AsyncSession]) -> tuple[uuid.UUID, uuid.UUID]:
+    embedder = HashingEmbedder()
+    async with sessions() as session, session.begin():
+        user = User(email="author@example.test", auth_provider="dev_local")
+        session.add(user)
+        await session.flush()
+        project = Project(owner_id=user.id, title="Fictional thesis",
+                          lightrag_workspace=f"p{uuid.uuid4().hex}")  # fmt: skip
+        session.add(project)
+        await session.flush()
+        paper = Paper(project_id=project.id, cite_key=KEY, doc_sha256=DOC,
+                      title="Dense Retrieval for Claims", ingest_status="INDEXED")  # fmt: skip
+        session.add(paper)
+        # Indexed under another key: never the evidence for lindqvist2021.
+        session.add(Paper(project_id=project.id, cite_key="novak2020", doc_sha256="cd" * 32,
+                          ingest_status="PENDING"))  # fmt: skip
+        await session.flush()
+        text = f"Results. {PASSAGE} The gap to BM25 is small."
+        chunk = PaperChunk(paper_id=paper.id, page_number=PAGE, chunk_index=0, content=text,
+                           embedding=await embedder.embed_query(text))  # fmt: skip
+        session.add(chunk)
+        await session.flush()
+        return project.id, chunk.id
+
+
+@pytest.fixture
+async def world(
+    migrated_database: URL, sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> AsyncIterator[World]:
+    project, chunk = await seed(sessions)
+    root = tmp_path / "projects"
+    shutil.copytree(SAMPLE, root / str(project))
+    url = migrated_database.render_as_string(hide_password=False)
+    store = CorpusStore(pg_dsn(url))
+    settings = AuditSettings(
+        database_url=url,
+        litellm_base_url="http://litellm.invalid",
+        litellm_api_key=SecretStr("unused"),
+    )
+    try:
+        async with (
+            asgi_server(build_latex_server(TOKENS["latex"], projects_root=root)) as latex,
+            asgi_server(build_corpus_server(TOKENS["corpus"], store, HashingEmbedder())) as corpus,
+            asgi_server(academic_server()) as academic,
+        ):
+            yield World(
+                project, chunk, root, settings, sessions,
+                McpEndpoint(latex.url, TOKENS["latex"], cast(Any, latex.http_client)),
+                McpEndpoint(corpus.url, TOKENS["corpus"], cast(Any, corpus.http_client)),
+                McpEndpoint(academic.url, TOKENS["academic"], cast(Any, academic.http_client)),
+            )  # fmt: skip
+    finally:
+        await store.close()
+
+
+# --- scripts -------------------------------------------------------------------
+
+
+def extraction(
+    world: World, claim_text: str = "Dense retrievers reach 71.3% recall@10."
+) -> list[Step]:
+    """The extractor reads the chapter and names the two claims of lines 14-16
+    (the claim text is replaced by the parsed sentence)."""
+    claims = [
+        {"claim_text": claim_text, "cite_key": key, "line_start": LINE_START,
+         "line_end": LINE_END, "section": None}
+        for key in (KEY, "marsh2022")
+    ]  # fmt: skip
+    return [
+        call("parse_latex_section", project_id=str(world.project), file_path=CHAPTER),
+        say({"file_path": CHAPTER, "claims": claims}),
+    ]
+
+
+def retrieval(world: World) -> list[Step]:
+    return [
+        call("search_paper_chunks", project_id=str(world.project), cite_key=KEY,
+             query="dense retrieval recall@10 Scholarly Claims"),
+        say("Found the passage on page 4."),
+    ]  # fmt: skip
+
+
+def verdict(world: World, status: str, mismatch: str | None = None) -> Step:
+    return say(
+        {
+            "claim_id": "copied by the judge",
+            "cite_key": KEY,
+            "status": status,
+            "exact_source_quote": PASSAGE,
+            "evidence_ref": {"doc_sha256": DOC, "cite_key": KEY, "page_number": PAGE,
+                             "chunk_id": str(world.chunk)},
+            "numeric_mismatch": mismatch,
+            "graph_conflict_detected": False,
+            "reasoning": "The paper reports the recall the thesis states for dense retrieval.",
+            "confidence": 0.9,
+        }
+    )  # fmt: skip
+
+
+def fix_from_read(world: World, wrong: str, right: str) -> Step:
+    """Rewrites the lines read_latex_lines returned, as a model would."""
+
+    def step(request: LlmRequest) -> LlmResponse:
+        read = [
+            tool_result(part.function_response.response)
+            for content in request.contents
+            for part in content.parts or []
+            if part.function_response is not None
+            and part.function_response.name == "read_latex_lines"
+        ]
+        replacement = read[-1]["text"].replace(wrong, right)
+        diff = call("generate_latex_diff", project_id=str(world.project), file_path=CHAPTER,
+                    line_start=LINE_START, line_end=LINE_END, replacement=replacement)  # fmt: skip
+        return diff(request)
+
+    return step
+
+
+async def audit(
+    world: World, fast: ScriptedLlm, strong: ScriptedLlm, *args: str
+) -> tuple[int, str, str]:
+    argv = ["--project", str(world.project), "--file", CHAPTER, "--line", "15", *args]
+    out, err = io.StringIO(), io.StringIO()
+    code = await run(parse_args(argv), world.settings, world.config(fast, strong), out, err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def scripted(stands_in_for: BaseLlm, steps: list[Step]) -> ScriptedLlm:
+    return ScriptedLlm(steps=steps, stands_in_for=stands_in_for)
+
+
+# --- end to end ------------------------------------------------------------------
+
+
+async def test_one_claim_end_to_end_then_from_the_cache(world: World) -> None:
+    fast = scripted(FAST, extraction(world) + retrieval(world))
+    strong = scripted(STRONG, [verdict(world, "SUPPORTED")])
+    code, out, err = await audit(world, fast, strong, "--cite-key", KEY)
+    assert (code, err) == (0, "")
+    assert fast.steps == [] and strong.steps == []
+    assert f"{CHAPTER}:14-16, cite key {KEY}" in out
+    assert "Dense retrievers reach 71.3% recall@10 on the" in out, "the parsed sentence"
+    assert "SUPPORTED (confidence 0.90), from the full pipeline" in out
+    assert f'Quote       "{PASSAGE}"' in out
+    assert f"Source      {KEY}, page 4 (chunk {world.chunk}, document {DOC[:12]})" in out
+    assert "Patch       none" in out
+    (row,) = await world.cache_rows()
+    assert row.project_id == world.project and row.doc_sha256 == DOC
+
+    # The same claim again: only the extractor runs; the verdict comes from the cache.
+    fast = scripted(FAST, extraction(world))
+    strong = scripted(STRONG, [])
+    code, out, err = await audit(world, fast, strong, "--cite-key", KEY, "--json")
+    assert (code, err) == (0, "")
+    assert fast.steps == [] and strong.calls == 0
+    result = json.loads(out)["result"]
+    assert result["cache_hit"] is True and result["verdict"]["status"] == "SUPPORTED"
+    assert result["verdict"]["exact_source_quote"] == PASSAGE
+    assert len(await world.cache_rows()) == 1
+
+
+async def test_a_contradicted_number_gets_a_patch(world: World) -> None:
+    clean = world.chapter.read_text()
+    world.chapter.write_text(clean.replace("71.3\\%", "77.3\\%"))
+    fast = scripted(FAST, extraction(world, "Dense retrievers reach 77.3%.") + retrieval(world))
+    read = call("read_latex_lines", project_id=str(world.project), file_path=CHAPTER,
+                line_start=LINE_START, line_end=LINE_END)  # fmt: skip
+    strong = scripted(
+        STRONG,
+        [
+            verdict(world, "CONTRADICTED", "thesis=77.3% vs paper=71.3%"),
+            read,
+            fix_from_read(world, "77.3\\%", "71.3\\%"),
+            say({"rationale": "Restored the recall the paper reports.",
+                 "recommended_citations": []}),
+        ],
+    )  # fmt: skip
+    code, out, err = await audit(world, fast, strong, "--cite-key", KEY)
+    assert (code, err) == (0, "")
+    assert strong.steps == []
+    assert "CONTRADICTED" in out and "Numbers     thesis=77.3% vs paper=71.3%" in out
+    assert "Patch       Restored the recall the paper reports." in out
+    assert "-Dense retrievers reach 77.3\\% recall@10 on the Scholarly Claims benchmark" in out
+    assert "+Dense retrievers reach 71.3\\% recall@10 on the Scholarly Claims benchmark" in out
+    assert world.chapter.read_text() != clean, "the thesis file is never written"
+    (row,) = await world.cache_rows()
+    assert row.cached_verdict["patch"]["line_start"] == LINE_START
+
+
+async def test_a_sentence_with_two_keys_needs_a_cite_key(world: World) -> None:
+    fast = scripted(FAST, extraction(world))
+    code, out, err = await audit(world, fast, scripted(STRONG, []))
+    assert (code, out) == (1, "")
+    assert f"cites several keys ({KEY}, marsh2022); choose one with --cite-key" in err
+    assert await world.cache_rows() == []
+
+
+async def test_an_unknown_project_is_refused_before_any_model_call(world: World) -> None:
+    fast, strong = scripted(FAST, []), scripted(STRONG, [])
+    argv = ["--project", str(uuid.uuid4()), "--file", CHAPTER, "--line", "15"]
+    err = io.StringIO()
+    code = await run(
+        parse_args(argv), world.settings, world.config(fast, strong), io.StringIO(), err
+    )
+    assert code == 1 and "no project" in err.getvalue()
+    assert fast.calls == strong.calls == 0
+
+
+async def test_the_paper_hash_is_known_only_once_indexed(world: World) -> None:
+    assert await cited_paper_hash(world.sessions, world.project, KEY) == DOC
+    assert await cited_paper_hash(world.sessions, world.project, "novak2020") is None
+    assert await cited_paper_hash(world.sessions, world.project, "absent2024") is None
+
+
+# --- pieces ----------------------------------------------------------------------
+
+
+def claim(key: str, start: int, end: int) -> ExtractedClaim:
+    return ExtractedClaim(claim_text="A claim.", cite_key=key, line_start=start, line_end=end)
+
+
+def test_select_claim_by_line_and_key() -> None:
+    claims = [claim("a2020", 6, 6), claim("b2021", 14, 16), claim("c2022", 14, 16)]
+    assert select_claim(claims, CHAPTER, 6, None).cite_key == "a2020"
+    assert select_claim(claims, CHAPTER, 15, "C2022").cite_key == "c2022"
+    with pytest.raises(Exception, match="several keys"):
+        select_claim(claims, CHAPTER, 16, None)
+    with pytest.raises(Exception, match=r"no claim on line 3 .* lines: 6 \(a2020\), 14"):
+        select_claim(claims, CHAPTER, 3, None)
+    with pytest.raises(Exception, match="no claim citing a2020 on line 14"):
+        select_claim(claims, CHAPTER, 14, "a2020")
+
+
+def test_the_command_refuses_mono_and_bad_lines(capsys: pytest.CaptureFixture[str]) -> None:
+    base = ["--project", str(uuid.uuid4()), "--file", CHAPTER]
+    with pytest.raises(SystemExit):
+        parse_args([*base, "--line", "3", "--profile", "mono"])
+    assert "single agent is not assembled" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        parse_args([*base, "--line", "0"])
+    with pytest.raises(SystemExit):
+        parse_args([*base, "--line", "3", "--profile", "fancy"])
+    assert parse_args([*base, "--line", "3", "--profile", "dense-only"]).profile == "dense-only"
+
+
+def test_the_pipeline_refuses_mono_and_a_claim_of_another_profile() -> None:
+    endpoint = McpEndpoint("http://mcp.invalid/mcp", "token")
+    config = AgentConfig(FAST, STRONG, endpoint, endpoint, endpoint)
+    with pytest.raises(ValueError, match="single agent"):
+        ClaimPipeline(config, AblationProfile.MONO, MemoryClaimCache())
+    pipeline = ClaimPipeline(config, AblationProfile.DENSE_ONLY, MemoryClaimCache())
+    assert [a.name for a in (pipeline.retriever, pipeline.judge, pipeline.patcher)] == [
+        "evidence_retriever", "faithfulness_judge", "revision_patcher",
+    ]  # fmt: skip
+
+
+def test_render_reports_an_ungrounded_claim_without_a_paper() -> None:
+    from app.pipeline.state import ClaimResult, ClaimTask
+    from app.pipeline.verification import ungrounded_verdict
+
+    task = ClaimTask(claim_id=uuid.uuid4(), project_id=uuid.uuid4(), claim=claim(KEY, 3, 3),
+                     doc_sha256=None, file_path=CHAPTER)  # fmt: skip
+    verdict_ = ungrounded_verdict(task)
+    result = ClaimResult(claim_id=task.claim_id, cite_key=KEY, claim_fingerprint=None,
+                         verdict=verdict_, ungrounded=True, quote_retry_count=2,
+                         ungrounded_reason="the quote was not found")  # fmt: skip
+    text = render(Outcome(task, result))
+    assert f"Source      {KEY} is not an indexed paper of this project" in text
+    assert "Ungrounded  needs manual review: the quote was not found" in text
+    assert "Retries     2 quote check, 0 schema failure" in text
+
+
+# --- settings --------------------------------------------------------------------
+
+AUDIT_ENVIRONMENT = [
+    "ENVIRONMENT", "LITELLM_BASE_URL", "LITELLM_API_KEY", "MODEL_FAST", "MODEL_STRONG",
+    "LATEX_MCP_URL", "CORPUS_MCP_URL", "ACADEMIC_MCP_URL", "LATEX_MCP_TOKEN",
+    "CORPUS_MCP_TOKEN", "ACADEMIC_MCP_TOKEN", "DATABASE_URL", "RABBITMQ_URL",
+]  # fmt: skip
+
+
+@pytest.fixture
+def clean_environment(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    for name in AUDIT_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_settings_need_the_litellm_server(clean_environment: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="LITELLM_BASE_URL and LITELLM_API_KEY"):
+        AuditSettings()
+
+
+def test_settings_build_the_agents_from_the_environment(
+    clean_environment: pytest.MonkeyPatch,
+) -> None:
+    clean_environment.setenv("LITELLM_BASE_URL", "http://litellm.invalid")
+    clean_environment.setenv("LITELLM_API_KEY", "key")
+    clean_environment.setenv("MODEL_STRONG", "openai/another-strong")
+    clean_environment.setenv("CORPUS_MCP_URL", "http://corpus-rag-mcp:8002/mcp")
+    clean_environment.setenv("CORPUS_MCP_TOKEN", "corpus-secret")
+    config = AuditSettings().agent_config()
+    assert config.fast.model == "litellm_proxy/openai/gpt-6-luna"
+    assert config.strong.model == "litellm_proxy/openai/another-strong"
+    assert config.corpus == McpEndpoint("http://corpus-rag-mcp:8002/mcp", "corpus-secret")
+    assert config.latex == McpEndpoint("http://127.0.0.1:8001/mcp", "dev_latex_token")
+    assert config.academic.url == "http://127.0.0.1:8003/mcp"
+
+
+def test_settings_fail_closed_in_production(clean_environment: pytest.MonkeyPatch) -> None:
+    clean_environment.setenv("ENVIRONMENT", "production")
+    clean_environment.setenv("LITELLM_BASE_URL", "http://litellm.invalid")
+    clean_environment.setenv("LITELLM_API_KEY", "key")
+    clean_environment.setenv("CORPUS_MCP_TOKEN", "corpus-secret")
+    with pytest.raises(ValueError) as error:
+        AuditSettings()
+    message = str(error.value)
+    for name in ("DATABASE_URL", "RABBITMQ_URL", "LATEX_MCP_TOKEN", "ACADEMIC_MCP_TOKEN"):
+        assert name in message
+    assert "CORPUS_MCP_TOKEN" not in message
+
+
+def test_main_reports_a_configuration_error(
+    clean_environment: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = audit_main(["--project", str(uuid.uuid4()), "--file", CHAPTER, "--line", "3"])
+    assert code == 2
+    assert capsys.readouterr().err.startswith(
+        "error: running agents needs LITELLM_BASE_URL and LITELLM_API_KEY"
+    )
