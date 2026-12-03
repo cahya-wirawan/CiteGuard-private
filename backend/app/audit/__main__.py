@@ -42,6 +42,7 @@ from app.audit.pipeline import (
     ClaimPipeline,
     cited_paper_hash,
 )
+from app.audit.sessions import adk_session_service
 from app.audit.settings import AuditSettings
 from app.db.base import generate_uuidv7
 from app.db.repositories import ProjectRepository
@@ -117,6 +118,7 @@ async def audit_one(
 ) -> Outcome:
     profile: AblationProfile = options.profile
     engine = create_engine(settings.database_url)
+    adk_sessions = adk_session_service(settings.database_url)
     extraction: ClaimExtraction | None = None
     pipeline: ClaimPipeline | None = None
     try:
@@ -124,8 +126,10 @@ async def audit_one(
         async with sessions() as session:
             if await ProjectRepository(session).get(options.project) is None:
                 raise AuditOneError(f"no project {options.project} in the database")
-        pipeline = ClaimPipeline(config, profile, SqlClaimCache(sessions))
-        extraction = ClaimExtraction(config, cache=SqlExtractionCache(sessions))
+        pipeline = ClaimPipeline(config, profile, SqlClaimCache(sessions), adk_sessions)
+        extraction = ClaimExtraction(
+            config, session_service=adk_sessions, cache=SqlExtractionCache(sessions)
+        )
         request = ExtractionRequest(
             project_id=options.project,
             file_path=options.file,
@@ -152,6 +156,7 @@ async def audit_one(
             await extraction.close()
         if pipeline is not None:
             await pipeline.close()
+        await adk_sessions.close()
         await engine.dispose()
 
 

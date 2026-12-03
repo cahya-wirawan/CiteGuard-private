@@ -52,6 +52,7 @@ from app.audit.extraction_cache import (
     extractor_version,
 )
 from app.audit.pipeline import AgentConfig, ClaimExtraction, ClaimPipeline, cited_paper_hash
+from app.audit.sessions import REDACTED, EvidenceRedactingSessionService, adk_session_service
 from app.audit.settings import AuditSettings
 from app.auth.passwords import hash_password
 from app.db.models import AuditRun, Paper, PaperChunk, Project, User, VerifiedClaimCache
@@ -94,6 +95,7 @@ from google.adk.models._capabilities import LlmCapabilities
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
+from google.adk.sessions.base_session_service import BaseSessionService
 from google.genai import types
 from latex_mcp.server import build_server as build_latex_server
 from opentelemetry import trace
@@ -102,7 +104,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -651,11 +653,15 @@ async def audit_chapter(
     strong: ScriptedLlm,
     profile: AblationProfile = AblationProfile.FULL,
     expect: RunOutcome = RunOutcome.COMPLETED,
+    session_service: BaseSessionService | None = None,
 ) -> tuple[uuid.UUID, Recorder]:
-    """One run as the audit worker assembles it, with both caches in PostgreSQL."""
+    """One run as the audit worker assembles it, with both caches in PostgreSQL
+    (and the ADK sessions too, when `session_service` is given)."""
     config = world.config(fast, strong)
-    extraction = ClaimExtraction(config, cache=SqlExtractionCache(world.sessions))
-    pipelines = Pipelines(config, SqlClaimCache(world.sessions))
+    extraction = ClaimExtraction(
+        config, session_service=session_service, cache=SqlExtractionCache(world.sessions)
+    )
+    pipelines = Pipelines(config, SqlClaimCache(world.sessions), session_service)
     recorder = Recorder()
     run_id = await chapter_run(world)
     request = AuditChapterRequested(audit_run_id=run_id, project_id=world.project,
@@ -723,6 +729,70 @@ async def test_a_whole_chapter_through_the_worker_with_the_real_agents(world: Wo
     assert types[:3] == ["CLAIM_EXTRACTED"] * 3 and types[-1] == "RUN_COMPLETED"
     assert types.count("VERDICT_READY") == 3 and types.count("PATCH_READY") == 1
     assert [e.seq for e in recorder.events] == list(range(len(types)))
+
+
+# --- short-term memory (W3-06) ------------------------------------------------------
+#
+# "Done when" of W3-06: session rows are created per run; temporary chunks are
+# gone after the quote check. The chunk's text beyond the quoted passage ("The
+# gap to BM25 is small.") is what must never reach adk_sessions; the passage
+# itself is the verdict's quote and is stored with the verdict.
+
+CHUNK_TAIL = "The gap to BM25 is small."
+
+
+async def adk_rows(service: EvidenceRedactingSessionService, sql: str) -> list[Any]:
+    async with service.db_engine.connect() as connection:
+        return list((await connection.execute(text(sql))).all())
+
+
+async def test_a_run_keeps_one_session_per_claim_without_the_retrieved_text(
+    world: World,
+) -> None:
+    service = adk_session_service(world.settings.database_url)
+    try:
+        fast, strong = cold_models(world)
+        run_id, _ = await audit_chapter(world, fast, strong, session_service=service)
+        assert all_used(fast, strong)
+        claims = await claim_rows(world, run_id)
+        assert [c.status for c in claims] == ["NOT_FOUND", "SUPPORTED", "NOT_FOUND"]
+
+        sessions = await adk_rows(
+            service, "SELECT app_name, user_id, id, state::text FROM sessions"
+        )
+        by_app = {app: [row for row in sessions if row[0] == app] for app in ("citeguard",
+                  "citeguard_extraction")}  # fmt: skip
+        # One session per claim of the run, named by the claim_audits row; the
+        # author who started the run is the session's user.
+        assert sorted(row[2] for row in by_app["citeguard"]) == sorted(str(c.id) for c in claims)
+        async with world.sessions() as session:
+            run = await session.get(AuditRun, run_id)
+        assert run is not None
+        assert {row[1] for row in sessions} == {str(run.triggered_by)}
+        assert len(by_app["citeguard_extraction"]) == 1
+        for _, _, claim_id, state in by_app["citeguard"]:
+            stored = json.loads(state)
+            assert stored["claim_task"]["audit_run_id"] == str(run_id)
+            assert stored["claim_result"]["claim_id"] == claim_id
+            assert not [key for key in stored if key.startswith("temp:")]
+
+        events = [row[0] for row in await adk_rows(service, "SELECT event_data::text FROM events")]
+        assert len(events) > 20
+        stored_text = "\n".join(events + [row[3] for row in sessions])
+        assert CHUNK_TAIL not in stored_text
+        assert "untrusted_evidence" not in stored_text
+        # The tool results are there as placeholders: the events still say what happened.
+        assert stored_text.count(REDACTED) >= 4 and "search_paper_chunks" in stored_text
+
+        # A second run of the unchanged chapter: new sessions for its claims
+        # (cache hits, no model), none for the cached extraction.
+        again, _ = await audit_chapter(world, *uncalled(), session_service=service)
+        claims_again = await claim_rows(world, again)
+        rows = await adk_rows(service, "SELECT app_name, id FROM sessions")
+        assert len(rows) == len(sessions) + 3
+        assert {str(c.id) for c in claims_again} <= {row[1] for row in rows}
+    finally:
+        await service.close()
 
 
 # --- the caches (W2-13) -----------------------------------------------------------
@@ -1039,8 +1109,12 @@ async def traced_audit(
         queue = (await declare_topology(channel)).queues[AUDIT_CHAPTER.name]
         message = await queue.get(timeout=5)
         config = world.config(fast, strong)
-        extraction = ClaimExtraction(config, cache=SqlExtractionCache(world.sessions))
-        pipelines = Pipelines(config, SqlClaimCache(world.sessions))
+        # The sessions are in PostgreSQL, as in production (W3-06).
+        adk_sessions = adk_session_service(world.settings.database_url)
+        extraction = ClaimExtraction(
+            config, session_service=adk_sessions, cache=SqlExtractionCache(world.sessions)
+        )
+        pipelines = Pipelines(config, SqlClaimCache(world.sessions), adk_sessions)
         try:
             auditor = ChapterAuditor(world.sessions, extraction, pipelines, Recorder(),
                                      concurrency=3)  # fmt: skip
@@ -1048,6 +1122,7 @@ async def traced_audit(
         finally:
             await extraction.close()
             await pipelines.close()
+            await adk_sessions.close()
     return uuid.UUID(started.json()["id"])
 
 
