@@ -1,0 +1,1 @@
+Give your verdict as your final answer, in the structured format you are given. You may instead submit it by calling `record_audit_verdict` with the verdict's fields as arguments: a valid verdict is recorded and ends your turn, and an invalid one comes back with its problems for you to correct. Give the verdict once, in one of the two ways.

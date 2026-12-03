@@ -12,7 +12,11 @@ Contracts for the agents of W2-08 and W2-09:
 * `evidence_retriever` writes the chunks it retrieved, as `ChunkHit` objects,
   under `RETRIEVED_CHUNKS`, and graph context text under `GRAPH_CONTEXT`.
 * `faithfulness_judge` receives a `JudgeRequest` as its input and returns a
-  `ClaimVerificationVerdict` (a model, a dict or JSON text).
+  `ClaimVerificationVerdict` (a model, a dict, JSON text or a `Content` with
+  JSON text). When its answer cannot be the node's output (a verdict given
+  through `record_audit_verdict`, or a structured answer that fails
+  validation), it leaves the output empty and puts the answer under
+  `JUDGE_OUTPUT` for `quote_verifier`.
 * `revision_patcher` stores its result under `PATCH` (`output_key="patch"`).
 """
 
@@ -60,7 +64,16 @@ RETRIEVED_CHUNKS: Final = "temp:retrieved_chunks"
 GRAPH_CONTEXT: Final = "temp:graph_context"
 SANITIZED_CHUNKS: Final = "temp:sanitized_chunks"
 EVIDENCE: Final = "temp:evidence"
-TEMP_KEYS: Final = (RETRIEVED_CHUNKS, GRAPH_CONTEXT, SANITIZED_CHUNKS, EVIDENCE)
+JUDGE_OUTPUT: Final = "temp:judge_output"
+RETRIEVER_TOOL_CALLS: Final = "temp:retriever_tool_calls"
+TEMP_KEYS: Final = (
+    RETRIEVED_CHUNKS,
+    GRAPH_CONTEXT,
+    SANITIZED_CHUNKS,
+    EVIDENCE,
+    JUDGE_OUTPUT,
+    RETRIEVER_TOOL_CALLS,
+)
 
 
 class _Model(BaseModel):

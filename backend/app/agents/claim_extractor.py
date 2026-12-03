@@ -37,7 +37,7 @@ from google.adk.tools.mcp_tool.mcp_session_manager import CheckableMcpHttpClient
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.agents.mcp import mcp_toolset
+from app.agents.mcp import mcp_toolset, tool_result
 from app.pipeline.state import ABLATION_PROFILE, PROJECT_ID
 
 NAME: Final = "claim_extractor"
@@ -167,10 +167,7 @@ def ground_claims(
 def segments_from_response(response: Mapping[str, Any] | None) -> list[RawSegment]:
     """The sentences in a `parse_latex_section` result as ADK's MCP tool passes
     it on: the MCP `CallToolResult`, whose structured content wraps the list."""
-    if not response or response.get("isError"):
-        return []
-    structured = response.get("structuredContent") or response.get("structured_content") or {}
-    items = structured.get("result") if isinstance(structured, Mapping) else None
+    items = tool_result(response)
     if not isinstance(items, list):
         return []
     try:

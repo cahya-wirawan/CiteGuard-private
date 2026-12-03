@@ -160,6 +160,7 @@ def sanitize_evidence(
         metadata = {
             "chunk_id": chunk.chunk_id,
             "cite_key": chunk.cite_key,
+            "doc_sha256": chunk.doc_sha256,
             "page": chunk.page_number,
         }
         if not enabled:

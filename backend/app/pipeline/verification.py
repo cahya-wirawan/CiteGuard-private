@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from citeguard_contracts import ClaimVerificationVerdict, EntailmentStatus, quote_occurs_in
+from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from app.pipeline.state import ClaimTask, SanitizedChunk
@@ -48,7 +49,10 @@ class Check:
 
 
 def _as_dict(output: Any) -> dict[str, Any]:
-    if isinstance(output, BaseModel):
+    if isinstance(output, types.Content):
+        # An agent without an output schema (`free-json`) hands on its message.
+        output = "".join(part.text for part in output.parts or [] if part.text and not part.thought)
+    elif isinstance(output, BaseModel):
         output = output.model_dump(mode="json")
     if isinstance(output, str):
         text = _CODE_FENCE.sub("", output).strip()

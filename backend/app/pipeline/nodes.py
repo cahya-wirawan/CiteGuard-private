@@ -10,7 +10,8 @@ state and the run's ablation switches from its profile:
   `no-cache`: never looks up.
 * `evidence_sanitizer` cleans and wraps the retrieved chunks and hands the
   judge a `JudgeRequest`. `unsanitized`: passes the text through unchanged.
-* `quote_verifier` checks the judge's verdict and routes `VERIFIED_OK`
+* `quote_verifier` checks the judge's verdict (its output, or the answer it
+  left under `JUDGE_OUTPUT`) and routes `VERIFIED_OK`
   (`SUPPORTED`), `NEEDS_PATCH` (any other status), `RETRY_JUDGE` (at most
   `MAX_QUOTE_RETRIES` times) or `UNGROUNDED`. It clears the `temp:` evidence
   once the claim leaves the judge loop.
@@ -40,6 +41,7 @@ from app.pipeline.state import (
     EVIDENCE,
     FINGERPRINT,
     GRAPH_CONTEXT,
+    JUDGE_OUTPUT,
     MAX_QUOTE_RETRIES,
     NEEDS_PATCH,
     PATCH,
@@ -147,7 +149,10 @@ def build_deterministic_nodes(
     async def quote_verifier(ctx: Context, node_input: Any) -> AsyncGenerator[Event, None]:
         task = read_task(ctx.state)
         chunks = [SanitizedChunk.model_validate(c) for c in ctx.state.get(SANITIZED_CHUNKS) or []]
-        check = verify_verdict(node_input, task, chunks)
+        # An answer the judge could not give as its output (app.pipeline.state).
+        answer = node_input if node_input is not None else ctx.state.get(JUDGE_OUTPUT)
+        ctx.state[JUDGE_OUTPUT] = None
+        check = verify_verdict(answer, task, chunks)
         if check.verdict is not None:
             payload = check.verdict.model_dump(mode="json")
             ctx.state[VERDICT] = payload
