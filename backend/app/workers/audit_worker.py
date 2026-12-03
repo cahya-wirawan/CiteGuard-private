@@ -19,7 +19,9 @@ never left `RUNNING`, short of the last delivery's worker dying as well.
 Progress events go out on a second channel with publisher confirms, so a
 publishing error cannot close the channel the message is acknowledged on.
 The agents (`ClaimExtraction`, one `ClaimPipeline` per ablation profile, built
-on first use) are shared by every run of the process. The configuration is
+on first use) are shared by every run of the process. The extraction cache and
+the claim cache (W2-13) are both in PostgreSQL, so a second audit of an
+unchanged chapter makes no model call. The configuration is
 `AuditSettings`; without LITELLM_BASE_URL and LITELLM_API_KEY the worker exits
 with status 2 before connecting to anything.
 """
@@ -38,6 +40,7 @@ from pydantic import ValidationError
 
 from app.audit.chapter import ChapterAuditor, ClaimRunner, Outcome
 from app.audit.events import AmqpEventPublisher
+from app.audit.extraction_cache import SqlExtractionCache
 from app.audit.pipeline import AgentConfig, ClaimExtraction, ClaimPipeline
 from app.audit.settings import AuditSettings
 from app.db.session import create_engine, create_session_factory
@@ -106,7 +109,7 @@ class Pipelines:
 async def run(settings: AuditSettings, config: AgentConfig, stop: asyncio.Event) -> None:
     engine = create_engine(settings.database_url)
     sessions = create_session_factory(engine)
-    extraction = ClaimExtraction(config)
+    extraction = ClaimExtraction(config, cache=SqlExtractionCache(sessions))
     pipelines = Pipelines(config, SqlClaimCache(sessions))
     connection = await aio_pika.connect_robust(settings.rabbitmq_url)
     try:

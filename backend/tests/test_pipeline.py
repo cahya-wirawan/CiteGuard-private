@@ -330,12 +330,23 @@ async def test_no_cache_profile_neither_reads_nor_writes_the_cache() -> None:
     assert cache.entries == before
 
 
-async def test_claim_without_a_corpus_paper_is_never_cached() -> None:
+async def test_claim_without_an_indexed_paper_is_cached_under_the_empty_hash() -> None:
     cache = MemoryClaimCache()
-    run = await run_claim(make_task(PROJECT, doc=None), Agents(answers=[verdict()]), cache)
-    assert run.routes == [CACHE_MISS, VERIFIED_OK]
-    assert run.result.claim_fingerprint is None
-    assert cache.entries == {}
+    task = make_task(PROJECT, doc=None)
+    agents = Agents(answers=[verdict(status="NOT_FOUND", quote=None, chunk_id=None)])
+    run = await run_claim(task, agents, cache)
+    assert run.routes == [CACHE_MISS, NEEDS_PATCH]
+    empty = claim_fingerprint(task.claim.claim_text, task.cite_key, "")
+    assert run.result.claim_fingerprint == empty
+    assert [(key, doc) for key, (doc, _) in cache.entries.items()] == [((PROJECT, empty), "")]
+
+    # Unchanged and still not indexed: a hit, without the agents.
+    again = await run_claim(make_task(PROJECT, doc=None), Agents(answers=[]), cache)
+    assert again.routes == [CACHE_HIT] and again.result.cache_hit
+    # Once the paper is indexed, its hash is part of the key: a miss.
+    indexed = Agents(answers=[verdict()])
+    run = await run_claim(make_task(PROJECT), indexed, cache)
+    assert run.routes == [CACHE_MISS, VERIFIED_OK] and indexed.retrieved == 1
 
 
 async def test_evidence_does_not_outlive_the_judge_loop() -> None:

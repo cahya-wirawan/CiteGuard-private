@@ -33,6 +33,7 @@ TABLES = {
     "claim_audits",
     "revision_patches",
     "verified_claim_cache",
+    "extraction_cache",
     "author_memories",
 }
 

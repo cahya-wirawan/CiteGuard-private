@@ -19,6 +19,7 @@ from app.db.models import (
     AuditRun,
     AuthorMemory,
     ClaimAudit,
+    ExtractionCache,
     Paper,
     PaperChunk,
     Project,
@@ -33,6 +34,7 @@ from app.db.repositories import (
     AuditRunRepository,
     AuthorMemoryRepository,
     ClaimAuditRepository,
+    ExtractionCacheRepository,
     PaperChunkRepository,
     PaperRepository,
     ProjectRepository,
@@ -193,6 +195,16 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             claim_fingerprint="c" * 64,
             doc_sha256=SHA,
             cached_verdict={"status": "SUPPORTED"},
+        ),
+    ),
+    "extraction_cache": (
+        ExtractionCacheRepository,
+        lambda g: ExtractionCache(
+            project_id=g.project.id,
+            cache_key="e" * 64,
+            file_path="chapters/related-work.tex",
+            section_heading="Related Work",
+            extraction={"format": 1},
         ),
     ),
     "author_memories": (

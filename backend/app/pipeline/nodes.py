@@ -16,7 +16,8 @@ state and the run's ablation switches from its profile:
   `MAX_QUOTE_RETRIES` times) or `UNGROUNDED`. It clears the `temp:` evidence
   once the claim leaves the judge loop.
 * `cache_writer` stores the verdict and any patch. It never stores an
-  ungrounded verdict or a claim without a cited paper. `no-cache`: never stores.
+  ungrounded verdict. A claim whose paper is not indexed is stored under the
+  empty document hash (`ClaimTask.fingerprint`). `no-cache`: never stores.
 * `result_emitter` assembles the `ClaimResult` from the state, keeps it under
   `RESULT` and hands it to the callback.
 """
@@ -181,13 +182,12 @@ def build_deterministic_nodes(
         fingerprint = ctx.state.get(FINGERPRINT)
         if (
             fingerprint is not None
-            and task.doc_sha256 is not None
             and not ctx.state.get(UNGROUNDED_FLAG)
             and switches(task.ablation_profile).claim_cache
         ):
             verdict = ClaimVerificationVerdict.model_validate(ctx.state.get(VERDICT))
             entry = CachedResult(verdict=verdict, patch=ctx.state.get(PATCH))
-            await cache.store(task.project_id, fingerprint, task.doc_sha256, entry)
+            await cache.store(task.project_id, fingerprint, task.doc_sha256 or "", entry)
         return node_input
 
     async def result_emitter(ctx: Context, node_input: Any) -> Any:

@@ -79,6 +79,9 @@ class GroundedClaims(NamedTuple):
     batch: ExtractedClaimBatch
     dropped: list[ExtractedClaim]
     """Claims of the model that match no sentence returned by latex-mcp."""
+    segments: tuple[RawSegment, ...] = ()
+    """The distinct sentences the claims were grounded in: everything the
+    extractor read of the chapter, in the order latex-mcp returned them."""
 
 
 def _instruction(_: ReadonlyContext) -> str:
@@ -161,7 +164,8 @@ def ground_claims(
         )
         kept[identity] = ((segment.line_start, segment.line_end, position), grounded)
     claims = [claim for _, claim in sorted(kept.values(), key=lambda item: item[0])]
-    return GroundedClaims(ExtractedClaimBatch(file_path=file_path, claims=claims), dropped)
+    kept_batch = ExtractedClaimBatch(file_path=file_path, claims=claims)
+    return GroundedClaims(kept_batch, dropped, tuple(unique.values()))
 
 
 def segments_from_response(response: Mapping[str, Any] | None) -> list[RawSegment]:

@@ -39,6 +39,12 @@ from app.agents.evidence_retriever import build_evidence_retriever
 from app.agents.faithfulness_judge import build_faithfulness_judge
 from app.agents.mcp import McpEndpoint
 from app.agents.revision_patcher import build_revision_patcher
+from app.audit.extraction_cache import (
+    CachedExtractor,
+    ExtractionCache,
+    LatexChapterReader,
+    extractor_version,
+)
 from app.db.repositories import PaperRepository
 from app.pipeline.cache import ClaimCache
 from app.pipeline.nodes import build_deterministic_nodes
@@ -74,10 +80,15 @@ async def _close_toolsets(agents: list[LlmAgent]) -> None:
 
 
 class ClaimExtraction:
-    """`claim_extractor` and its runner."""
+    """`claim_extractor` and its runner, behind the extraction cache when one is
+    given (`app.audit.extraction_cache`): an unchanged chapter is then answered
+    without a model call."""
 
     def __init__(
-        self, config: AgentConfig, session_service: BaseSessionService | None = None
+        self,
+        config: AgentConfig,
+        session_service: BaseSessionService | None = None,
+        cache: ExtractionCache | None = None,
     ) -> None:
         self.agent = build_claim_extractor(
             config.fast, config.latex.url, config.latex.token, config.latex.httpx_client_factory
@@ -87,8 +98,23 @@ class ClaimExtraction:
             app_name=EXTRACTION_APP_NAME,
             session_service=session_service or InMemorySessionService(),
         )
+        self.cached = (
+            CachedExtractor(
+                self.extract_uncached,
+                LatexChapterReader(config.latex),
+                cache,
+                extractor_version(config.fast.model),
+            )
+            if cache is not None
+            else None
+        )
 
     async def extract(self, request: ExtractionRequest) -> GroundedClaims:
+        if self.cached is not None:
+            return await self.cached.extract(request)
+        return await self.extract_uncached(request)
+
+    async def extract_uncached(self, request: ExtractionRequest) -> GroundedClaims:
         return await extract_claims(self.runner, request, user_id=USER_ID)
 
     async def close(self) -> None:
