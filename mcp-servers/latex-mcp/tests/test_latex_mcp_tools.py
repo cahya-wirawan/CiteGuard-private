@@ -1,4 +1,4 @@
-"""The three latex-mcp tools: golden files on the sample chapter, path
+"""The four latex-mcp tools: golden files on the sample chapter, path
 containment, BibTeX resolution, and diffs checked with `git apply`.
 
 Regenerate the golden file after a deliberate parser change with
@@ -339,11 +339,66 @@ async def test_invalid_diffs_are_rejected(
         )
 
 
+# --- read_latex_lines --------------------------------------------------------
+
+
+@needs_git
+async def test_read_lines_round_trip_through_a_diff(client: Client[Any], project_dir: Path) -> None:
+    original = (project_dir / CHAPTER).read_text()
+    lines = await call(client, "read_latex_lines", file_path=CHAPTER, line_start=14, line_end=16)
+    assert lines["file_path"] == CHAPTER
+    assert lines["text"] == "".join(original.splitlines(keepends=True)[13:16]).removesuffix("\n")
+    edited = lines["text"].replace("71.3", "73.1")
+    result = await call(
+        client,
+        "generate_latex_diff",
+        file_path=CHAPTER,
+        line_start=14,
+        line_end=16,
+        replacement=edited,
+    )
+    apply(project_dir, result["diff"])
+    assert (project_dir / CHAPTER).read_text() == original.replace("71.3", "73.1")
+
+
+async def test_read_lines_strips_crlf(client: Client[Any], project_dir: Path) -> None:
+    (project_dir / "chapters" / "windows.tex").write_bytes(b"One.\r\nTwo.\r\nThree.")
+    lines = await call(
+        client, "read_latex_lines", file_path="chapters/windows.tex", line_start=2, line_end=3
+    )
+    assert lines["text"] == "Two.\nThree."
+
+
+@pytest.mark.parametrize(
+    ("file_path", "line_start", "line_end", "message"),
+    [
+        (CHAPTER, 0, 1, "outside"),
+        (CHAPTER, 44, 45, "outside"),
+        (CHAPTER, 1, 41, "at most 40"),
+        ("../escape.tex", 1, 1, ".."),
+        ("papers/lindqvist2021.pdf", 1, 1, ".tex"),
+    ],
+)  # fmt: skip
+async def test_invalid_reads_are_rejected(
+    client: Client[Any], file_path: str, line_start: int, line_end: int, message: str
+) -> None:
+    with pytest.raises(ToolError, match=message):
+        await call(
+            client, "read_latex_lines", file_path=file_path, line_start=line_start,
+            line_end=line_end,
+        )  # fmt: skip
+
+
 # --- the server --------------------------------------------------------------
 
 
 async def test_tools_are_listed_as_read_only(client: Client[Any]) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert set(tools) == {"parse_latex_section", "resolve_bibtex_key", "generate_latex_diff"}
+    assert set(tools) == {
+        "parse_latex_section",
+        "resolve_bibtex_key",
+        "read_latex_lines",
+        "generate_latex_diff",
+    }
     for tool in tools.values():
         assert tool.annotations is not None and tool.annotations.read_only_hint is True

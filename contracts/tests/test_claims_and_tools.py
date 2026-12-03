@@ -1,4 +1,5 @@
-"""ExtractedClaimBatch and the MCP tool return types (TDD §4)."""
+"""ExtractedClaimBatch, the MCP tool return types (TDD §4) and revision_patcher's
+output (TDD §3.5)."""
 
 import uuid
 from typing import Any
@@ -14,7 +15,10 @@ from citeguard_contracts import (
     GraphContext,
     IndexStatus,
     PageText,
+    PatchDecision,
     RawSegment,
+    RevisionPatch,
+    SourceLines,
     UnifiedDiff,
 )
 from pydantic import BaseModel, ValidationError
@@ -62,6 +66,7 @@ EXAMPLES: list[BaseModel] = [
     BibEntry(
         cite_key="smith2023", entry_type="article", title="T", authors=["A. Smith"], year=2023
     ),
+    SourceLines(file_path="ch.tex", line_start=3, line_end=4, text="First line\nsecond line"),
     UnifiedDiff(file_path="ch.tex", line_start=3, line_end=3, diff="--- a/ch.tex\n+++ b/ch.tex\n"),
     ChunkHit(
         chunk_id=uuid.uuid4(),
@@ -76,6 +81,15 @@ EXAMPLES: list[BaseModel] = [
     IndexStatus(cite_key="smith2023", status="PROCESSING"),
     ExternalPaperRecord(identifier="10.1000/xyz", source="openalex", title="T"),
     CandidateCitation(source="semantic_scholar", title="T", relevance=0.8, cite_key="doe2024"),
+    PatchDecision(rationale="Restored the reported value.", recommended_citations=["10.1/x"]),
+    RevisionPatch(
+        file_path="ch.tex",
+        line_start=3,
+        line_end=3,
+        unified_diff="--- a/ch.tex\n+++ b/ch.tex\n",
+        candidate_citations=[CandidateCitation(source="arxiv", title="T", relevance=0.5)],
+        rationale="Restored the reported value.",
+    ),
 ]
 
 

@@ -1,4 +1,5 @@
-"""Unified diffs that replace a range of lines (TDD §4.1, `generate_latex_diff`).
+"""Unified diffs that replace a range of lines (TDD §4.1, `generate_latex_diff`),
+and the lines themselves (`read_latex_lines`).
 
 The diff is built by hand rather than with difflib, because difflib writes no
 `\\ No newline at end of file` marker and `git apply` rejects such a patch. The
@@ -11,17 +12,32 @@ from latex_mcp.paths import ToolInputError
 
 CONTEXT = 3
 MAX_REPLACEMENT_CHARS = 20_000
+MAX_READ_LINES = 40
+
+
+def _check_range(lines: list[str], display_path: str, line_start: int, line_end: int) -> None:
+    if not 1 <= line_start <= line_end <= len(lines):
+        raise ToolInputError(
+            f"lines {line_start} to {line_end} are outside {display_path}, "
+            f"which has {len(lines)} lines"
+        )
+
+
+def read_lines(original: str, display_path: str, line_start: int, line_end: int) -> str:
+    """Lines line_start to line_end verbatim, joined with LF, without the final
+    line break: the text a replacement for `replace_lines` starts from."""
+    lines = original.splitlines(keepends=True)
+    _check_range(lines, display_path, line_start, line_end)
+    if line_end - line_start + 1 > MAX_READ_LINES:
+        raise ToolInputError(f"at most {MAX_READ_LINES} lines can be read at once")
+    return "\n".join(line.rstrip("\r\n") for line in lines[line_start - 1 : line_end])
 
 
 def replace_lines(
     original: str, display_path: str, line_start: int, line_end: int, replacement: str
 ) -> str:
     lines = original.splitlines(keepends=True)
-    if not 1 <= line_start <= line_end <= len(lines):
-        raise ToolInputError(
-            f"lines {line_start} to {line_end} are outside {display_path}, "
-            f"which has {len(lines)} lines"
-        )
+    _check_range(lines, display_path, line_start, line_end)
     if len(replacement) > MAX_REPLACEMENT_CHARS:
         raise ToolInputError(f"the replacement is longer than {MAX_REPLACEMENT_CHARS} characters")
 

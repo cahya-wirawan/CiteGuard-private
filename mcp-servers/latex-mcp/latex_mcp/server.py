@@ -2,7 +2,8 @@
 
 Thesis files are read from PROJECTS_ROOT/{project_id} (in Compose the
 read-only mount /data/projects) and never written: `generate_latex_diff`
-returns a patch for the user to review.
+returns a patch for the user to review, and `read_latex_lines` gives
+`revision_patcher` the exact lines it rewrites.
 
 **Project scope.** Every tool takes `project_id`, and every path is resolved
 inside that project's directory. The argument is written by an agent that reads
@@ -15,14 +16,20 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath
 
-from citeguard_contracts import PROJECT_HEADER, BibEntry, RawSegment, UnifiedDiff
+from citeguard_contracts import (
+    PROJECT_HEADER,
+    BibEntry,
+    RawSegment,
+    SourceLines,
+    UnifiedDiff,
+)
 from citeguard_mcp import create_server, load_token, serve
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 
 from latex_mcp import __version__, bibtex, latex
-from latex_mcp.diff import replace_lines
+from latex_mcp.diff import read_lines, replace_lines
 from latex_mcp.paths import ProjectFiles, ToolInputError, read_text
 
 NAME = "latex-mcp"
@@ -114,6 +121,21 @@ def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Fas
             arxiv_id=bibtex.arxiv_id(entry),
             pdf_sha256=pdf_sha256,
         )
+
+    @server.tool(annotations={"readOnlyHint": True})
+    def read_latex_lines(
+        project_id: str, file_path: str, line_start: int, line_end: int
+    ) -> SourceLines:
+        """Return lines line_start to line_end (inclusive, 1-based, at most 40) exactly
+        as written, joined with \\n: the text a generate_latex_diff replacement for the
+        same lines starts from."""
+        _check_project(project_id)
+        try:
+            path, display = files.resolve(project_id, file_path, (".tex", ".bib"))
+            text = read_lines(read_text(path, display), display, line_start, line_end)
+        except ToolInputError as error:
+            raise ToolError(str(error)) from None
+        return SourceLines(file_path=display, line_start=line_start, line_end=line_end, text=text)
 
     @server.tool(annotations={"readOnlyHint": True})
     def generate_latex_diff(

@@ -122,7 +122,7 @@ The pipeline is a Google ADK 2.x `Workflow` that mixes four LLM agents with dete
 | `evidence_sanitizer` | Function | none | none | Strips hidden text and injection attempts, wraps evidence in `<untrusted_evidence>` tags. |
 | `faithfulness_judge` | LLM agent | strong: `gpt-6.1-terra` | `record_audit_verdict` only | Decides entailment and emits a schema-constrained verdict. |
 | `quote_verifier` | Function | none | none | Confirms the quoted evidence exists verbatim in the retrieved text. |
-| `revision_patcher` | LLM agent | strong: `gpt-6.1-terra` | `generate_latex_diff`, `search_candidate_citations` | Writes a minimal diff and proposes better citations. |
+| `revision_patcher` | LLM agent | strong: `gpt-6.1-terra` | `read_latex_lines`, `generate_latex_diff`, `search_candidate_citations` | Writes a minimal diff of the claim's lines and proposes better citations. |
 
 The judge's output is constrained to a Pydantic schema (`ClaimVerificationVerdict`) rather than prompt-instructed JSON. The schema rejects any verdict other than `NOT_FOUND` that lacks a source quote and an evidence reference. Full schema: [TDD §3.3](docs/TDD.md).
 
@@ -134,6 +134,7 @@ External capabilities live in three standalone [FastMCP](https://github.com/jlow
 
 - `parse_latex_section` returns claim segments with line numbers and citation keys.
 - `resolve_bibtex_key` resolves a key to title, authors, year, DOI, arXiv ID and local PDF checksum.
+- `read_latex_lines` returns lines exactly as written, for `revision_patcher` to edit.
 - `generate_latex_diff` returns a unified diff without writing to disk.
 
 **`corpus-rag-mcp`** (port 8002) searches the indexed papers.
