@@ -9,6 +9,7 @@
  * request is retried once.
  */
 
+import type { ClaimLineage, ExplorerRelation, ProjectGraph } from "@/audit/graph";
 import type { ReportPatch, ReviewState } from "@/audit/report";
 
 export const API_BASE = "/api/v1";
@@ -221,6 +222,19 @@ export const api = {
           : { review_state: reviewState, remember },
       ),
     }),
+
+  /** The knowledge graph around one audited claim (W3-08). */
+  claimLineage: (runId: string, claimId: string) =>
+    request<ClaimLineage>(
+      `/audits/${encodeURIComponent(runId)}/claims/${encodeURIComponent(claimId)}/lineage`,
+    ),
+
+  /** The project's papers and the relations asked for (all three without any). */
+  projectGraph: (projectId: string, relations: readonly ExplorerRelation[] = []) => {
+    const query = new URLSearchParams(relations.map((relation) => ["relation", relation]));
+    const suffix = relations.length > 0 ? `?${query.toString()}` : "";
+    return request<ProjectGraph>(`/projects/${encodeURIComponent(projectId)}/graph${suffix}`);
+  },
 };
 
 /** A sentence for the person, for any error the API client throws. */

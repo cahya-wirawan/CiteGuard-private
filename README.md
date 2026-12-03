@@ -309,6 +309,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
 | `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_DATABASE`, `NEO4J_URI`, `NEO4J_USERNAME` | LightRAG's and the knowledge graph's connections in the ingest worker and `corpus-rag-mcp`, where `POSTGRES_PASSWORD` is the `citeguard_lightrag` role's (set by Compose; a host-run worker defaults to the development services on `127.0.0.1`; `POSTGRES_PASSWORD` and `NEO4J_PASSWORD` are required when `ENVIRONMENT=production`) |
+| `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` (API) | The API reads the knowledge graph for the lineage view and the graph explorer, read-only (optional on the host; defaults to `bolt://127.0.0.1:7687` with the development password; `NEO4J_PASSWORD` is required when `ENVIRONMENT=production`). Without Neo4j the API still starts and those two views answer `503` |
 | `LIGHTRAG_WORKING_DIR` | LightRAG's state directory in the ingest worker and `corpus-rag-mcp` (optional; default `/tmp/citeguard-lightrag`; need not persist) |
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 

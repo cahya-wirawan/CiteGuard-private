@@ -195,11 +195,10 @@ async def neo4j() -> AsyncIterator[Neo4jServer]:
         await driver.close()
 
 
-# Variables the API settings read. DATABASE_URL and RABBITMQ_URL are not
-# cleared: the fixtures above use them to find the servers.
-API_ENVIRONMENT = [
-    name.upper() for name in Settings.model_fields if name not in ("database_url", "rabbitmq_url")
-]
+# Variables the API settings read. DATABASE_URL, RABBITMQ_URL and the NEO4J_*
+# connection are not cleared: the fixtures above use them to find the servers.
+SERVERS = ("database_url", "rabbitmq_url", "neo4j_uri", "neo4j_username", "neo4j_password")
+API_ENVIRONMENT = [name.upper() for name in Settings.model_fields if name not in SERVERS]
 
 
 @pytest.fixture

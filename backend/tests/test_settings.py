@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from app.db.session import DEFAULT_DATABASE_URL
-from app.settings import DEFAULT_RABBITMQ_URL, Settings
+from app.settings import DEFAULT_NEO4J_URI, DEFAULT_RABBITMQ_URL, Settings
 from pydantic import ValidationError
 
 pytestmark = pytest.mark.usefixtures("clean_env")
@@ -27,6 +27,7 @@ def google(monkeypatch: pytest.MonkeyPatch, secret: str = SECRET) -> None:
 def test_defaults_are_a_local_development_setup(clean_env: pytest.MonkeyPatch) -> None:
     clean_env.delenv("DATABASE_URL", raising=False)
     clean_env.delenv("RABBITMQ_URL", raising=False)
+    clean_env.delenv("NEO4J_URI", raising=False)
     settings = Settings()
     assert settings.environment == "development"
     assert settings.auth_mode == "dev"
@@ -36,6 +37,7 @@ def test_defaults_are_a_local_development_setup(clean_env: pytest.MonkeyPatch) -
     assert settings.rabbitmq_url == DEFAULT_RABBITMQ_URL
     assert settings.paper_storage_dir == Path("/data/papers")
     assert settings.paper_max_bytes == 50 * 1024 * 1024
+    assert settings.neo4j_uri == DEFAULT_NEO4J_URI
 
 
 def test_dev_login_is_refused_in_production(clean_env: pytest.MonkeyPatch) -> None:
@@ -53,6 +55,7 @@ def test_production_with_google_login_is_accepted(clean_env: pytest.MonkeyPatch)
     clean_env.setenv("DATABASE_URL", PRODUCTION_DB)
     clean_env.setenv("RABBITMQ_URL", PRODUCTION_MQ)
     clean_env.setenv("CORS_ORIGINS", "https://citeguard.example")
+    clean_env.setenv("NEO4J_PASSWORD", "neo4j-secret")
     google(clean_env)
     settings = Settings()
     assert settings.auth_mode == "prod"
@@ -74,6 +77,16 @@ def test_production_needs_an_explicit_rabbitmq_url(clean_env: pytest.MonkeyPatch
     clean_env.delenv("RABBITMQ_URL", raising=False)
     google(clean_env)
     with pytest.raises(ValidationError, match="RABBITMQ_URL set explicitly"):
+        Settings()
+
+
+def test_production_needs_an_explicit_neo4j_password(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("ENVIRONMENT", "production")
+    clean_env.setenv("DATABASE_URL", PRODUCTION_DB)
+    clean_env.setenv("RABBITMQ_URL", PRODUCTION_MQ)
+    clean_env.delenv("NEO4J_PASSWORD", raising=False)
+    google(clean_env)
+    with pytest.raises(ValidationError, match="NEO4J_PASSWORD set explicitly"):
         Settings()
 
 

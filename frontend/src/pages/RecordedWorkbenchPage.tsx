@@ -8,7 +8,8 @@
    the same `usePatchReview` hook; instead of PATCH /patches/{id} they are kept in
    this browser's localStorage, so a reload shows them as the API would,
    "Remember this exception" included (only the patch's `remembered` flag: there
-   is no next audit over recorded data). */
+   is no next audit over recorded data). The knowledge-graph mini-view reads the
+   lineage recorded with the report (`claim-lineage.json`). */
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
@@ -22,11 +23,21 @@ import {
   usePatchReview,
   withPatch,
 } from "@/audit/review";
+import type { ClaimLineage } from "@/audit/graph";
 import { Workbench } from "@/audit/Workbench";
 import recorded from "@/test/fixtures/audit-report.json";
+import lineages from "@/test/fixtures/claim-lineage.json";
 import source from "@/test/fixtures/related-work.tex?raw";
 
 const fixture = recorded as AuditReport;
+const recordedLineages = lineages as Record<string, ClaimLineage>;
+
+/** The recorded knowledge graph around each claim (W3-08), as the API answers it. */
+export async function recordedLineage(claimId: string): Promise<ClaimLineage> {
+  const lineage = recordedLineages[claimId];
+  if (!lineage) throw new Error("No recorded lineage for this claim.");
+  return lineage;
+}
 export const RECORDED_REVIEWS_KEY = "citeguard.recorded-reviews";
 
 type Decisions = Record<string, Pick<ReportPatch, "review_state" | "reviewed_at" | "remembered">>;
@@ -88,6 +99,7 @@ export default function RecordedWorkbenchPage() {
       selectedClaimId={selected}
       onSelect={onSelect}
       review={review}
+      loadLineage={recordedLineage}
       badge={
         <span className="rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground">
           Recorded data

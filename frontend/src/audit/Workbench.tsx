@@ -9,6 +9,7 @@ import { Link } from "react-router";
 
 import { groupClaims, locateGroups, VARIANT_LABEL, variantOf } from "@/audit/claims";
 import { EvidenceInspector } from "@/audit/EvidenceInspector";
+import type { LoadLineage } from "@/audit/LineageView";
 import { PatchPanel } from "@/audit/PatchPanel";
 import type { AuditReport } from "@/audit/report";
 import type { PatchReviewControl } from "@/audit/review";
@@ -24,6 +25,8 @@ export interface WorkbenchProps {
   badge?: ReactNode;
   /** Accepting and dismissing patches (`usePatchReview`); read-only without it. */
   review?: PatchReviewControl;
+  /** A claim's knowledge-graph lineage (`api.claimLineage`); no mini-view without it. */
+  loadLineage?: LoadLineage;
 }
 
 export function Workbench({
@@ -33,6 +36,7 @@ export function Workbench({
   onSelect,
   badge,
   review,
+  loadLineage,
 }: WorkbenchProps) {
   const groups = useMemo(() => groupClaims(report.claims), [report.claims]);
   const located = useMemo(() => locateGroups(source, groups), [source, groups]);
@@ -134,10 +138,12 @@ export function Workbench({
         </Pane>
         <Pane title="Evidence" className="lg:border-l" scroll>
           <EvidenceInspector
+            runId={report.run_id}
             claims={report.claims}
             group={group}
             claim={claim}
             onSelect={onSelect}
+            loadLineage={loadLineage}
           />
         </Pane>
         <Pane title="Revision" className="lg:border-l" scroll>

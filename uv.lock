@@ -538,6 +538,7 @@ dependencies = [
     { name = "itsdangerous" },
     { name = "langfuse" },
     { name = "litellm" },
+    { name = "neo4j" },
     { name = "openinference-instrumentation" },
     { name = "openinference-instrumentation-google-adk" },
     { name = "opentelemetry-instrumentation-fastapi" },
@@ -553,12 +554,10 @@ dependencies = [
 [package.optional-dependencies]
 graph = [
     { name = "lightrag-hku" },
-    { name = "neo4j" },
 ]
 ingest = [
     { name = "docling" },
     { name = "lightrag-hku" },
-    { name = "neo4j" },
     { name = "pdfplumber" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
@@ -583,8 +582,7 @@ requires-dist = [
     { name = "lightrag-hku", marker = "extra == 'graph'", specifier = "==1.5.8" },
     { name = "lightrag-hku", marker = "extra == 'ingest'", specifier = "==1.5.8" },
     { name = "litellm", specifier = "==1.106.2" },
-    { name = "neo4j", marker = "extra == 'graph'", specifier = ">=6.4.1" },
-    { name = "neo4j", marker = "extra == 'ingest'", specifier = ">=6.4.1" },
+    { name = "neo4j", specifier = ">=6.4.1" },
     { name = "openinference-instrumentation", specifier = ">=0.1.84" },
     { name = "openinference-instrumentation-google-adk", specifier = "==1.1.10" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = ">=0.66b2" },

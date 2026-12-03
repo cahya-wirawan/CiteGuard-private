@@ -7,16 +7,18 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from neo4j import AsyncGraphDatabase
 from pydantic import ValidationError
 
 import app as app_package
-from app.api import audits, health, memories, papers, patches, projects
+from app.api import audits, graph, health, memories, papers, patches, projects
 from app.api.errors import install_error_handlers
 from app.api.limits import install_body_size_limit
 from app.auth import routes as auth_routes
 from app.auth.strategies import build_strategy
 from app.auth.tokens import TokenService
 from app.db.session import create_engine, create_session_factory
+from app.graph.views import GraphViews
 from app.messaging.broker import Broker
 from app.settings import Settings
 from app.tracing import Tracing
@@ -35,9 +37,21 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
         api.state.sessions = create_session_factory(engine)
         broker = Broker(settings.rabbitmq_url)
         api.state.broker = broker
+        # The knowledge graph, read-only (W3-08). The driver connects on first
+        # use, and gives up quickly so that the graph views answer 503 rather
+        # than hang while Neo4j is down; nothing else in the API needs it.
+        driver = AsyncGraphDatabase.driver(
+            settings.neo4j_uri,
+            auth=(settings.neo4j_username, settings.neo4j_password.get_secret_value()),
+            connection_timeout=5.0,
+            connection_acquisition_timeout=10.0,
+            max_transaction_retry_time=2.0,
+        )
+        api.state.graph = GraphViews(driver)
         try:
             yield
         finally:
+            await driver.close()
             await broker.close()
             await engine.dispose()
 
@@ -79,6 +93,7 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     v1.include_router(audits.router)
     v1.include_router(patches.router)
     v1.include_router(memories.router)
+    v1.include_router(graph.router)
     v1.include_router(
         auth_routes.build_router(strategy, secure=settings.environment == "production")
     )

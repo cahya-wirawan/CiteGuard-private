@@ -27,11 +27,18 @@ const CorpusPage = lazy(() =>
   import("@/pages/CorpusPage").then((module) => ({ default: module.CorpusPage })),
 );
 
+const ProjectGraphPage = lazy(() =>
+  import("@/pages/ProjectGraphPage").then((module) => ({ default: module.ProjectGraphPage })),
+);
+
 const pageFallback = <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
 
 // The workbench over recorded data, in the development server only (and in tests).
 const RecordedWorkbenchPage = import.meta.env.DEV
   ? lazy(() => import("@/pages/RecordedWorkbenchPage"))
+  : null;
+const RecordedGraphPage = import.meta.env.DEV
+  ? lazy(() => import("@/pages/RecordedGraphPage"))
   : null;
 
 export function AppRoutes() {
@@ -65,6 +72,26 @@ export function AppRoutes() {
           </RequireAuth>
         }
       />
+      <Route
+        path="/projects/:projectId/graph"
+        element={
+          <RequireAuth>
+            <Suspense fallback={pageFallback}>
+              <ProjectGraphPage />
+            </Suspense>
+          </RequireAuth>
+        }
+      />
+      {RecordedGraphPage && (
+        <Route
+          path="/dev/graph"
+          element={
+            <Suspense fallback={pageFallback}>
+              <RecordedGraphPage />
+            </Suspense>
+          }
+        />
+      )}
       {RecordedWorkbenchPage && (
         <Route
           path="/dev/workbench"

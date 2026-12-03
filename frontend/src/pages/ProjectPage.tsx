@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Library } from "lucide-react";
+import { ArrowLeft, ChevronRight, Library, Network } from "lucide-react";
 import { Link, useParams } from "react-router";
 
 import { AppShell } from "@/components/AppShell";
@@ -48,6 +48,21 @@ export function ProjectPage() {
                 <span className="block font-medium">Corpus</span>
                 <span className="text-sm text-muted-foreground">
                   The cited papers' PDFs and their indexing
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </Link>
+          <Link
+            to={`/projects/${project.data.id}/graph`}
+            className="mt-3 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+          >
+            <span className="flex items-center gap-3">
+              <Network className="size-5 text-muted-foreground" aria-hidden />
+              <span>
+                <span className="block font-medium">Knowledge graph</span>
+                <span className="text-sm text-muted-foreground">
+                  Citations, reported results and conflicts between the papers
                 </span>
               </span>
             </span>
