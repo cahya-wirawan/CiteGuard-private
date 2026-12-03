@@ -23,7 +23,8 @@ on first use) are shared by every run of the process. The extraction cache and
 the claim cache (W2-13) are both in PostgreSQL, so a second audit of an
 unchanged chapter makes no model call. The configuration is
 `AuditSettings`; without LITELLM_BASE_URL and LITELLM_API_KEY the worker exits
-with status 2 before connecting to anything.
+with status 2 before connecting to anything. With LANGFUSE_PUBLIC_KEY and
+LANGFUSE_SECRET_KEY set, every run is traced (`app.tracing`, TDD §10.2).
 """
 
 import asyncio
@@ -47,6 +48,7 @@ from app.db.session import create_engine, create_session_factory
 from app.messaging.consumer import delivery_count
 from app.messaging.topology import AUDIT_CHAPTER, DELIVERY_LIMIT, declare_topology
 from app.pipeline.cache import ClaimCache, SqlClaimCache
+from app.tracing import extract_context, instrument_agents, require_tracing
 
 logger = logging.getLogger("app.workers.audit_worker")
 
@@ -62,7 +64,7 @@ async def handle(auditor: ChapterAuditor, message: AbstractIncomingMessage) -> O
         await message.reject(requeue=False)
         return None
     try:
-        outcome = await auditor.audit(request)
+        outcome = await auditor.audit(request, extract_context(message.headers))
     except Exception:
         attempt = delivery_count(message)
         if attempt < DELIVERY_LIMIT:
@@ -154,6 +156,10 @@ def main() -> int:
         problems = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in error.errors())
         print(f"error: {problems}", file=sys.stderr)
         return 2
+    # With LangFuse keys set, LangFuse must accept them (TDD §10.2); each run is
+    # then one trace, joined to the API's span through the message's headers.
+    if require_tracing() is not None:
+        instrument_agents()
     stop = asyncio.Event()
 
     async def serve() -> None:

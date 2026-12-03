@@ -108,6 +108,11 @@ class ClaimTask(_Model):
         description="The chapter file the claim is in, relative to the project "
         "(`ExtractedClaimBatch.file_path`); revision_patcher needs it for a diff",
     )
+    user_id: str = Field(
+        default="audit-worker",
+        description="The ADK session's user: the author who started the run (the "
+        "worker sets it), so that traces and sessions name them",
+    )
 
     @property
     def cite_key(self) -> str:

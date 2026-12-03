@@ -1,12 +1,29 @@
 """LangFuse tracing (app/tracing.py) and the W1-04 check script. Only the live test
-talks to LangFuse; the others replace the SDK client with a recorder."""
+talks to LangFuse; the others replace the SDK client with a recorder, or record
+spans with an OpenTelemetry provider of their own. One audit as one trace across
+the API, RabbitMQ, the worker, the agents and the MCP servers (W3-02) is tested
+end to end in `test_audit_one.py` (`test_one_audit_is_one_trace`)."""
 
 import os
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, cast
 
 import pytest
 from app import tracing, tracing_check
-from app.tracing import EU_CLOUD, TracingSettings, start_tracing
+from app.tracing import (
+    CREATE_AUDIT_SPAN,
+    EU_CLOUD,
+    TracingSettings,
+    export_span,
+    extract_context,
+    require_tracing,
+    start_tracing,
+)
+from opentelemetry import propagate
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind
 
 VARIABLES = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST", "LANGFUSE_BASE_URL")
 
@@ -112,6 +129,15 @@ def test_one_key_is_incomplete(
     assert "set both LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY" in caplog.text
 
 
+def test_the_client_exports_through_citeguards_filter(
+    monkeypatch: pytest.MonkeyPatch, fake_sdk: type[FakeLangfuse]
+) -> None:
+    keys(monkeypatch)
+    start_tracing()
+    assert fake_sdk.instances[0].kwargs["should_export_span"] is export_span
+    assert "span_exporter" not in fake_sdk.instances[0].kwargs, "LangFuse's own OTLP exporter"
+
+
 def test_with_keys_the_client_targets_the_eu_cloud(
     monkeypatch: pytest.MonkeyPatch, fake_sdk: type[FakeLangfuse]
 ) -> None:
@@ -143,6 +169,124 @@ def test_empty_host_means_the_eu_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_keys_are_not_shown_in_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     keys(monkeypatch, secret="sk-lf-very-secret")
     assert "sk-lf-very-secret" not in repr(TracingSettings())
+
+
+# --- start-up: keys LangFuse refuses stop the service (TDD §10.2) -----------------
+
+
+def test_start_up_without_keys_runs_untraced(fake_sdk: type[FakeLangfuse]) -> None:
+    assert require_tracing() is None
+    assert fake_sdk.instances == []
+
+
+def test_start_up_with_accepted_keys_is_traced(
+    monkeypatch: pytest.MonkeyPatch, fake_sdk: type[FakeLangfuse]
+) -> None:
+    keys(monkeypatch)
+    started = require_tracing()
+    assert started is not None and started.client is cast(Any, fake_sdk.instances[0])
+
+
+def test_start_up_with_refused_keys_stops(
+    monkeypatch: pytest.MonkeyPatch, fake_sdk: type[FakeLangfuse]
+) -> None:
+    keys(monkeypatch, secret="sk-lf-very-secret")
+    fake_sdk.auth_ok = False
+    with pytest.raises(SystemExit) as stopped:
+        require_tracing()
+    message = str(stopped.value)
+    assert "answered HTTP 401" in message and "sk-lf-very-secret" not in message
+
+
+# --- what is exported ----------------------------------------------------------------
+
+
+@pytest.fixture
+def recorded() -> Iterator[tuple[TracerProvider, InMemorySpanExporter]]:
+    """A provider of the test's own, so that nothing global is touched."""
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    yield provider, exporter
+    provider.shutdown()
+
+
+def span(
+    recorded: tuple[TracerProvider, InMemorySpanExporter],
+    scope: str,
+    name: str,
+    kind: SpanKind = SpanKind.INTERNAL,
+    **attributes: Any,
+) -> ReadableSpan:
+    provider, exporter = recorded
+    exporter.clear()
+    with provider.get_tracer(scope).start_as_current_span(name, kind=kind, attributes=attributes):
+        pass
+    (finished,) = exporter.get_finished_spans()
+    return finished
+
+
+FASTAPI = "opentelemetry.instrumentation.fastapi"
+ADK = "openinference.instrumentation.google_adk"
+
+
+@pytest.mark.parametrize(
+    ("scope", "name", "kind", "attributes", "sent"),
+    [
+        ("citeguard", "citeguard.audit_chapter", SpanKind.CONSUMER, {}, True),
+        ("citeguard", "citeguard.claim", SpanKind.INTERNAL, {}, True),
+        (FASTAPI, CREATE_AUDIT_SPAN, SpanKind.SERVER, {}, True),
+        (FASTAPI, "GET /api/v1/audits/{run_id}/stream", SpanKind.SERVER, {}, False),
+        (FASTAPI, "GET /api/v1/health/live", SpanKind.SERVER, {}, False),
+        (FASTAPI, f"{CREATE_AUDIT_SPAN} http send", SpanKind.INTERNAL, {}, False),
+        (ADK, "agent_run [faithfulness_judge]", SpanKind.INTERNAL, {}, True),
+        (ADK, "call_llm", SpanKind.INTERNAL, {"llm.token_count.prompt": 900}, True),
+        (ADK, "execute_tool search_paper_chunks", SpanKind.INTERNAL, {}, True),
+        (ADK, "invoke_node cache_router", SpanKind.INTERNAL, {}, False),
+        ("mcp-python-sdk", "MCP send tools/call x", SpanKind.CLIENT,
+         {"mcp.method.name": "tools/call"}, True),
+        ("mcp-python-sdk", "MCP send tools/list", SpanKind.CLIENT,
+         {"mcp.method.name": "tools/list"}, False),
+        ("mcp-python-sdk", "MCP send initialize", SpanKind.CLIENT,
+         {"mcp.method.name": "initialize"}, False),
+        ("sqlalchemy", "SELECT citeguard", SpanKind.CLIENT, {}, False),
+        ("langfuse-sdk", "citeguard.tracing_check", SpanKind.INTERNAL, {}, True),
+    ],
+)  # fmt: skip
+def test_only_the_audits_spans_are_exported(
+    recorded: tuple[TracerProvider, InMemorySpanExporter],
+    scope: str,
+    name: str,
+    kind: SpanKind,
+    attributes: dict[str, Any],
+    sent: bool,
+) -> None:
+    assert export_span(span(recorded, scope, name, kind, **attributes)) is sent
+
+
+# --- the trace context in AMQP headers ---------------------------------------------
+
+
+def test_the_context_crosses_rabbitmq_in_the_headers(
+    recorded: tuple[TracerProvider, InMemorySpanExporter],
+) -> None:
+    provider, _ = recorded
+    with provider.get_tracer("citeguard").start_as_current_span("request") as request:
+        headers: dict[str, str] = {}
+        propagate.inject(headers)
+    context = extract_context({**headers, "x-delivery-count": 2})
+    assert context is not None
+    with provider.get_tracer("citeguard").start_as_current_span("audit", context=context) as audit:
+        pass
+    assert audit.get_span_context().trace_id == request.get_span_context().trace_id
+    assert tracing.inject_context() == {}, "nothing to inject outside a span"
+
+
+@pytest.mark.parametrize(
+    "headers", [None, {}, {"x-delivery-count": 1}, {"traceparent": "not a traceparent"}]
+)
+def test_a_message_without_a_context_starts_a_new_trace(headers: dict[str, Any] | None) -> None:
+    assert extract_context(headers) is None
 
 
 # --- the check script ---------------------------------------------------------

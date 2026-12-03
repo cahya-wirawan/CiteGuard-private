@@ -89,6 +89,7 @@ export interface AuditReport {
   section_heading: string | null;
   ablation_profile: AblationProfile;
   trace_id: string | null;
+  trace_url: string | null;
   created_at: string;
   started_at: string | null;
   completed_at: string | null;

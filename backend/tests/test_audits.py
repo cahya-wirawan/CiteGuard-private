@@ -17,7 +17,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import aio_pika
 import pytest
@@ -31,6 +31,7 @@ from app.factory import create_app
 from app.messaging.topology import AUDIT_CHAPTER, declare_topology
 from app.pipeline.state import ClaimResult, ClaimTask
 from app.settings import Settings
+from app.tracing import Tracing
 from citeguard_contracts import (
     AblationProfile,
     AuditChapterRequested,
@@ -559,6 +560,39 @@ def test_a_failed_run_reports_its_error(
     assert report.status == "FAILED"
     assert report.error == "ToolInputError: no such file"
     assert report.summary is None and report.completed_at is not None
+
+
+class TraceLinks:
+    """Stands in for the LangFuse client behind `app.state.tracing`."""
+
+    def get_trace_url(self, *, trace_id: str) -> str:
+        return f"https://cloud.langfuse.com/project/p1/traces/{trace_id}"
+
+
+def test_the_report_links_the_runs_trace(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    run_id = start(api, new_project(api)).json()["id"]
+    url = f"/api/v1/audits/{run_id}/report"
+    untraced = AuditReport.model_validate(api.get(url).json())
+    assert untraced.trace_id is None and untraced.trace_url is None
+
+    async def started_by_a_traced_worker() -> None:
+        engine = create_engine(migrated_database)
+        try:
+            async with create_session_factory(engine)() as session, session.begin():
+                await AuditRunRepository(session).mark_running(uuid.UUID(run_id), "ab" * 16)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(started_by_a_traced_worker())
+    # Without tracing in the API, the report names the trace but cannot link it.
+    assert api.get(url).json()["trace_url"] is None
+    cast(Any, api.app).state.tracing = Tracing(client=cast(Any, TraceLinks()), host="unused")
+    report = AuditReport.model_validate(api.get(url).json())
+    assert report.trace_id == "ab" * 16
+    assert report.trace_url == f"https://cloud.langfuse.com/project/p1/traces/{'ab' * 16}"
 
 
 def test_another_users_run_looks_like_a_missing_one(api: TestClient, rabbitmq: str) -> None:

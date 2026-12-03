@@ -8,6 +8,8 @@ from fastmcp.server.auth import AccessToken, TokenVerifier
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from citeguard_mcp.tracing import start_tracing
+
 MCP_PATH = "/mcp"
 TOKEN_VARIABLE = "MCP_SERVICE_TOKEN"
 
@@ -54,7 +56,9 @@ def create_server(name: str, version: str, token: str, instructions: str | None 
 
 def serve(server: FastMCP, port: int) -> None:
     """Run the server over Streamable HTTP on all interfaces: in Compose it is
-    reachable only on the internal network (TDD §11.3)."""
+    reachable only on the internal network (TDD §11.3). With LangFuse keys set,
+    its tool calls join the caller's trace (`citeguard_mcp.tracing`)."""
+    start_tracing(release=server.version or "unknown")
     server.run(
         transport="http",
         host="0.0.0.0",  # noqa: S104 - inside the container, behind the internal network

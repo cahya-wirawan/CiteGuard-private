@@ -13,9 +13,15 @@ from datetime import UTC, datetime
 from typing import ClassVar, Protocol
 
 import aio_pika
-from aio_pika.abc import AbstractChannel, AbstractExchange, AbstractRobustConnection
+from aio_pika.abc import (
+    AbstractChannel,
+    AbstractExchange,
+    AbstractRobustConnection,
+    HeadersType,
+)
 
 from app.messaging.topology import declare_topology
+from app.tracing import inject_context
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +82,7 @@ class Broker:
 
     async def publish(self, command: Command, message_id: str | None = None) -> None:
         exchange = await self._exchange()
+        trace_headers: HeadersType = dict(inject_context())
         message = aio_pika.Message(
             command.model_dump_json().encode(),
             content_type="application/json",
@@ -83,6 +90,9 @@ class Broker:
             message_id=message_id,
             type=command.ROUTING_KEY,
             timestamp=datetime.now(UTC),
+            # The W3C trace context, so that the consumer's spans join the
+            # request's trace (TDD §10.2); empty without tracing.
+            headers=trace_headers or None,
         )
         try:
             await exchange.publish(

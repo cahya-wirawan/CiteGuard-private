@@ -21,6 +21,7 @@ does not exist and for a run of another user's project, and so does
 (W3-01): the stored ones first, then live ones from RabbitMQ (`app/audit/stream.py`).
 """
 
+import asyncio
 import contextlib
 import logging
 import uuid
@@ -60,6 +61,7 @@ from app.db.repositories import (
 )
 from app.messaging.broker import Broker, BrokerUnavailable
 from app.messaging.progress import ProgressInbox, subscribe_progress
+from app.tracing import Tracing, current_trace_id, trace_attributes
 
 router = APIRouter(tags=["audits"])
 logger = logging.getLogger(__name__)
@@ -156,6 +158,8 @@ async def create_audit(
         section_heading=body.section_heading,
         bib_path=body.bib_path,
         ablation_profile=AblationProfile.FULL.value,
+        # This request's span is the root of the audit's trace (W3-02).
+        otel_trace_id=current_trace_id(),
     )
     await AuditRunRepository(db).add(run)
     command = AuditChapterRequested(
@@ -167,12 +171,24 @@ async def create_audit(
         ablation_profile=AblationProfile.FULL,
         requested_at=datetime.now(UTC),
     )
-    try:
-        await publisher.publish(command, message_id=str(run.id))
-    except BrokerUnavailable:
-        raise ApiError(
-            503, "broker_unavailable", "The audit could not be queued; try again later."
-        ) from None
+    # The trace's attributes go on this span and, as baggage in the message's
+    # headers, to the worker (TDD §10.2).
+    with trace_attributes(
+        user_id=str(user.id),
+        session_id=str(project.id),
+        metadata={
+            "audit_run_id": str(run.id),
+            "project_id": str(project.id),
+            "ablation_profile": AblationProfile.FULL.value,
+        },
+        tags=[f"profile:{AblationProfile.FULL.value}"],
+    ):
+        try:
+            await publisher.publish(command, message_id=str(run.id))
+        except BrokerUnavailable:
+            raise ApiError(
+                503, "broker_unavailable", "The audit could not be queued; try again later."
+            ) from None
     await db.commit()
     await db.refresh(run)
     response.headers["Location"] = request.url_for("get_audit_report", run_id=run.id).path
@@ -192,17 +208,26 @@ async def create_audit(
     "/audits/{run_id}/report",
     responses={404: {"description": "No such run, or the run of another user's project"}},
 )
-async def get_audit_report(run_id: uuid.UUID, user: CurrentUser, db: SessionDep) -> AuditReport:
+async def get_audit_report(
+    run_id: uuid.UUID, user: CurrentUser, db: SessionDep, request: Request
+) -> AuditReport:
     run = await AuditRunRepository(db).get_for_owner(run_id, user.id)
     if run is None:
         raise ApiError(404, "audit_not_found", "No such audit.")
     claims = await ClaimAuditRepository(db).list_for_run(run.id)
     patches = {p.claim_audit_id: p for p in await RevisionPatchRepository(db).list_for_run(run.id)}
-    return build_report(run, claims, patches)
+    tracing: Tracing | None = getattr(request.app.state, "tracing", None)
+    trace_url = None
+    if tracing is not None and run.otel_trace_id:
+        trace_url = await asyncio.to_thread(tracing.trace_url, run.otel_trace_id)
+    return build_report(run, claims, patches, trace_url)
 
 
 def build_report(
-    run: AuditRun, claims: Sequence[ClaimAudit], patches: dict[uuid.UUID, RevisionPatch]
+    run: AuditRun,
+    claims: Sequence[ClaimAudit],
+    patches: dict[uuid.UUID, RevisionPatch],
+    trace_url: str | None = None,
 ) -> AuditReport:
     summary = run.metrics_summary or {}
     return AuditReport(
@@ -213,6 +238,7 @@ def build_report(
         section_heading=run.section_heading,
         ablation_profile=AblationProfile(run.ablation_profile),
         trace_id=run.otel_trace_id,
+        trace_url=trace_url,
         created_at=run.created_at,
         started_at=run.started_at,
         completed_at=run.completed_at,

@@ -19,11 +19,12 @@ from app.auth.tokens import TokenService
 from app.db.session import create_engine, create_session_factory
 from app.messaging.broker import Broker
 from app.settings import Settings
+from app.tracing import Tracing
 
 API_PREFIX = "/api/v1"
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(api: FastAPI) -> AsyncIterator[None]:
         # The engine connects lazily, so the API starts even while the
@@ -51,6 +52,8 @@ def create_app(settings: Settings) -> FastAPI:
         openapi_url=f"{API_PREFIX}/openapi.json" if docs else None,
     )
     api.state.settings = settings
+    # The LangFuse client, for the trace links in reports; None without tracing.
+    api.state.tracing = tracing
     # Without JWT_SECRET_KEY (allowed in dev mode only), sessions are signed
     # with a per-process key and end when the API restarts.
     secret = settings.jwt_secret_value or secrets.token_urlsafe(32)

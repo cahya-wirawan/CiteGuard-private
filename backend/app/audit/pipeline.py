@@ -53,7 +53,6 @@ from app.pipeline.workflow import build_claim_workflow
 
 APP_NAME: Final = "citeguard"
 EXTRACTION_APP_NAME: Final = "citeguard_extraction"
-USER_ID: Final = "audit-worker"
 
 
 class ClaimRunError(RuntimeError):
@@ -115,7 +114,7 @@ class ClaimExtraction:
         return await self.extract_uncached(request)
 
     async def extract_uncached(self, request: ExtractionRequest) -> GroundedClaims:
-        return await extract_claims(self.runner, request, user_id=USER_ID)
+        return await extract_claims(self.runner, request, user_id=request.user_id)
 
     async def close(self) -> None:
         await _close_toolsets([self.agent])
@@ -166,18 +165,18 @@ class ClaimPipeline:
         sessions = self.runner.session_service
         session = await sessions.create_session(
             app_name=APP_NAME,
-            user_id=USER_ID,
+            user_id=task.user_id,
             state=initial_state(task),
             session_id=str(task.claim_id),
         )
         # The nodes read the claim from the session state; the message only starts the run.
         message = types.Content(role="user", parts=[types.Part(text="audit the claim")])
         async for _ in self.runner.run_async(
-            user_id=USER_ID, session_id=session.id, new_message=message
+            user_id=task.user_id, session_id=session.id, new_message=message
         ):
             pass
         final = await sessions.get_session(
-            app_name=APP_NAME, user_id=USER_ID, session_id=session.id
+            app_name=APP_NAME, user_id=task.user_id, session_id=session.id
         )
         payload = final.state.get(RESULT) if final is not None else None
         if payload is None:

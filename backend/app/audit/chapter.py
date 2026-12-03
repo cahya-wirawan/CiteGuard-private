@@ -44,6 +44,9 @@ from citeguard_contracts import (
     RunFailed,
     VerdictReady,
 )
+from citeguard_contracts.ablation import switches
+from opentelemetry.context import Context
+from opentelemetry.trace import Span
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -54,6 +57,7 @@ from app.db import models
 from app.db.base import generate_uuidv7
 from app.db.repositories import AuditRunRepository
 from app.pipeline.state import ClaimResult, ClaimTask
+from app.tracing import audit_span, claim_span, current_trace_id
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +112,34 @@ def stored_fingerprint(task: ClaimTask, result: ClaimResult) -> str:
     return result.claim_fingerprint or task.fingerprint()
 
 
+def claim_attributes(task: ClaimTask) -> dict[str, str | int | bool]:
+    """The `citeguard.claim` span's attributes known before the claim runs."""
+    return {
+        "claim_id": str(task.claim_id),
+        "cite_key": task.cite_key,
+        "file_path": task.file_path or "",
+        "line_start": task.claim.line_start,
+        "line_end": task.claim.line_end,
+        "ablation_profile": task.ablation_profile.value,
+        "citeguard.constrained_schema": switches(task.ablation_profile).constrained_output,
+    }
+
+
+def record_outcome(span: Span, result: ClaimResult) -> None:
+    """The §10.2 attributes of a claim's outcome; no claim text or quote (those
+    are in the agents' spans already)."""
+    span.set_attributes(
+        {
+            "citeguard.cache_hit": result.cache_hit,
+            "citeguard.verdict": result.verdict.status.value,
+            "citeguard.ungrounded": result.ungrounded,
+            "citeguard.quote_retry_count": result.quote_retry_count,
+            "citeguard.schema_failure_count": result.schema_failure_count,
+            "citeguard.patch": result.patch is not None,
+        }
+    )
+
+
 class ChapterAuditor:
     def __init__(
         self,
@@ -127,24 +159,42 @@ class ChapterAuditor:
         self.concurrency = concurrency
         self.row_wait_seconds = row_wait_seconds
 
-    async def audit(self, request: AuditChapterRequested) -> Outcome:
+    async def audit(
+        self, request: AuditChapterRequested, trace_parent: Context | None = None
+    ) -> Outcome:
         """Raises only before the run is `RUNNING` (the database is unreachable,
-        say), or when marking it `FAILED` fails; the message is then retried."""
+        say), or when marking it `FAILED` fails; the message is then retried.
+
+        A run that is started is one `citeguard.audit_chapter` span, a child of
+        `trace_parent` (the API's span, from the message's headers) if given."""
         run_id = request.audit_run_id
-        status = await self._wait_for_run(run_id)
-        if status is None:
+        row = await self._wait_for_run(run_id)
+        if row is None:
             logger.warning("audit run %s has no row; dropping the message", run_id)
             return Outcome.NO_ROW
-        if status in ("COMPLETED", "FAILED"):
-            logger.info("audit run %s is already %s", run_id, status)
+        if row.status in ("COMPLETED", "FAILED"):
+            logger.info("audit run %s is already %s", run_id, row.status)
             return Outcome.FINISHED_BEFORE
+        with audit_span(
+            audit_run_id=str(run_id),
+            project_id=str(request.project_id),
+            ablation_profile=request.ablation_profile.value,
+            user_id=str(row.triggered_by),
+            parent=trace_parent,
+        ) as span:
+            outcome = await self._audit(request, row.status, str(row.triggered_by))
+            span.set_attribute("citeguard.outcome", outcome.value)
+            return outcome
+
+    async def _audit(self, request: AuditChapterRequested, status: str, user_id: str) -> Outcome:
+        run_id = request.audit_run_id
         events = await RunEvents.open(run_id, self.sessions, self.publisher)
         if status == "RUNNING":
             logger.error("audit run %s was left RUNNING by a stopped worker", run_id)
             await self._fail(events, INTERRUPTED_ERROR, {"stage": "interrupted"})
             return Outcome.INTERRUPTED
         async with self.sessions() as session, session.begin():
-            started = await AuditRunRepository(session).mark_running(run_id)
+            started = await AuditRunRepository(session).mark_running(run_id, current_trace_id())
         if not started:  # taken by another delivery between the read and the update
             logger.info("audit run %s was started elsewhere", run_id)
             return Outcome.FINISHED_BEFORE
@@ -164,9 +214,10 @@ class ChapterAuditor:
                     section_heading=request.section_heading,
                     bib_path=request.bib_path,
                     ablation_profile=request.ablation_profile,
+                    user_id=user_id,
                 )
             )
-            tasks = await self._tasks(request, grounded)
+            tasks = await self._tasks(request, grounded, user_id)
             tally.claims = len(tasks)
             for task in tasks:
                 await events.emit(
@@ -202,13 +253,13 @@ class ChapterAuditor:
 
     # --- steps --------------------------------------------------------------------
 
-    async def _wait_for_run(self, run_id: uuid.UUID) -> str | None:
+    async def _wait_for_run(self, run_id: uuid.UUID) -> models.AuditRun | None:
         deadline = time.monotonic() + self.row_wait_seconds
         while True:
             async with self.sessions() as session:
                 run = await AuditRunRepository(session).get(run_id)
             if run is not None:
-                return run.status
+                return run
             if time.monotonic() >= deadline:
                 return None
             await asyncio.sleep(ROW_POLL_SECONDS)
@@ -221,7 +272,7 @@ class ChapterAuditor:
         return run
 
     async def _tasks(
-        self, request: AuditChapterRequested, grounded: GroundedClaims
+        self, request: AuditChapterRequested, grounded: GroundedClaims, user_id: str
     ) -> list[ClaimTask]:
         if grounded.dropped:
             logger.info(
@@ -245,6 +296,7 @@ class ChapterAuditor:
                     doc_sha256=hashes[claim.cite_key],
                     ablation_profile=request.ablation_profile,
                     file_path=grounded.batch.file_path,
+                    user_id=user_id,
                 )
             )
         return tasks
@@ -256,7 +308,9 @@ class ChapterAuditor:
 
         async def one(task: ClaimTask) -> None:
             async with slots:
-                result = await runner.run(task)
+                with claim_span(claim_attributes(task)) as span:
+                    result = await runner.run(task)
+                    record_outcome(span, result)
             await self._record(task, result, events, tally)
 
         try:

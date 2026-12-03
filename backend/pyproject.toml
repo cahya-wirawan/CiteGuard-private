@@ -20,6 +20,9 @@ dependencies = [
     "langfuse==5.3.0",
     # Pinned: it runs every model call. google-adk 2.15.1 accepts >=1.84,<1.106.3.
     "litellm==1.106.2",
+    "openinference-instrumentation>=0.1.84",
+    "openinference-instrumentation-google-adk==1.1.10",
+    "opentelemetry-instrumentation-fastapi>=0.66b2",
     "pgvector>=0.5.1",
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",

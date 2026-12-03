@@ -91,7 +91,12 @@ class AuditReport(_Report):
     file_path: str = Field(..., description="The audited chapter, relative to the project")
     section_heading: str | None
     ablation_profile: AblationProfile
-    trace_id: str | None = Field(..., description="The run's trace (W3-02), once it has started")
+    trace_id: str | None = Field(
+        ..., description="The run's trace (W3-02): set when tracing was on as the run started"
+    )
+    trace_url: str | None = Field(
+        ..., description="The trace's page in LangFuse, when the API has tracing on too"
+    )
     created_at: AwareDatetime
     started_at: AwareDatetime | None
     completed_at: AwareDatetime | None

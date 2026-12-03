@@ -64,11 +64,15 @@ class ExtractionRequest(BaseModel):
     section_heading: str | None = None
     bib_path: str | None = Field(default=None, description="The project's .bib file, if any")
     ablation_profile: AblationProfile = AblationProfile.FULL
+    user_id: str = Field(
+        default="audit-worker", description="The ADK session's user: the run's author"
+    )
 
     def message(self) -> types.Content:
-        """The user message: the request without the profile, which the model
-        has no use for and which reaches the servers as a header instead."""
-        text = self.model_dump_json(exclude={"ablation_profile"})
+        """The user message: the project, chapter, section and .bib file. The
+        profile reaches the servers as a header instead, and the model has no use
+        for it or for the user."""
+        text = self.model_dump_json(exclude={"ablation_profile", "user_id"})
         return types.Content(role="user", parts=[types.Part(text=text)])
 
     def state(self) -> dict[str, Any]:
