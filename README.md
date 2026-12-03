@@ -138,7 +138,9 @@ External capabilities live in three standalone [FastMCP](https://github.com/jlow
 
 **`corpus-rag-mcp`** (port 8002) searches the indexed papers.
 
-- `search_paper_chunks` fuses BM25 and dense embeddings with Reciprocal Rank Fusion. Lexical matching matters here because claims often hinge on exact metrics and p-values.
+- `search_paper_chunks` fuses BM25 and dense embeddings with Reciprocal Rank Fusion over one cited paper. Lexical matching matters here because claims often hinge on exact metrics and p-values.
+- `get_page_window` returns neighbouring pages for claims that span a page break or a table, and `get_paper_index_status` says whether a paper is indexed.
+- Every call is scoped by project and the database connection is read-only.
 - `query_lightrag_graph` queries LightRAG over Neo4j for multi-hop lineage and contradictions.
 - `get_page_window` fetches neighbouring pages when a claim spans a table or page break.
 - `get_paper_index_status` reports whether a paper is indexed, processing or missing.
@@ -298,7 +300,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `PAPER_MAX_MB` | The largest reference PDF accepted, in megabytes (optional; default 50) |
 | `HIDDEN_TEXT_FILTER` | The ingest worker removes PDF text a reader cannot see (optional; default `true`; `false` only for the `unsanitized` ablation corpus) |
 | `HIDDEN_TEXT_MIN_FONT_PT`, `HIDDEN_TEXT_COLOR_TOLERANCE` | Thresholds of that check: smallest visible font size in points, and how close (per RGB channel, 0 to 1) a text colour may be to its background before it counts as hidden (optional; defaults 2.0 and 0.1) |
-| `DATABASE_URL` | The database that the migrations and the database tests connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
+| `DATABASE_URL` | The database that the migrations, the database tests and `corpus-rag-mcp` (read-only) connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth |
 | `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty). `uv run python -m app.tracing_check` sends one test span |

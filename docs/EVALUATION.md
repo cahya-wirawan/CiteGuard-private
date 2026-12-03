@@ -208,6 +208,8 @@ Measured at the tool, not through the agent, so the result does not depend on ho
 | Contradiction detection rate | Share of the contradiction probes with `graph_conflict_detected = true`. |
 | Contradiction false-positive rate | Share of the remaining ground-truth claims with `graph_conflict_detected = true`. |
 
+The `dense-only` profile reaches `corpus-rag-mcp` as the request header `X-CiteGuard-Ablation-Profile: dense-only` (TDD §4.2). Before the benchmark exists, `search_paper_chunks` is checked on a fictional development set of 24 exact-number queries (`mcp-servers/corpus-rag-mcp/tests/fixtures/retrieval_set.json`). The **proposed** target for W2-04, to be confirmed by the group, is Recall@5 ≥ 0.90 with hybrid search on that set; it is a development check, not a benchmark result, and the benchmark's Recall@5 is reported as measured.
+
 ### Efficiency
 
 | Metric | Definition |
