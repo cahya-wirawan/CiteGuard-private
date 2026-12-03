@@ -1,0 +1,176 @@
+"""The agents assembled into runnable pieces (TDD §3.1, §3.5).
+
+`ClaimExtraction` wraps `claim_extractor` in a runner; `ClaimPipeline` joins
+the three per-claim agents with the deterministic nodes into the workflow of
+`build_claim_workflow` and runs one claim per session. Both are built once per
+process and ablation profile and serve every claim of that profile: the MCP
+toolsets keep one session per project, and each claim gets its own ADK
+session, started with `initial_state(task)`.
+
+The models and MCP endpoints come in as an `AgentConfig`, which
+`AuditSettings.agent_config()` builds for production and tests build with
+scripted models and in-process servers.
+
+The `mono` profile has no separate agents to assemble (one agent with every
+tool, W3-09), so `ClaimPipeline` refuses it.
+"""
+
+import uuid
+from dataclasses import dataclass
+from typing import Final
+
+from citeguard_contracts import AblationProfile, switches
+from google.adk.agents import LlmAgent
+from google.adk.models.base_llm import BaseLlm
+from google.adk.runners import Runner
+from google.adk.sessions.base_session_service import BaseSessionService
+from google.adk.sessions.in_memory_session_service import InMemorySessionService
+from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
+from google.genai import types
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.agents.claim_extractor import (
+    ExtractionRequest,
+    GroundedClaims,
+    build_claim_extractor,
+    extract_claims,
+)
+from app.agents.evidence_retriever import build_evidence_retriever
+from app.agents.faithfulness_judge import build_faithfulness_judge
+from app.agents.mcp import McpEndpoint
+from app.agents.revision_patcher import build_revision_patcher
+from app.db.repositories import PaperRepository
+from app.pipeline.cache import ClaimCache
+from app.pipeline.nodes import build_deterministic_nodes
+from app.pipeline.state import RESULT, ClaimResult, ClaimTask, initial_state
+from app.pipeline.workflow import build_claim_workflow
+
+APP_NAME: Final = "citeguard"
+EXTRACTION_APP_NAME: Final = "citeguard_extraction"
+USER_ID: Final = "audit-worker"
+
+
+class ClaimRunError(RuntimeError):
+    """The workflow ended without a result for the claim."""
+
+
+@dataclass(frozen=True)
+class AgentConfig:
+    """What the agents are built from: the two model tiers and the three servers."""
+
+    fast: BaseLlm
+    strong: BaseLlm
+    latex: McpEndpoint
+    corpus: McpEndpoint
+    academic: McpEndpoint
+
+
+async def _close_toolsets(agents: list[LlmAgent]) -> None:
+    # A runner built on a node does not close the toolsets of the agents in it.
+    for agent in agents:
+        for tool in agent.tools:
+            if isinstance(tool, McpToolset):
+                await tool.close()
+
+
+class ClaimExtraction:
+    """`claim_extractor` and its runner."""
+
+    def __init__(
+        self, config: AgentConfig, session_service: BaseSessionService | None = None
+    ) -> None:
+        self.agent = build_claim_extractor(
+            config.fast, config.latex.url, config.latex.token, config.latex.httpx_client_factory
+        )
+        self.runner = Runner(
+            agent=self.agent,
+            app_name=EXTRACTION_APP_NAME,
+            session_service=session_service or InMemorySessionService(),
+        )
+
+    async def extract(self, request: ExtractionRequest) -> GroundedClaims:
+        return await extract_claims(self.runner, request, user_id=USER_ID)
+
+    async def close(self) -> None:
+        await _close_toolsets([self.agent])
+
+
+class ClaimPipeline:
+    """The per-claim workflow with the real agents, built for one profile."""
+
+    def __init__(
+        self,
+        config: AgentConfig,
+        profile: AblationProfile,
+        cache: ClaimCache,
+        session_service: BaseSessionService | None = None,
+    ) -> None:
+        if not switches(profile).multi_agent:
+            raise ValueError(
+                f"the {profile.value!r} profile runs a single agent, which is not assembled here"
+            )
+        self.profile = profile
+        self.retriever = build_evidence_retriever(
+            config.fast, config.corpus, config.academic, profile
+        )
+        self.judge = build_faithfulness_judge(
+            config.strong, profile, corpus=config.corpus, academic=config.academic
+        )
+        self.patcher = build_revision_patcher(config.strong, config.latex, config.academic, profile)
+        self.workflow = build_claim_workflow(
+            build_deterministic_nodes(cache),
+            evidence_retriever=self.retriever,
+            faithfulness_judge=self.judge,
+            revision_patcher=self.patcher,
+        )
+        self.runner = Runner(
+            node=self.workflow,
+            app_name=APP_NAME,
+            session_service=session_service or InMemorySessionService(),
+        )
+
+    async def run(self, task: ClaimTask) -> ClaimResult:
+        """Runs one claim in a new session (its ID is the claim's) and returns
+        what `result_emitter` produced."""
+        if task.ablation_profile != self.profile:
+            raise ValueError(
+                f"the pipeline was built for {self.profile.value!r}, "
+                f"the claim runs {task.ablation_profile.value!r}"
+            )
+        sessions = self.runner.session_service
+        session = await sessions.create_session(
+            app_name=APP_NAME,
+            user_id=USER_ID,
+            state=initial_state(task),
+            session_id=str(task.claim_id),
+        )
+        # The nodes read the claim from the session state; the message only starts the run.
+        message = types.Content(role="user", parts=[types.Part(text="audit the claim")])
+        async for _ in self.runner.run_async(
+            user_id=USER_ID, session_id=session.id, new_message=message
+        ):
+            pass
+        final = await sessions.get_session(
+            app_name=APP_NAME, user_id=USER_ID, session_id=session.id
+        )
+        payload = final.state.get(RESULT) if final is not None else None
+        if payload is None:
+            raise ClaimRunError(f"the workflow produced no result for claim {task.claim_id}")
+        return ClaimResult.model_validate(payload)
+
+    async def close(self) -> None:
+        await _close_toolsets([self.retriever, self.judge, self.patcher])
+
+
+async def cited_paper_hash(
+    sessions: async_sessionmaker[AsyncSession], project_id: uuid.UUID, cite_key: str
+) -> str | None:
+    """`ClaimTask.doc_sha256`: the hash of the cited paper when it is indexed in
+    the project, otherwise `None`. A paper still being ingested counts as
+    missing, so a NOT_FOUND verdict reached before its chunks exist is never
+    cached under its hash."""
+    async with sessions() as session:
+        paper = await PaperRepository(session).get_by_cite_key(project_id, cite_key)
+    if paper is None or paper.ingest_status != "INDEXED":
+        return None
+    return paper.doc_sha256

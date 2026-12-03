@@ -301,7 +301,8 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `HIDDEN_TEXT_FILTER` | The ingest worker removes PDF text a reader cannot see (optional; default `true`; `false` only for the `unsanitized` ablation corpus) |
 | `HIDDEN_TEXT_MIN_FONT_PT`, `HIDDEN_TEXT_COLOR_TOLERANCE` | Thresholds of that check: smallest visible font size in points, and how close (per RGB channel, 0 to 1) a text colour may be to its background before it counts as hidden (optional; defaults 2.0 and 0.1) |
 | `DATABASE_URL` | The database that the migrations, the database tests and `corpus-rag-mcp` (read-only) connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
-| `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth |
+| `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth (the agents' defaults are the Compose development tokens; required when `ENVIRONMENT=production`) |
+| `LATEX_MCP_URL`, `CORPUS_MCP_URL`, `ACADEMIC_MCP_URL` | Where the agents reach the MCP servers (optional; defaults `http://127.0.0.1:8001/mcp` to `8003`, servers run on the host) |
 | `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud (optional; tracing is off when they are empty). `uv run python -m app.tracing_check` sends one test span |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
@@ -311,6 +312,23 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
 The compose file in the TDD ships development defaults for most of these. Replace every one of them before any non-local deployment.
+
+### Auditing one claim
+
+Until the audit worker exists, one claim can be audited from the command line with the real agents, all on the host. With `LITELLM_BASE_URL` and `LITELLM_API_KEY` exported:
+
+```bash
+docker compose up -d --wait && uv run alembic -c backend/alembic.ini upgrade head
+# The three MCP servers, each in its own terminal. They listen on ports 8001 to 8003 of
+# every interface and answer only requests with their token.
+MCP_SERVICE_TOKEN=dev_latex_token PROJECTS_ROOT=$PWD/projects uv run python -m latex_mcp
+MCP_SERVICE_TOKEN=dev_corpus_token uv run python -m corpus_rag_mcp
+MCP_SERVICE_TOKEN=dev_academic_token uv run python -m academic_search_mcp
+
+uv run python -m app.audit --project <project id> --file chapters/intro.tex --line 42
+```
+
+The project must exist (create it in the frontend or with `POST /api/v1/projects`), its files must be in `projects/<project id>/`, and the cited paper must be uploaded and ingested (`python -m app.workers.ingest_worker`) until it is `INDEXED`; a claim whose paper is not indexed is judged without evidence and never cached. The command prints the verdict, the quote with its page and any patch. When the sentence cites several keys, choose one with `--cite-key`; `--profile` selects an ablation profile (not `mono` yet) and `--json` prints the raw result, including the diff for `git apply`. A second run of an unchanged claim is answered from the claim cache.
 
 ## Evaluation
 
