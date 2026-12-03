@@ -164,12 +164,11 @@ class AuditRunRepository(Repository[AuditRun]):
         return result.all()
 
     async def mark_running(self, run_id: uuid.UUID, otel_trace_id: str | None = None) -> bool:
+        """`otel_trace_id`, the worker's trace, replaces the one the API stored only
+        when given: both are the same trace when the message carried its context."""
+        trace = {"otel_trace_id": otel_trace_id} if otel_trace_id is not None else {}
         return await self._transition(
-            run_id,
-            ("QUEUED",),
-            status="RUNNING",
-            started_at=func.now(),
-            otel_trace_id=otel_trace_id,
+            run_id, ("QUEUED",), status="RUNNING", started_at=func.now(), **trace
         )
 
     async def mark_completed(self, run_id: uuid.UUID, metrics_summary: dict[str, Any]) -> bool:

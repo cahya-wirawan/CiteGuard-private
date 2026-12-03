@@ -326,7 +326,10 @@ async def test_a_chapter_is_audited_stored_and_reported_in_order(sessions: Sessi
     assert asked == ExtractionRequest(
         project_id=seeded.project, file_path=CHAPTER, section_heading="Retrieval for Verification",
         bib_path="references.bib", ablation_profile=AblationProfile.DENSE_ONLY,
+        user_id=str(seeded.user),
     )  # fmt: skip
+    # The agents run as the author who started the run (their ADK sessions and spans).
+    assert {t.user_id for t in runner.tasks} == {str(seeded.user)}
     # Bounded fan-out: five claims, never more than two in flight.
     assert len(runner.tasks) == 5 and runner.most_in_flight == 2
     hashes = {t.cite_key: t.doc_sha256 for t in runner.tasks}

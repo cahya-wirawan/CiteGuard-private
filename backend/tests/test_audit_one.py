@@ -17,19 +17,23 @@ The same world audits a whole chapter through the audit worker's
 `test_audit_worker.py` covers the worker itself with fake agents.
 """
 
+import contextlib
 import hashlib
 import io
 import json
 import math
+import os
 import re
 import shutil
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+import aio_pika
 import pytest
 from app.agents.claim_extractor import ExtractionRequest, GroundedClaims
 from app.agents.mcp import McpEndpoint, tool_result
@@ -49,11 +53,26 @@ from app.audit.extraction_cache import (
 )
 from app.audit.pipeline import AgentConfig, ClaimExtraction, ClaimPipeline, cited_paper_hash
 from app.audit.settings import AuditSettings
+from app.auth.passwords import hash_password
 from app.db.models import AuditRun, Paper, PaperChunk, Project, User, VerifiedClaimCache
 from app.db.models import ExtractionCache as ExtractionCacheRow
 from app.db.repositories import AuditRunRepository, ClaimAuditRepository, RevisionPatchRepository
+from app.factory import create_app
+from app.messaging.topology import AUDIT_CHAPTER, declare_topology
 from app.pipeline.cache import MemoryClaimCache, SqlClaimCache
-from app.workers.audit_worker import Pipelines
+from app.settings import Settings
+from app.tracing import (
+    AUDIT_SPAN,
+    CLAIM_SPAN,
+    CREATE_AUDIT_SPAN,
+    TracingSettings,
+    instrument_agents,
+    instrument_api,
+    require_tracing,
+    start_tracing,
+    uninstrument_agents,
+)
+from app.workers.audit_worker import Pipelines, handle
 from citeguard_contracts import (
     AblationProfile,
     AuditChapterRequested,
@@ -64,9 +83,11 @@ from citeguard_contracts import (
     RawSegment,
 )
 from citeguard_mcp.server import create_server
+from citeguard_mcp.tracing import export_span as mcp_export_span
 from corpus_rag_mcp.embeddings import DIMENSIONS
 from corpus_rag_mcp.server import build_server as build_corpus_server
 from corpus_rag_mcp.store import CorpusStore, pg_dsn
+from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 from fastmcp.utilities.tests import asgi_server
 from google.adk.models._capabilities import LlmCapabilities
@@ -75,6 +96,11 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from latex_mcp.server import build_server as build_latex_server
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.engine import URL
@@ -914,3 +940,282 @@ async def test_an_extraction_of_other_sentences_is_not_cached() -> None:
     no_cache = request.model_copy(update={"ablation_profile": AblationProfile.NO_CACHE})
     await cached.extract(no_cache)
     assert len(calls) == 4
+
+
+# --- one audit, one trace (W3-02) -------------------------------------------------
+#
+# "Done when" of W3-02: one audit appears in LangFuse as a single trace spanning
+# API, worker, agents and tools, with token counts. Here the audit is started
+# through the API (FastAPI instrumentation), its command goes through RabbitMQ
+# with the trace context in the message headers, the worker's `handle` runs it
+# with the real agents (OpenInference's ADK instrumentation, scripted models that
+# report token usage), and the agents call latex-mcp and corpus-rag-mcp over
+# HTTP, whose FastMCP server spans take the context from the request's `_meta`.
+# Every span is recorded; what LangFuse would receive is what the production
+# client (`start_tracing`, with its `export_span` filter and LangFuse's span
+# processor) hands its exporter, here an in-memory one.
+
+LOGIN_SPAN = "POST /api/v1/auth/dev/login"
+_RECORDED = InMemorySpanExporter()
+_TO_LANGFUSE = InMemorySpanExporter()
+
+
+_PROVIDER: list[TracerProvider] = []
+
+
+class WhileTracing(Sampler):
+    """Records spans only while a test sets CITEGUARD_TEST_TRACING=1: the global
+    provider outlives the test that registers it (OpenTelemetry allows one), and
+    the other tests expect an untraced process. The MCP template's tests use the
+    same variable, whichever registers the provider first."""
+
+    def should_sample(
+        self,
+        parent_context: Any,
+        trace_id: int,
+        name: str,
+        kind: Any = None,
+        attributes: Any = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> SamplingResult:
+        if os.environ.get("CITEGUARD_TEST_TRACING") != "1":
+            return SamplingResult(Decision.DROP)
+        # A sampled span starts with the attributes the result carries.
+        return SamplingResult(Decision.RECORD_AND_SAMPLE, attributes)
+
+    def get_description(self) -> str:
+        return "WhileTracing"
+
+
+def tracing_provider() -> TracerProvider:
+    """The test process's global tracer provider, which records every span and
+    which the LangFuse client exports through, as in production (set up once)."""
+    if not _PROVIDER:
+        provider = trace.get_tracer_provider()
+        if not isinstance(provider, TracerProvider):
+            provider = TracerProvider(sampler=WhileTracing())
+            trace.set_tracer_provider(provider)
+        provider.add_span_processor(SimpleSpanProcessor(_RECORDED))
+        tracing = start_tracing(
+            TracingSettings(
+                langfuse_public_key=SecretStr("pk-lf-citeguard-test"),
+                langfuse_secret_key=SecretStr("sk-lf-citeguard-test"),
+                langfuse_host="http://langfuse.invalid",
+            ),
+            span_exporter=_TO_LANGFUSE,
+            tracer_provider=provider,
+        )
+        assert tracing is not None
+        _PROVIDER.append(provider)
+    return _PROVIDER[0]
+
+
+def usage(step: Step, prompt: int, completion: int) -> Step:
+    """The step's answer with the token counts a real model reports."""
+
+    def with_usage(request: LlmRequest) -> LlmResponse:
+        response = step(request)
+        response.usage_metadata = types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=prompt,
+            candidates_token_count=completion,
+            total_token_count=prompt + completion,
+        )
+        return response
+
+    return with_usage
+
+
+async def traced_audit(
+    world: World, client: TestClient, rabbitmq: str, fast: ScriptedLlm, strong: ScriptedLlm
+) -> uuid.UUID:
+    """Starts an audit of the chapter through the API, takes its command from
+    RabbitMQ and runs it with the audit worker's `handle`, as in production."""
+    started = client.post(f"/api/v1/projects/{world.project}/audits", json={"file_path": CHAPTER})
+    assert started.status_code == 202, started.text
+    connection = await aio_pika.connect(rabbitmq)
+    async with connection:
+        channel = await connection.channel()
+        queue = (await declare_topology(channel)).queues[AUDIT_CHAPTER.name]
+        message = await queue.get(timeout=5)
+        config = world.config(fast, strong)
+        extraction = ClaimExtraction(config, cache=SqlExtractionCache(world.sessions))
+        pipelines = Pipelines(config, SqlClaimCache(world.sessions))
+        try:
+            auditor = ChapterAuditor(world.sessions, extraction, pipelines, Recorder(),
+                                     concurrency=3)  # fmt: skip
+            assert await handle(auditor, message) is RunOutcome.COMPLETED
+        finally:
+            await extraction.close()
+            await pipelines.close()
+    return uuid.UUID(started.json()["id"])
+
+
+def counted_cold_models(world: World) -> tuple[RoutedLlm, RoutedLlm]:
+    """`cold_models` whose every answer reports 900 prompt and 40 completion tokens."""
+    fast, strong = cold_models(world)
+    for model in (fast, strong):
+        model.steps = [usage(step, 900, 40) for step in model.steps]
+        model.scripts = {key: [usage(step, 900, 40) for step in script]
+                         for key, script in model.scripts.items()}  # fmt: skip
+    return fast, strong
+
+
+async def with_password(world: World) -> User:
+    """The seeded author, given a password so that they can log in to the API."""
+    async with world.sessions() as session, session.begin():
+        user = await session.scalar(select(User).where(User.email == "author@example.test"))
+        assert user is not None
+        user.password_hash = hash_password("correct horse")
+    return user
+
+
+@contextlib.contextmanager
+def author_client(
+    world: World, rabbitmq: str, tmp_path: Path, provider: TracerProvider | None
+) -> Iterator[TestClient]:
+    """The API, instrumented as `app.main` does it, with the author logged in."""
+    settings = Settings(
+        database_url=world.settings.database_url,
+        rabbitmq_url=rabbitmq,
+        paper_storage_dir=tmp_path / "papers",
+        jwt_secret_key=SecretStr("s" * 40),
+    )
+    api = create_app(settings)
+    instrument_api(api, tracer_provider=provider)
+    with TestClient(api) as client:
+        credentials = {"email": "author@example.test", "password": "correct horse"}
+        login = client.post("/api/v1/auth/dev/login", json=credentials)
+        assert login.status_code == 200, login.text
+        yield client
+
+
+async def test_one_audit_is_one_trace(
+    world: World, rabbitmq: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CITEGUARD_TEST_TRACING", "1")
+    provider = tracing_provider()
+    _RECORDED.clear()
+    _TO_LANGFUSE.clear()
+    instrument_agents(tracer_provider=provider)
+    fast, strong = counted_cold_models(world)
+    user = await with_password(world)
+    try:
+        with author_client(world, rabbitmq, tmp_path, provider) as client:
+            run_id = await traced_audit(world, client, rabbitmq, fast, strong)
+            provider.force_flush()
+            recorded = [s for s in _RECORDED.get_finished_spans() if s.name != LOGIN_SPAN]
+            sent = list(_TO_LANGFUSE.get_finished_spans())
+            # The same chapter again: every claim from the cache, no model call.
+            _RECORDED.clear()
+            _TO_LANGFUSE.clear()
+            await traced_audit(world, client, rabbitmq, *uncalled())
+            provider.force_flush()
+            warm = list(_TO_LANGFUSE.get_finished_spans())
+    finally:
+        uninstrument_agents()
+    async with world.sessions() as session:
+        run = await AuditRunRepository(session).get(run_id)
+    assert run is not None and run.status == "COMPLETED"
+
+    # One trace: the API's span, the worker, the agents and the MCP servers.
+    (trace_id,) = {format(s.context.trace_id, "032x") for s in recorded}
+    assert run.otel_trace_id == trace_id
+    names = Counter(s.name for s in sent)
+    (root,) = [s for s in sent if s.parent is None]
+    assert root.name == CREATE_AUDIT_SPAN
+    (audit_span,) = [s for s in sent if s.name == AUDIT_SPAN]
+    assert audit_span.parent is not None and audit_span.parent.span_id == root.context.span_id
+    sent_ids = {s.context.span_id for s in sent}
+    orphans = [s.name for s in sent if s.parent is not None and s.parent.span_id not in sent_ids]
+    assert orphans == [], "every exported span hangs off an exported parent"
+
+    # §10.2's attributes, and LangFuse's trace attributes on every exported span.
+    attributes = dict(audit_span.attributes or {})
+    assert attributes["ablation_profile"] == "full"
+    assert attributes["audit_run_id"] == str(run_id)
+    assert attributes["project_id"] == str(world.project)
+    assert attributes["citeguard.outcome"] == "COMPLETED"
+    for span in sent:
+        span_attributes = span.attributes or {}
+        assert span_attributes.get("user.id") == str(user.id), span.name
+        assert span_attributes.get("session.id") == str(world.project), span.name
+        assert span_attributes.get("langfuse.trace.name") == AUDIT_SPAN, span.name
+    claims = [dict(s.attributes or {}) for s in sent if s.name == CLAIM_SPAN]
+    outcomes = sorted((c["cite_key"], c["citeguard.verdict"], c["citeguard.patch"]) for c in claims)
+    assert outcomes == [
+        (KEY, "SUPPORTED", False), (NOVAK, "NOT_FOUND", True), (OKAFOR, "NOT_FOUND", False),
+    ]  # fmt: skip
+    assert all(c["citeguard.cache_hit"] is False and c["citeguard.constrained_schema"] is True
+               for c in claims)  # fmt: skip
+
+    # The agents, their model calls with token counts, and the tools on both sides.
+    for agent in ("claim_extractor", "evidence_retriever", "faithfulness_judge",
+                  "revision_patcher"):  # fmt: skip
+        assert names[f"agent_run [{agent}]"] >= 1, agent
+    counted = [s.attributes or {} for s in sent if s.name == "call_llm"]
+    assert len(counted) == fast.calls + strong.calls == 14
+    assert all(c.get("llm.token_count.prompt") == 900 and c.get("llm.token_count.completion") == 40
+               for c in counted)  # fmt: skip
+    for tool in ("parse_latex_section", "search_paper_chunks", "search_candidate_citations"):
+        assert names[f"execute_tool {tool}"] >= 1, tool
+        assert names[f"MCP send tools/call {tool}"] >= 1, tool
+        assert names[f"tools/call {tool}"] >= 1, tool
+    searches = [s.attributes or {} for s in sent if s.name == "tools/call search_paper_chunks"]
+    assert any(float(str(a.get("citeguard.rrf_top_score", 0))) > 0 for a in searches)
+
+    # Not sent: other requests, the MCP session set-up and the deterministic nodes.
+    unsent = ("initialize", "tools/list", "MCP send initialize", "MCP send tools/list",
+              "invoke_node ")  # fmt: skip
+    assert not any(name.startswith(unsent) for name in names)
+    assert len(recorded) > len(sent)
+    # An MCP server sends its own tool-call spans and nothing else.
+    assert sorted(s.name for s in recorded if mcp_export_span(s)) == sorted(
+        n for n in names.elements() if n.startswith("tools/call ")
+    )
+    print(f"{len(sent)} of {len(recorded)} spans sent: {dict(names)}")
+
+    # What an audit costs in LangFuse units (one per observation, TDD §10.2):
+    # the counts the quota estimate is based on.
+    warm_names = Counter(s.name for s in warm)
+    assert warm_names[CLAIM_SPAN] == 3 and "call_llm" not in warm_names
+    assert all((s.attributes or {}).get("citeguard.cache_hit") for s in warm
+               if s.name == CLAIM_SPAN)  # fmt: skip
+    assert (len(sent), len(warm)) == (52, 13), (dict(names), dict(warm_names))
+
+
+@pytest.mark.live
+async def test_one_audit_reaches_langfuse_as_one_trace(
+    world: World, rabbitmq: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The W3-02 live check: the same audit as above (scripted models, so no
+    LiteLLM server is needed) sent to the LangFuse project of LANGFUSE_HOST,
+    LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY. It costs about 55 units. Run it
+    with PostgreSQL and RabbitMQ up, and open the printed URL:
+
+        RABBITMQ_MGMT_HOST_PORT=15674 uv run pytest -m live -s \\
+            backend/tests/test_audit_one.py::test_one_audit_reaches_langfuse_as_one_trace
+    """
+    settings = TracingSettings()
+    if not settings.configured:
+        pytest.skip("LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are not set")
+    monkeypatch.setenv("CITEGUARD_TEST_TRACING", "1")  # if a test provider is registered
+    tracing = require_tracing(settings)
+    assert tracing is not None
+    instrument_agents()
+    fast, strong = counted_cold_models(world)
+    await with_password(world)
+    try:
+        with author_client(world, rabbitmq, tmp_path, None) as client:
+            run_id = await traced_audit(world, client, rabbitmq, fast, strong)
+            report = client.get(f"/api/v1/audits/{run_id}/report").json()
+    finally:
+        uninstrument_agents()
+    tracing.client.flush()
+    assert report["status"] == "COMPLETED" and report["trace_id"]
+    url = tracing.trace_url(report["trace_id"])
+    print(f"\nOne audit, one trace: {url}")
+    print("Expect: the root 'POST /api/v1/projects/{project_id}/audits', below it")
+    print("'citeguard.audit_chapter' with three 'citeguard.claim' spans, the four agents,")
+    print("14 model calls with 900/40 tokens each, and the MCP tool calls on both sides.")
+    assert url is not None

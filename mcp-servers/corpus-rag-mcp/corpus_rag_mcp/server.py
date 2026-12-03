@@ -29,6 +29,7 @@ from citeguard_contracts import ChunkHit, GraphContext, IndexStatus, PageText
 from citeguard_contracts.ablation import PROFILE_HEADER as PROFILE_HEADER_NAME
 from citeguard_contracts.ablation import AblationProfile, Switches, switches
 from citeguard_mcp import create_server, load_token, serve
+from citeguard_mcp.tracing import annotate
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
@@ -232,6 +233,11 @@ def build_server(
         if profile_switches().lexical_retrieval:
             rankings.append(await corpus.lexical_ranking(paper.id, query))
         fused = rrf(rankings)[:top_k]
+        annotate(
+            rrf_top_score=fused[0][1] if fused else 0.0,
+            lexical_retrieval=len(rankings) > 1,
+            hits=len(fused),
+        )
         rows = await corpus.chunks([chunk_id for chunk_id, _ in fused])
         return [
             ChunkHit(
@@ -259,6 +265,7 @@ def build_server(
         for comparative claims and for claims that credit a result to a paper that
         may only repeat it."""
         project = _project(project_id)
+        annotate(lightrag_mode=mode)
         if not profile_switches().graph_retrieval:
             raise ToolError(
                 "query_lightrag_graph is disabled in this audit run (ablation profile "

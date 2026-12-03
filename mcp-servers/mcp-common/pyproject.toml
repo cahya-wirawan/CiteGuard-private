@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
 dependencies = [
     "fastmcp>=4.2.6",
+    "langfuse==5.3.0",
 ]
 
 [build-system]
