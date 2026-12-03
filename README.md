@@ -260,25 +260,35 @@ The PDF parser Docling (with a CPU build of PyTorch, about 1.8 GB installed) is 
 
 ## Running it
 
-The data services run today; the application services are added during week 1 and 2:
+The whole stack runs in Docker Compose: the data services, the three MCP servers, the API and the frontend by default, and the two workers, which need the LiteLLM server, behind the `workers` profile.
 
 ```bash
-cp .env.example .env        # set LITELLM_BASE_URL and LITELLM_API_KEY at minimum
-docker compose up -d --wait # start the stack and wait until it is healthy
-docker compose down         # stop it; add --volumes to delete the data as well
+cp .env.example .env                              # set LITELLM_BASE_URL and LITELLM_API_KEY for the workers
+docker compose --profile workers up -d --build --wait   # build the images, start everything, wait until healthy
+docker compose exec backend-api python -m app.auth.seed # the demo account researcher@citeguard.local / citeguard-demo
+docker compose --profile workers down             # stop it; add --volumes to delete the data as well
 ```
 
-Local endpoints. Every port is bound to `127.0.0.1`, so only this machine can reach it.
+Then, in the browser at http://localhost:5173:
 
-| Service | Address | Available |
-| :--- | :--- | :--- |
-| PostgreSQL | `127.0.0.1:15432` by default; override with `POSTGRES_HOST_PORT` | yes |
-| Neo4j browser | http://localhost:7474 (user `neo4j`) | yes |
-| RabbitMQ | AMQP on `127.0.0.1:15673` (`RABBITMQ_HOST_PORT`); management UI at http://localhost:15672 (`RABBITMQ_MGMT_HOST_PORT`) | yes |
-| API | http://localhost:8000, interactive docs at `/api/v1/docs` in development | on the host: `uv run uvicorn app.main:app --reload`; in Compose from a later task |
-| Frontend | http://localhost:5173 | on the host: `corepack pnpm dev` in `frontend/`, which forwards `/api` to the API; in Compose from a later task |
+1. Log in with the demo account (or register one) and create a project. Its page shows the project ID in the address bar.
+2. Put the thesis into `projects/<project id>/` on the host (for example `projects/<project id>/chapters/related-work.tex` and `references.bib`). The directory is mounted read-only into the containers; `PROJECTS_DIR` moves it elsewhere.
+3. Upload the cited papers' PDFs on the project's **Corpus** page and wait until they are indexed.
+4. Back on the project page, choose the chapter (and optionally a section) and select **Start the audit**. The workbench opens and fills in claim by claim; the telemetry drawer below it shows each claim's agent steps, the tokens and cache hits, and, with LangFuse keys set, a link to the run's trace.
 
-The first start downloads the images and the Neo4j APOC plugin, which needs internet access and takes a few minutes. Later starts take under a minute.
+Without `--profile workers` the stack starts without the audit and ingest workers: the UI, the corpus and past audits work, and a new audit stays queued until the audit worker runs. The audit worker refuses to start without `LITELLM_BASE_URL` and `LITELLM_API_KEY`. The first build and start take several minutes (the ingest image bundles Docling and its models, and Neo4j downloads its APOC plugin on first start).
+
+Local endpoints. Every port is bound to `127.0.0.1`, so only this machine can reach it; the MCP servers publish none.
+
+| Service | Address |
+| :--- | :--- |
+| Frontend | http://localhost:5173 (`FRONTEND_HOST_PORT`); it forwards `/api` to the API. On the host instead: `corepack pnpm dev` in `frontend/` |
+| API | http://localhost:18000 (`API_HOST_PORT`), interactive docs at `/api/v1/docs` in development. On the host instead: `uv run uvicorn app.main:app --reload` (port 8000) |
+| PostgreSQL | `127.0.0.1:15432` (`POSTGRES_HOST_PORT`) |
+| Neo4j browser | http://localhost:7474 (user `neo4j`) |
+| RabbitMQ | AMQP on `127.0.0.1:15673` (`RABBITMQ_HOST_PORT`); management UI at http://localhost:15672 (`RABBITMQ_MGMT_HOST_PORT`) |
+
+If one of these host ports is taken on your machine, set the variable in `.env`. When you change `FRONTEND_HOST_PORT`, set `FRONTEND_URL` (and, for Google login, `GOOGLE_REDIRECT_URI`) to the new origin as well.
 
 Environment variables, listed with comments in [`.env.example`](.env.example):
 
@@ -291,7 +301,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated (optional; default `http://localhost:5173`) |
 | `FRONTEND_URL` | Where the browser is sent after Google login (optional; default `http://localhost:5173`) |
 | `API_PROXY_TARGET` | Where the Vite dev server forwards `/api` (optional, host development only; default `http://127.0.0.1:8000`) |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode (in Compose the redirect defaults to `http://localhost:5173/api/v1/auth/google/callback`, through the frontend) |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
 | `RABBITMQ_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` | The host ports for RabbitMQ's AMQP listener and management API (optional; defaults 15673 and 15672) |
@@ -304,7 +314,9 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth (the agents' defaults are the Compose development tokens; required when `ENVIRONMENT=production`) |
 | `LATEX_MCP_URL`, `CORPUS_MCP_URL`, `ACADEMIC_MCP_URL` | Where the agents reach the MCP servers (optional; defaults `http://127.0.0.1:8001/mcp` to `8003`, servers run on the host) |
 | `AUDIT_CLAIM_CONCURRENCY` | How many claims of one run the audit worker audits at a time (optional; default 4, 1 to 32) |
-| `PROJECTS_ROOT` | Where `latex-mcp` reads thesis projects (optional; default `/data/projects`, the read-only mount in Compose) |
+| `PROJECTS_DIR` | The host directory with the thesis projects, one subdirectory per project ID, mounted read-only into `latex-mcp` and the API (optional; default `./projects`) |
+| `PROJECTS_ROOT` | Where `latex-mcp` and the API read thesis projects inside their process (Compose sets `/data/projects`, the mount of `PROJECTS_DIR`). `latex-mcp` defaults to `/data/projects`; the API reads no files without it, and the workbench then shows the claims without the chapter's text |
+| `API_HOST_PORT`, `FRONTEND_HOST_PORT` | The host ports of the API and the frontend in Compose (optional; defaults 18000 and 5173) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud for the API, the audit worker and the MCP servers (optional; tracing is off when they are empty, and keys LangFuse refuses stop the service). One audit is one trace (TDD §10.2). `uv run python -m app.tracing_check` sends one test span |
 | `LANGFUSE_HOST` | LangFuse endpoint, by default the EU cloud `https://cloud.langfuse.com` |
 | `LIGHTRAG_DB_PASSWORD` | The LightRAG database role, which the first migration creates with this password (required when `ENVIRONMENT=production`) |
@@ -313,11 +325,11 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LIGHTRAG_WORKING_DIR` | LightRAG's state directory in the ingest worker and `corpus-rag-mcp` (optional; default `/tmp/citeguard-lightrag`; need not persist) |
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
-The compose file in the TDD ships development defaults for most of these. Replace every one of them before any non-local deployment.
+`docker-compose.yml` ships development defaults for most of these. Replace every one of them before any non-local deployment.
 
 ### Auditing one claim
 
-Until the audit worker exists, one claim can be audited from the command line with the real agents, all on the host. With `LITELLM_BASE_URL` and `LITELLM_API_KEY` exported:
+Without the stack, one claim can be audited from the command line with the real agents, all on the host. With `LITELLM_BASE_URL` and `LITELLM_API_KEY` exported:
 
 ```bash
 docker compose up -d --wait && uv run alembic -c backend/alembic.ini upgrade head

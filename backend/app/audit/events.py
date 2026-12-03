@@ -21,6 +21,7 @@ from typing import Any, Protocol, TypeVar
 import aio_pika
 from aio_pika.abc import AbstractExchange
 from citeguard_contracts import (
+    AgentStep,
     CacheHit,
     ClaimExtracted,
     PatchReady,
@@ -39,7 +40,9 @@ logger = logging.getLogger(__name__)
 
 PUBLISH_TIMEOUT_SECONDS = 5.0
 
-E = TypeVar("E", ClaimExtracted, CacheHit, VerdictReady, PatchReady, RunCompleted, RunFailed)
+E = TypeVar(
+    "E", ClaimExtracted, AgentStep, CacheHit, VerdictReady, PatchReady, RunCompleted, RunFailed
+)
 
 
 class EventPublisher(Protocol):

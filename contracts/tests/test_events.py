@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from citeguard_contracts import (
+    AgentStep,
     CacheHit,
     ClaimExtracted,
     PatchReady,
@@ -28,6 +29,7 @@ EVENTS: list[ProgressEvent] = [
     ClaimExtracted(
         **BASE, seq=0, claim_id=CLAIM, file_path="ch.tex", line_start=3, line_end=3, cite_key="k"
     ),
+    AgentStep(**BASE, seq=1, claim_id=CLAIM, agent="faithfulness_judge", tokens=1234),
     CacheHit(**BASE, seq=1, claim_id=CLAIM),
     VerdictReady(**BASE, seq=2, claim_id=CLAIM, status="CONTRADICTED", confidence=0.9),  # type: ignore[arg-type]
     PatchReady(**BASE, seq=3, claim_id=CLAIM, patch_id=uuid.uuid4()),
@@ -39,6 +41,7 @@ EVENTS: list[ProgressEvent] = [
 def test_every_event_type_is_covered() -> None:
     assert {e.type for e in EVENTS} == {
         "CLAIM_EXTRACTED",
+        "AGENT_STEP",
         "CACHE_HIT",
         "VERDICT_READY",
         "PATCH_READY",
@@ -55,7 +58,7 @@ def test_events_round_trip_through_json_to_the_right_class(event: ProgressEvent)
 
 
 def test_only_run_completed_and_run_failed_end_a_run() -> None:
-    assert [is_terminal(e) for e in EVENTS] == [False, False, False, False, True, True]
+    assert [is_terminal(e) for e in EVENTS] == [False, False, False, False, False, True, True]
 
 
 def body(**fields: Any) -> str:
@@ -72,15 +75,30 @@ def body(**fields: Any) -> str:
         body(type="CACHE_HIT", claim_id=str(CLAIM), seq=-1),
         body(claim_id=str(CLAIM)),
         "not json",
+        body(type="AGENT_STEP", claim_id=str(CLAIM), agent="result_emitter"),
+        body(type="AGENT_STEP", claim_id=str(CLAIM), agent="quote_verifier", tokens=-1),
     ],
-    ids=["unknown-type", "naive-time", "negative-seq", "no-type", "not-json"],
+    ids=[
+        "unknown-type",
+        "naive-time",
+        "negative-seq",
+        "no-type",
+        "not-json",
+        "unknown-agent",
+        "negative-tokens",
+    ],
 )
 def test_invalid_events_are_rejected(raw: str) -> None:
     with pytest.raises(ValidationError):
         parse_progress_event(raw)
 
 
+def test_an_agent_step_counts_no_tokens_by_default() -> None:
+    step = parse_progress_event(body(type="AGENT_STEP", claim_id=str(CLAIM), agent="cache_router"))
+    assert isinstance(step, AgentStep) and step.tokens == 0
+
+
 def test_events_are_immutable() -> None:
-    event = EVENTS[1]
+    event = EVENTS[2]
     with pytest.raises(ValidationError):
         event.seq = 99

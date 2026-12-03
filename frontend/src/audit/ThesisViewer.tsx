@@ -30,14 +30,24 @@ import { useEffect, useRef } from "react";
 
 import { type ClaimGroup, type LocatedGroup, VARIANT_LABEL, variantOf } from "@/audit/claims";
 
+/** A claim of a live run that has no verdict yet (W3-03): only its lines are known. */
+export interface PendingClaim {
+  claim_id: string;
+  cite_key: string;
+  line_start: number;
+  line_end: number;
+}
+
 interface ViewerState {
   located: LocatedGroup[];
+  pending: PendingClaim[];
   selected: string | null;
   decorations: DecorationSet;
   pills: RangeSet<GutterMarker>;
 }
 
 const setLocated = StateEffect.define<LocatedGroup[]>();
+const setPending = StateEffect.define<PendingClaim[]>();
 const setSelected = StateEffect.define<string | null>();
 
 /** Called with a claim_id when the reader picks a claim in the viewer. */
@@ -96,9 +106,56 @@ class PillMarker extends GutterMarker {
   }
 }
 
-function build(located: LocatedGroup[], selected: string | null) {
+/** The margin pill of lines whose claims are still being audited. */
+class PendingMarker extends GutterMarker {
+  constructor(readonly claims: PendingClaim[]) {
+    super();
+  }
+
+  override eq(other: PendingMarker): boolean {
+    return (
+      other.claims.length === this.claims.length &&
+      other.claims.every((claim, i) => claim.claim_id === this.claims[i]?.claim_id)
+    );
+  }
+
+  override toDOM(): Node {
+    const pill = document.createElement("span");
+    pill.className = "cg-pill cg-pending";
+    const first = this.claims[0]!;
+    const lines =
+      first.line_start === first.line_end
+        ? `Line ${first.line_start}`
+        : `Lines ${first.line_start}–${first.line_end}`;
+    pill.title = `${lines}. ${this.claims.map((c) => c.cite_key).join(", ")}: being audited`;
+    pill.textContent = "…";
+    return pill;
+  }
+}
+
+function build(
+  doc: EditorState["doc"],
+  located: LocatedGroup[],
+  pending: PendingClaim[],
+  selected: string | null,
+) {
   const marks: CmRange<Decoration>[] = [];
   const pills: CmRange<GutterMarker>[] = [];
+  // Claims still being audited: their lines are tinted and get a pending pill,
+  // unless a finished claim of the same sentence already has a pill there.
+  const byLine = new Map<number, PendingClaim[]>();
+  for (const claim of pending) {
+    if (claim.line_start > doc.lines) continue;
+    byLine.set(claim.line_start, [...(byLine.get(claim.line_start) ?? []), claim]);
+  }
+  const occupied = new Set(located.map(({ sentence }) => doc.lineAt(sentence.from).number));
+  for (const [line, claims] of [...byLine.entries()].sort(([a], [b]) => a - b)) {
+    const last = Math.min(Math.max(...claims.map((c) => c.line_end)), doc.lines);
+    for (let number = line; number <= last; number++) {
+      marks.push(Decoration.line({ class: "cg-pending-line" }).range(doc.line(number).from));
+    }
+    if (!occupied.has(line)) pills.push(new PendingMarker(claims).range(doc.line(line).from));
+  }
   for (const { group, sentence, cites } of located) {
     const isSelected = group.claims.some((claim) => claim.claim_id === selected);
     const variant = variantOf(group.primary);
@@ -129,15 +186,24 @@ function build(located: LocatedGroup[], selected: string | null) {
 }
 
 const viewerField = StateField.define<ViewerState>({
-  create: () => ({ located: [], selected: null, decorations: Decoration.none, pills: RangeSet.empty }),
+  create: () => ({
+    located: [],
+    pending: [],
+    selected: null,
+    decorations: Decoration.none,
+    pills: RangeSet.empty,
+  }),
   update(value, transaction) {
-    let { located, selected } = value;
+    let { located, pending, selected } = value;
     let changed = false;
     for (const effect of transaction.effects) {
       if (effect.is(setLocated)) [located, changed] = [effect.value, true];
+      if (effect.is(setPending)) [pending, changed] = [effect.value, true];
       if (effect.is(setSelected)) [selected, changed] = [effect.value, true];
     }
-    return changed ? { located, selected, ...build(located, selected) } : value;
+    return changed
+      ? { located, pending, selected, ...build(transaction.state.doc, located, pending, selected) }
+      : value;
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
@@ -185,11 +251,21 @@ const pickHandlers = EditorView.domEventHandlers({
 export interface ThesisViewerProps {
   source: string;
   located: LocatedGroup[];
+  /** Claims of a live run without a verdict yet. */
+  pending?: PendingClaim[];
   selectedClaimId: string | null;
   onSelect: (claimId: string) => void;
 }
 
-export function ThesisViewer({ source, located, selectedClaimId, onSelect }: ThesisViewerProps) {
+const NONE: PendingClaim[] = [];
+
+export function ThesisViewer({
+  source,
+  located,
+  pending = NONE,
+  selectedClaimId,
+  onSelect,
+}: ThesisViewerProps) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const select = useRef(onSelect);
@@ -226,8 +302,8 @@ export function ThesisViewer({ source, located, selectedClaimId, onSelect }: The
   }, [source]);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: setLocated.of(located) });
-  }, [located, source]);
+    view.current?.dispatch({ effects: [setLocated.of(located), setPending.of(pending)] });
+  }, [located, pending, source]);
 
   useEffect(() => {
     const editor = view.current;

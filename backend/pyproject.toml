@@ -22,6 +22,9 @@ dependencies = [
     "litellm==1.106.2",
     # The API reads the knowledge graph for the lineage and graph views (W3-08);
     # the driver is pure Python (about 4 MB with pytz).
+    # ADK's MCP toolset and the extraction cache's latex-mcp client import it;
+    # ADK does not declare it, and only the MCP servers brought it in before.
+    "mcp>=2.3.0",
     "neo4j>=6.4.1",
     "openinference-instrumentation>=0.1.84",
     "openinference-instrumentation-google-adk==1.1.10",

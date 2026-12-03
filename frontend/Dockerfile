@@ -11,7 +11,8 @@ RUN corepack enable && pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-FROM nginx:1.27-alpine AS runtime
+# The unprivileged variant runs nginx as a non-root user, so it listens on 8080.
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /build/frontend/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080

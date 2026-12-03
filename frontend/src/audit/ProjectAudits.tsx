@@ -1,0 +1,245 @@
+/* The project page's audits (W3-03): start an audit of a chapter, and the
+   project's runs, newest first, each opening the live workbench.
+
+   The chapter is chosen from the project directory's files when the API can
+   read it (GET /projects/{id}/files); otherwise its path is typed. Every audit
+   started here runs the full system (the API allows no other profile). */
+
+import { CircleAlert, CircleCheck, Loader2, Play } from "lucide-react";
+import { type FormEvent, useId, useState } from "react";
+import { Link, useNavigate } from "react-router";
+
+import { useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ApiError, type AuditRunListItem, describeError } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { FormError } from "@/pages/LoginPage";
+
+const isChapter = (path: string) => /\.(tex|md)$/i.test(path);
+const isBib = (path: string) => /\.bib$/i.test(path);
+
+const selectClass =
+  "flex h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+function startError(error: unknown): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "chapter_not_found":
+        return error.detail ?? "The chapter is not in the project directory.";
+      case "broker_unavailable":
+        return "The audit queue is not available, so no audit was started. Try again in a moment.";
+    }
+  }
+  return describeError(error);
+}
+
+export function StartAuditForm({ projectId }: { projectId: string }) {
+  const id = useId();
+  const navigate = useNavigate();
+  const files = useProjectFiles(projectId);
+  const start = useStartAudit(projectId);
+  const listed = files.data?.items ?? [];
+  const chapters = listed.filter((file) => isChapter(file.path));
+  const bibs = listed.filter((file) => isBib(file.path));
+  // Without a listing (the API cannot read the project directory) the path is typed.
+  const typed = files.isError || (files.isSuccess && chapters.length === 0);
+
+  const [chapter, setChapter] = useState("");
+  const [bib, setBib] = useState<string | null>(null);
+  const [section, setSection] = useState("");
+  const chosenChapter = typed ? chapter : chapter || (chapters[0]?.path ?? "");
+  const defaultBib = bibs.find((file) => file.path.endsWith("references.bib")) ?? bibs[0];
+  const chosenBib = bib ?? (typed ? "" : (defaultBib?.path ?? ""));
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!chosenChapter.trim()) return;
+    start.mutate(
+      {
+        filePath: chosenChapter.trim(),
+        sectionHeading: section.trim() || undefined,
+        bibPath: chosenBib.trim() || undefined,
+      },
+      { onSuccess: (run) => void navigate(`/projects/${projectId}/audits/${run.id}`) },
+    );
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Audit a chapter</CardTitle>
+        <CardDescription>
+          Every cited sentence is checked against its paper. The workbench opens and fills in claim
+          by claim.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-chapter`}>Chapter</Label>
+            {typed ? (
+              <Input
+                id={`${id}-chapter`}
+                value={chapter}
+                onChange={(event) => setChapter(event.target.value)}
+                placeholder="chapters/related-work.tex"
+                className="font-mono"
+                required
+              />
+            ) : (
+              <select
+                id={`${id}-chapter`}
+                value={chosenChapter}
+                onChange={(event) => setChapter(event.target.value)}
+                disabled={files.isPending}
+                className={cn(selectClass, "font-mono")}
+              >
+                {files.isPending && <option value="">Loading the files…</option>}
+                {chapters.map((file) => (
+                  <option key={file.path} value={file.path}>
+                    {file.path}
+                  </option>
+                ))}
+              </select>
+            )}
+            {typed && (
+              <p className="text-xs text-muted-foreground">
+                {files.isError
+                  ? "The project's files cannot be listed here; type the chapter's path in the project directory."
+                  : "No .tex or .md file was found in the project directory yet; type the chapter's path."}
+              </p>
+            )}
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor={`${id}-bib`}>Bibliography</Label>
+            {typed ? (
+              <Input
+                id={`${id}-bib`}
+                value={chosenBib}
+                onChange={(event) => setBib(event.target.value)}
+                placeholder="references.bib (optional)"
+                className="font-mono"
+              />
+            ) : (
+              <select
+                id={`${id}-bib`}
+                value={chosenBib}
+                onChange={(event) => setBib(event.target.value)}
+                disabled={files.isPending}
+                className={cn(selectClass, "font-mono")}
+              >
+                <option value="">None</option>
+                {bibs.map((file) => (
+                  <option key={file.path} value={file.path}>
+                    {file.path}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div className="grid gap-2 sm:col-span-2">
+            <Label htmlFor={`${id}-section`}>Section (optional)</Label>
+            <Input
+              id={`${id}-section`}
+              value={section}
+              onChange={(event) => setSection(event.target.value)}
+              placeholder="Audit only this section, e.g. Retrieval for Verification"
+            />
+          </div>
+          <div className="flex flex-col gap-3 sm:col-span-2">
+            {start.isError && <FormError message={startError(start.error)} />}
+            <Button type="submit" disabled={start.isPending || !chosenChapter.trim()} className="self-start">
+              {start.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
+              Start the audit
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+const STATUS_TEXT: Record<AuditRunListItem["status"], string> = {
+  QUEUED: "Queued",
+  RUNNING: "Running",
+  COMPLETED: "Completed",
+  FAILED: "Failed",
+};
+
+function RunStatus({ run }: { run: AuditRunListItem }) {
+  const Icon =
+    run.status === "COMPLETED" ? CircleCheck : run.status === "FAILED" ? CircleAlert : Loader2;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
+        run.status === "COMPLETED" && "bg-status-supported-soft text-status-supported",
+        run.status === "FAILED" && "bg-status-contradicted-soft text-status-contradicted",
+        (run.status === "QUEUED" || run.status === "RUNNING") && "bg-muted text-muted-foreground",
+      )}
+    >
+      <Icon
+        className={cn(
+          "size-3.5",
+          (run.status === "QUEUED" || run.status === "RUNNING") &&
+            "animate-spin motion-reduce:animate-none",
+        )}
+        aria-hidden
+      />
+      {STATUS_TEXT[run.status]}
+    </span>
+  );
+}
+
+const when = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?: number }) {
+  const runs = useAudits(projectId, pollMs);
+  return (
+    <section aria-labelledby="audits-heading" className="mt-8">
+      <h2 id="audits-heading" className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+        Audits
+      </h2>
+      {runs.isPending && <p className="mt-3 text-sm text-muted-foreground">Loading…</p>}
+      {runs.isError && (
+        <div className="mt-3">
+          <FormError message={describeError(runs.error)} />
+        </div>
+      )}
+      {runs.data?.length === 0 && (
+        <p className="mt-3 rounded-xl border border-dashed px-6 py-8 text-center text-sm text-muted-foreground">
+          No audits yet. Start one above.
+        </p>
+      )}
+      {runs.data && runs.data.length > 0 && (
+        <ul className="mt-3 divide-y rounded-xl border bg-card">
+          {runs.data.map((run) => (
+            <li key={run.id}>
+              <Link
+                to={`/projects/${projectId}/audits/${run.id}`}
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+              >
+                <RunStatus run={run} />
+                <span className="font-mono text-sm">{run.file_path}</span>
+                {run.section_heading && (
+                  <span className="text-sm text-muted-foreground">§ {run.section_heading}</span>
+                )}
+                <span className="ml-auto text-xs text-muted-foreground">
+                  {run.claims_total !== null && `${run.claims_total} claims · `}
+                  {when(run.created_at)}
+                </span>
+                {run.error && (
+                  <span className="w-full text-xs text-status-contradicted">{run.error}</span>
+                )}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

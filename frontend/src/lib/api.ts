@@ -10,7 +10,13 @@
  */
 
 import type { ClaimLineage, ExplorerRelation, ProjectGraph } from "@/audit/graph";
-import type { ReportPatch, ReviewState } from "@/audit/report";
+import type {
+  AblationProfile,
+  AuditReport,
+  AuditRunStatus,
+  ReportPatch,
+  ReviewState,
+} from "@/audit/report";
 
 export const API_BASE = "/api/v1";
 
@@ -80,6 +86,47 @@ export interface Paper {
   /** Why the paper could not be ingested, once FAILED. */
   ingest_error: string | null;
   created_at: string;
+}
+
+/** A run as POST /projects/{id}/audits answers it (202). */
+export interface AuditRun {
+  id: string;
+  project_id: string;
+  status: AuditRunStatus;
+  file_path: string;
+  section_heading: string | null;
+  bib_path: string | null;
+  ablation_profile: AblationProfile;
+  created_at: string;
+}
+
+/** A run in GET /projects/{id}/audits, newest first. */
+export interface AuditRunListItem extends AuditRun {
+  started_at: string | null;
+  completed_at: string | null;
+  /** Once COMPLETED. */
+  claims_total: number | null;
+  /** Once FAILED. */
+  error: string | null;
+}
+
+export interface AuditStart {
+  filePath: string;
+  sectionHeading?: string;
+  bibPath?: string;
+}
+
+/** A .tex, .md or .bib file in the project directory (GET /projects/{id}/files). */
+export interface ProjectFile {
+  path: string;
+  size: number;
+}
+
+/** A file's text exactly as stored (GET /projects/{id}/files/source). */
+export interface FileSource {
+  path: string;
+  content: string;
+  sha256: string;
 }
 
 export interface PaperUpload {
@@ -209,6 +256,35 @@ export const api = {
       body: form,
     });
   },
+
+  /** The project's .tex, .md and .bib files; 503 projects_unavailable when the API
+   * cannot read the project directory. */
+  listFiles: async (projectId: string): Promise<{ items: ProjectFile[]; truncated: boolean }> =>
+    request(`/projects/${encodeURIComponent(projectId)}/files`),
+
+  /** A chapter's text, for the thesis viewer. */
+  fileSource: (projectId: string, path: string) =>
+    request<FileSource>(
+      `/projects/${encodeURIComponent(projectId)}/files/source?${new URLSearchParams({ path }).toString()}`,
+    ),
+
+  listAudits: async (projectId: string): Promise<AuditRunListItem[]> =>
+    (await request<{ items: AuditRunListItem[] }>(`/projects/${encodeURIComponent(projectId)}/audits`))
+      .items,
+
+  /** Queues an audit of one chapter (202); the run starts as QUEUED. */
+  startAudit: (projectId: string, start: AuditStart) =>
+    request<AuditRun>(
+      `/projects/${encodeURIComponent(projectId)}/audits`,
+      json({
+        file_path: start.filePath,
+        section_heading: start.sectionHeading || undefined,
+        bib_path: start.bibPath || undefined,
+      }),
+    ),
+
+  auditReport: (runId: string) =>
+    request<AuditReport>(`/audits/${encodeURIComponent(runId)}/report`),
 
   /** Records the author's decision on a suggested patch (PENDING undoes it).
    * `remember` with DISMISSED keeps (true) or forgets (false) the finding as a

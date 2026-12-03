@@ -1,13 +1,15 @@
 import { ArrowLeft, ChevronRight, Library, Network } from "lucide-react";
 import { Link, useParams } from "react-router";
 
+import { AuditRunList, StartAuditForm } from "@/audit/ProjectAudits";
 import { AppShell } from "@/components/AppShell";
 import { ApiError, describeError } from "@/lib/api";
 import { FormError } from "@/pages/LoginPage";
 import { useProject } from "@/projects/queries";
 
-/** A project's page. The live audit workbench replaces the placeholder in W3-03. */
-export function ProjectPage() {
+/** A project's page: start an audit, its runs (each opens the live workbench),
+ * and the links to the corpus and the knowledge graph. */
+export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
   const missing = project.error instanceof ApiError && project.error.status === 404;
@@ -38,9 +40,16 @@ export function ProjectPage() {
       {project.data && (
         <div className="mt-6">
           <h1 className="font-serif text-3xl font-semibold tracking-tight">{project.data.title}</h1>
+          <div className="mt-6">
+            <StartAuditForm projectId={project.data.id} />
+          </div>
+          <AuditRunList projectId={project.data.id} pollMs={runsPollMs} />
+          <h2 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
+            Sources
+          </h2>
           <Link
             to={`/projects/${project.data.id}/corpus`}
-            className="mt-6 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+            className="mt-3 flex items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
           >
             <span className="flex items-center gap-3">
               <Library className="size-5 text-muted-foreground" aria-hidden />
@@ -68,9 +77,6 @@ export function ProjectPage() {
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </Link>
-          <p className="mt-6 rounded-xl border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">
-            The audit workbench for this project comes in a later release.
-          </p>
         </div>
       )}
     </AppShell>

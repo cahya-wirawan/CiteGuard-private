@@ -1,18 +1,32 @@
 name: Compose
 
-# Starts the Docker Compose stack and waits until every service is healthy.
-# It runs only when the stack definition changes, because pulling the images
-# takes a few minutes.
+# Builds the images, starts the Docker Compose stack and waits until every
+# service is healthy. The workers (profile `workers`) need the LiteLLM server,
+# so they are not started; the audit worker's image is checked to import its
+# code and to refuse to start without LiteLLM. It runs only when the stack or an
+# image changes, because building and pulling take several minutes.
 on:
   pull_request:
     paths:
       - docker-compose.yml
       - .github/workflows/compose.yml
+      - backend/Dockerfile
+      - backend/pyproject.toml
+      - frontend/Dockerfile
+      - frontend/nginx.conf
+      - mcp-servers/*/Dockerfile
+      - uv.lock
   push:
     branches: [main]
     paths:
       - docker-compose.yml
       - .github/workflows/compose.yml
+      - backend/Dockerfile
+      - backend/pyproject.toml
+      - frontend/Dockerfile
+      - frontend/nginx.conf
+      - mcp-servers/*/Dockerfile
+      - uv.lock
   workflow_dispatch:
 
 permissions:
@@ -22,16 +36,30 @@ jobs:
   up:
     name: Stack healthy
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - name: Validate
         run: docker compose config --quiet
+      - name: Build
+        run: docker compose build
       - name: Start and wait for health checks
         run: docker compose up -d --wait --wait-timeout 300
+      - name: Through the frontend
+        run: |
+          curl -fsS http://127.0.0.1:5173/api/v1/health
+          curl -fsS http://127.0.0.1:5173/projects | grep -q '<title>CiteGuard</title>'
+      - name: Audit worker image
+        run: |
+          docker compose --profile workers run --rm --no-deps adk-worker \
+            python -c "import app.workers.audit_worker, app.audit.pipeline"
+          # Without LiteLLM it must refuse to start (exit 2), not crash.
+          status=0
+          docker compose --profile workers run --rm --no-deps adk-worker || status=$?
+          test "$status" -eq 2
       - name: Status
         if: always()
-        run: docker compose ps
+        run: docker compose ps -a
       - name: Logs
         if: failure()
         run: docker compose logs --no-color

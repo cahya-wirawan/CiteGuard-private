@@ -44,10 +44,12 @@ from typing import Any, Final, Protocol
 
 from citeguard_contracts import (
     AblationProfile,
+    AgentStep,
     AuditChapterRequested,
     CacheHit,
     ClaimExtracted,
     PatchReady,
+    PipelineStep,
     RevisionPatch,
     RunCompleted,
     RunFailed,
@@ -62,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agents.claim_extractor import ExtractionError, ExtractionRequest, GroundedClaims
 from app.audit.events import EventPublisher, RunEvents
 from app.audit.pipeline import ClaimRunError, cited_paper_hash
+from app.audit.steps import listening_to_steps
 from app.db import models
 from app.db.base import generate_uuidv7
 from app.db.repositories import AuditRunRepository
@@ -343,8 +346,11 @@ class ChapterAuditor:
         slots = asyncio.Semaphore(self.concurrency)
 
         async def one(task: ClaimTask) -> None:
+            async def step(agent: PipelineStep, tokens: int) -> None:
+                await events.emit(AgentStep, claim_id=task.claim_id, agent=agent, tokens=tokens)
+
             async with slots:
-                with claim_span(claim_attributes(task)) as span:
+                with claim_span(claim_attributes(task)) as span, listening_to_steps(step):
                     result = await runner.run(task)
                     record_outcome(span, result)
             await self._record(task, result, events, tally, remembered)

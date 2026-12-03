@@ -735,6 +735,19 @@ async def test_a_whole_chapter_through_the_worker_with_the_real_agents(world: Wo
     assert types[:3] == ["CLAIM_EXTRACTED"] * 3 and types[-1] == "RUN_COMPLETED"
     assert types.count("VERDICT_READY") == 3 and types.count("PATCH_READY") == 1
     assert [e.seq for e in recorder.events] == list(range(len(types)))
+    # The telemetry drawer's agent transitions (W3-03): each claim's finished
+    # workflow steps, before its verdict.
+    steps: dict[uuid.UUID, list[str]] = {}
+    for event in recorder.events:
+        if event.type == "AGENT_STEP":
+            steps.setdefault(event.claim_id, []).append(event.agent)
+        if event.type == "VERDICT_READY":
+            assert steps[event.claim_id][-1] == "cache_writer"
+    by_key = {c.cite_key: steps[c.id] for c in claims}
+    audited = ["cache_router", "evidence_retriever", "evidence_sanitizer", "faithfulness_judge",
+               "quote_verifier"]  # fmt: skip
+    assert by_key[KEY] == [*audited, "cache_writer"]
+    assert by_key[NOVAK] == [*audited, "revision_patcher", "cache_writer"]
 
 
 # --- short-term memory (W3-06) ------------------------------------------------------

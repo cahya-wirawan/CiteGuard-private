@@ -24,7 +24,7 @@ from typing import Any, cast
 import aio_pika
 import pytest
 from app.agents.claim_extractor import ExtractionRequest, GroundedClaims
-from app.api.audits import project_relative
+from app.api.paths import project_relative
 from app.audit.chapter import ChapterAuditor, Outcome
 from app.db.models import AuditRun, Project
 from app.db.repositories import AuditRunRepository, AuthorMemoryRepository
@@ -69,12 +69,15 @@ REPORT_FIXTURE = FIXTURES / "audit-report.json"
 CHAPTER = "chapters/related-work.tex"
 
 
-def build(database: URL, rabbitmq_url: str, tmp_path: Path) -> TestClient:
+def build(
+    database: URL, rabbitmq_url: str, tmp_path: Path, projects_root: Path | None = None
+) -> TestClient:
     settings = Settings(
         database_url=database.render_as_string(hide_password=False),
         rabbitmq_url=rabbitmq_url,
         paper_storage_dir=tmp_path / "papers",
         jwt_secret_key=SecretStr(SECRET),
+        projects_root=projects_root,
     )
     return TestClient(create_app(settings))
 
@@ -273,6 +276,27 @@ def test_without_rabbitmq_nothing_is_kept_and_the_answer_is_503(
     assert response.status_code == 503
     assert response.json()["code"] == "broker_unavailable"
     assert runs(migrated_database) == []
+
+
+def test_with_the_project_directory_a_missing_chapter_is_refused(
+    migrated_database: URL, rabbitmq: str, tmp_path: Path
+) -> None:
+    """With PROJECTS_ROOT (W3-03) the API sees the thesis and refuses a chapter
+    that is not there, instead of queueing a run that would fail."""
+    root = tmp_path / "projects"
+    with build(migrated_database, rabbitmq, tmp_path, projects_root=root) as api:
+        login(api, "alice@example.org")
+        project_id = new_project(api)
+        chapter = root / project_id / CHAPTER
+        chapter.parent.mkdir(parents=True)
+
+        missing = start(api, project_id)
+        chapter.write_bytes(SAMPLE_CHAPTER.read_bytes())
+        present = start(api, project_id)
+
+    assert (missing.status_code, missing.json()["code"]) == (422, "chapter_not_found")
+    assert present.status_code == 202, present.text
+    assert len(runs(migrated_database)) == 1
 
 
 # --- the report ----------------------------------------------------------------------
@@ -845,6 +869,41 @@ TIMES = {
     "completed_at": "2026-11-30T09:15:47.120000Z",
 }
 REMEMBERED_AT = "2026-11-24T16:40:09.512000Z"
+
+
+# --- the project's runs (W3-03) --------------------------------------------------------
+
+
+def test_a_projects_runs_are_listed_newest_first(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    finished = finished_run(api, migrated_database, rabbitmq)
+    project_id = project_of(api, finished)
+    queued_run = start(api, project_id, section_heading="Background").json()["id"]
+
+    response = api.get(f"/api/v1/projects/{project_id}/audits")
+
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["id"] for item in items] == [queued_run, finished]
+    newest, oldest = items
+    assert (newest["status"], newest["section_heading"], newest["claims_total"]) == (
+        "QUEUED",
+        "Background",
+        None,
+    )
+    assert newest["started_at"] is None and newest["error"] is None
+    assert (oldest["status"], oldest["file_path"], oldest["claims_total"]) == (
+        "COMPLETED",
+        CHAPTER,
+        8,
+    )
+    assert oldest["completed_at"] is not None
+
+    login(api, "mallory@example.org")
+    foreign = api.get(f"/api/v1/projects/{project_id}/audits")
+    assert (foreign.status_code, foreign.json()["code"]) == (404, "project_not_found")
 
 
 def recorded(report: dict[str, Any]) -> dict[str, Any]:

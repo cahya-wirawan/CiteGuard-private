@@ -28,7 +28,6 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
 
 from citeguard_contracts import (
@@ -48,8 +47,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
-from app.api.deps import PublisherDep, SessionDep
+from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
+from app.api.files import chapter_exists
+from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, project_relative
 from app.audit.stream import TERMINAL_STATUSES, relay
 from app.auth.deps import CurrentUser, OwnedProject
 from app.db.base import generate_uuidv7
@@ -67,25 +68,6 @@ from app.tracing import Tracing, current_trace_id, trace_attributes
 
 router = APIRouter(tags=["audits"])
 logger = logging.getLogger(__name__)
-
-CHAPTER_SUFFIXES = (".tex", ".md")
-BIB_SUFFIXES = (".bib",)
-MAX_PATH_LENGTH = 1024
-
-
-def project_relative(value: str, suffixes: tuple[str, ...]) -> str:
-    """The path in normal form (`chapters/x.tex`), checked as latex-mcp checks a
-    tool argument (`latex_mcp.paths`) before it touches the file system."""
-    path = PurePosixPath(value.strip().replace("\\", "/"))
-    if not str(path).strip(".") or path.is_absolute() or value.strip().startswith("~"):
-        raise ValueError("the path must be relative to the project directory")
-    if "\x00" in value:
-        raise ValueError("the path must not contain a NUL character")
-    if ".." in path.parts:
-        raise ValueError("the path must not contain '..'")
-    if path.suffix.lower() not in suffixes:
-        raise ValueError(f"the file must end in {' or '.join(suffixes)}")
-    return str(PurePosixPath(*[part for part in path.parts if part != "."]))
 
 
 def _chapter(value: str) -> str:
@@ -134,6 +116,55 @@ class AuditRunOut(BaseModel):
     created_at: AwareDatetime
 
 
+class AuditRunListItem(AuditRunOut):
+    """A run in the project's list (W3-03): its request and how it ended."""
+
+    started_at: AwareDatetime | None
+    completed_at: AwareDatetime | None
+    claims_total: int | None = Field(description="Once COMPLETED")
+    error: str | None = Field(description="Once FAILED; short, safe to show")
+
+
+class AuditRunList(BaseModel):
+    items: list[AuditRunListItem]
+
+
+def run_out(run: AuditRun) -> AuditRunOut:
+    return AuditRunOut(
+        id=run.id,
+        project_id=run.project_id,
+        status=cast(AuditRunStatus, run.status),
+        file_path=run.file_path,
+        section_heading=run.section_heading,
+        bib_path=run.bib_path,
+        ablation_profile=AblationProfile(run.ablation_profile),
+        created_at=run.created_at,
+    )
+
+
+def run_list_item(run: AuditRun) -> AuditRunListItem:
+    summary = run.metrics_summary or {}
+    total = summary.get("claims_total") if run.status == "COMPLETED" else None
+    return AuditRunListItem(
+        **run_out(run).model_dump(),
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        claims_total=total if isinstance(total, int) else None,
+        error=summary.get("error") if run.status == "FAILED" else None,
+    )
+
+
+# The project page lists at most this many runs, newest first.
+MAX_LISTED_RUNS = 50
+
+
+@router.get("/projects/{project_id}/audits")
+async def list_audits(project: OwnedProject, db: SessionDep) -> AuditRunList:
+    """The project's audit runs, newest first (at most 50)."""
+    runs = await AuditRunRepository(db).list_for_project(project.id, MAX_LISTED_RUNS)
+    return AuditRunList(items=[run_list_item(run) for run in runs])
+
+
 @router.post(
     "/projects/{project_id}/audits",
     status_code=202,
@@ -150,7 +181,12 @@ async def create_audit(
     request: Request,
     response: Response,
     publisher: PublisherDep,
+    settings: SettingsDep,
 ) -> AuditRunOut:
+    # With the project directory mounted (W3-03), a missing chapter is refused
+    # here rather than failing the run in the worker.
+    if await chapter_exists(settings, str(project.id), body.file_path) is False:
+        raise ApiError(422, "chapter_not_found", f"No such file in the project: {body.file_path}")
     run = AuditRun(
         id=generate_uuidv7(),
         project_id=project.id,
@@ -194,16 +230,7 @@ async def create_audit(
     await db.commit()
     await db.refresh(run)
     response.headers["Location"] = request.url_for("get_audit_report", run_id=run.id).path
-    return AuditRunOut(
-        id=run.id,
-        project_id=run.project_id,
-        status=cast(AuditRunStatus, run.status),
-        file_path=run.file_path,
-        section_heading=run.section_heading,
-        bib_path=run.bib_path,
-        ablation_profile=AblationProfile(run.ablation_profile),
-        created_at=run.created_at,
-    )
+    return run_out(run)
 
 
 @router.get(

@@ -59,6 +59,16 @@ export function variantOf(claim: ReportClaim): Variant {
   return claim.suppressed_by ? "remembered" : verdictVariant(claim);
 }
 
+/** The variant of a VERDICT_READY event, before the report has the claim. */
+export function eventVariant(event: {
+  status: EntailmentStatus;
+  ungrounded: boolean;
+  suppressed: boolean;
+}): Variant {
+  if (event.suppressed) return "remembered";
+  return event.ungrounded ? "ungrounded" : VARIANT_OF[event.status];
+}
+
 /** A sentence of the chapter and the claims made in it, one per cite key. */
 export interface ClaimGroup {
   key: string;
