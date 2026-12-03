@@ -228,3 +228,6 @@ CLAUDE.local.md
 # Node (frontend)
 node_modules/
 *.tsbuildinfo
+
+# Benchmark corpus PDFs: downloaded by `python -m citeguard_bench fetch`, never committed.
+benchmarks/data/pdfs/

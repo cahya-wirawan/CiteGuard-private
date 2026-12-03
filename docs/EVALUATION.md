@@ -136,6 +136,18 @@ In the `.tex` files every claim is on its own line, and line numbers are the joi
 
 For citation-key swaps, `gold_cite_key` additionally records the paper that actually supports the claim.
 
+The format is implemented as Pydantic models in `benchmarks/citeguard_bench/schema.py`, and `python -m citeguard_bench validate` checks the data against it. Fixed details beyond the example above:
+
+- `claim_id` is `C<3 digits>a` for a ground-truth claim and `C<3 digits>b` for its corrupted twin, and `pair_id` is the shared prefix. A ground-truth claim is `SUPPORTED`, is in `chapter_clean.tex` and has no `failure_mode`.
+- `claim_text` is the whole line of the `.tex` file, and that line cites exactly one paper, the one in `cite_key`.
+- `gold_section` (the section number, such as `4.2`) and `gold_in_table` (a boolean) are recorded for every claim, so the rules "taken from different sections" and "at least 15 claims whose evidence is in a table" can be checked.
+- `gold_value_paper` and `gold_value_claim` are present exactly when `is_numeric` is true; a numeric drift must change the value.
+- A contradiction probe records the other paper as `graph_conflict: {cite_key, quote, page}`.
+- `annotator` and `verifier` are track letters `A` to `D`; `verifier` is absent until the claim is checked and is never the annotator.
+- `papers.csv` holds `arxiv_id` with its version, and `licence` as one of `CC-BY-4.0`, `CC-BY-SA-4.0`, `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-NC-ND-4.0`, `CC0-1.0` or `arXiv-nonexclusive-1.0`. `references.bib` has exactly the same keys.
+
+Until the freeze the targets of this section are reported as progress; `validate --final` turns an unmet target into an error. How to add papers and claims is in `benchmarks/README.md`.
+
 ### Freezing
 
 When W2-14 is complete the data directory is tagged `bench-v1` and its checksum is recorded in this document's [version table](#versions). Any later change to a claim, a label or a paper creates `bench-v2`, and all reported numbers are re-run on it.

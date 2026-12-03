@@ -1,0 +1,72 @@
+# Benchmark data (`bench-v1`)
+
+This directory holds the CiteGuard benchmark: the corpus manifest, the chapter files and the labelled claims. The rules are in [`docs/EVALUATION.md`](../docs/EVALUATION.md); this page says how to add to the data. Task IDs refer to the [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
+
+```bash
+uv run python -m citeguard_bench validate              # check the data; prints progress
+uv run python -m citeguard_bench validate --final      # also require every target (W2-14, before freezing)
+uv run python -m citeguard_bench fetch                 # download the PDFs into data/pdfs/ and check their hashes
+uv run python -m citeguard_bench fetch --record-hashes # also download new papers and write their sha256
+```
+
+Run `validate` before every commit to `data/`. CI runs it as part of the tests (`benchmarks/tests/`).
+
+## Rules that matter most
+
+- **Write every claim yourself, from the paper, without a model.** Do not use CiteGuard, a chatbot or any model with the paper in context to write a claim, find its evidence or decide a label (EVALUATION.md, "Labelling procedure", rule 5). A model-written claim makes the benchmark measure the model against itself.
+- **Paraphrase.** A claim is one sentence in thesis style. `validate` warns when a claim shares 8 or more consecutive words with its quote.
+- **No development papers.** A paper in the P-06 development bibliography never goes into the benchmark.
+- **Never tune on the benchmark.** Change prompts and thresholds on the development set only.
+
+## Adding a paper
+
+1. Check the paper is on arXiv, has real text (not a scan), and reports numbers in its text or tables. Note its licence from the arXiv abstract page.
+2. Add a row to `data/papers.csv`, leaving `sha256` empty:
+
+   ```text
+   cite_key,arxiv_id,title,year,licence,sha256
+   lindqvist2024,2403.01234v2,The Paper's Title,2024,CC-BY-4.0,
+   ```
+
+   - `cite_key`: lower case, ending in the year, e.g. `lindqvist2024` or `lindqvist2024b`.
+   - `arxiv_id`: always with the version (`v2`), so that the PDF and its hash are fixed.
+   - `licence`: one of `CC-BY-4.0`, `CC-BY-SA-4.0`, `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-NC-ND-4.0`, `CC0-1.0`, `arXiv-nonexclusive-1.0` (the default arXiv licence).
+3. Add a BibTeX entry with the same key to `data/references.bib`.
+4. Run `fetch --record-hashes`. It downloads the PDF into `data/pdfs/` (never committed) and fills in `sha256`. Commit the updated `papers.csv`.
+
+## Adding a ground-truth claim
+
+1. Append the claim as **one line** to `data/chapter_clean.tex`: one sentence with exactly one `\cite{key}` (or `\citep`, `\citet`). Never reflow the file or insert lines above existing claims. The line number is how the system's output is matched to the label. Headings, blank lines and comments may sit between claims.
+2. Append one record to `data/claims.jsonl`, on one line:
+
+   ```json
+   {"claim_id": "C017a", "pair_id": "C017", "file": "chapter_clean.tex", "line": 34,
+    "claim_text": "<the whole line, exactly as in the .tex file>",
+    "cite_key": "lindqvist2024", "label": "SUPPORTED", "is_numeric": true,
+    "gold_quote": "<the supporting passage, verbatim from the PDF>", "gold_page": 7,
+    "gold_section": "4.2", "gold_in_table": true,
+    "gold_value_paper": "91.8", "gold_value_claim": "91.8",
+    "graph_conflict_expected": false, "annotator": "D"}
+   ```
+
+   (Shown on several lines for reading; in the file it is one line.)
+
+Field by field:
+
+| Field | Meaning |
+| :--- | :--- |
+| `claim_id`, `pair_id` | `C001a`, `C002a`, … for ground-truth claims; the corrupted twin (W2-14) is `C001b` with the same `pair_id` `C001`. Take the next free number. |
+| `line`, `claim_text` | The line number in the chapter file, and that line's full text including the citation. |
+| `label` | Always `SUPPORTED` for a ground-truth claim. |
+| `is_numeric` | The claim states a number: a metric value, a count, a hyperparameter, a percentage. Then record `gold_value_paper` (as the paper writes it) and `gold_value_claim` (as the claim writes it); for a ground-truth claim the two agree up to the paper's rounding. Otherwise leave both out. |
+| `gold_quote`, `gold_page` | The verbatim passage that supports the claim, copied from the PDF, and its page as printed by a PDF viewer (first page is 1). For a table, quote the row or cell the claim relies on. |
+| `gold_section` | The section number the evidence is in (`4.2`, or `A` for an appendix). Each paper's claims should come from different sections. |
+| `gold_in_table` | The evidence is in a table. At least 15 of the 90 claims need this. |
+| `graph_conflict_expected`, `graph_conflict` | For a contradiction probe: another corpus paper reports a different value for the same dataset and metric. Set the flag and record `{"cite_key": …, "quote": …, "page": …}` for that other paper. The label stays `SUPPORTED`. At least 10 are needed. |
+| `annotator`, `verifier` | The track letter (`A` to `D`) of who wrote the claim, and of the second member who checked it against the paper. Leave `verifier` out until it is checked; it must be someone else. |
+
+Corrupted claims (`chapter_corrupted.tex`, `failure_mode`, `gold_cite_key` for citation-key swaps) arrive with the generator in W2-14. The schema already accepts them.
+
+## Targets
+
+`validate` prints progress against the selection rules: 15 to 20 papers, 90 ground-truth claims (all verified), at least 45 numeric, at least 15 with evidence in a table, at least 10 contradiction probes, 4 to 6 claims per paper. The corpus also needs at least 5 pairs of papers reporting on the same dataset and metric; `validate` does not check that, so keep it in mind when choosing papers. With `--final` an unmet target is an error.
