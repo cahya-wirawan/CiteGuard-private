@@ -45,6 +45,7 @@ from app.audit.extraction_cache import (
     LatexChapterReader,
     extractor_version,
 )
+from app.audit.steps import StepTracker
 from app.db.repositories import PaperRepository
 from app.pipeline.cache import ClaimCache
 from app.pipeline.nodes import build_deterministic_nodes
@@ -171,10 +172,13 @@ class ClaimPipeline:
         )
         # The nodes read the claim from the session state; the message only starts the run.
         message = types.Content(role="user", parts=[types.Part(text="audit the claim")])
-        async for _ in self.runner.run_async(
+        # Each finished node is reported to the step listener, if one is set (W3-03).
+        steps = StepTracker()
+        async for event in self.runner.run_async(
             user_id=task.user_id, session_id=session.id, new_message=message
         ):
-            pass
+            await steps.observe(event)
+        await steps.finish()
         final = await sessions.get_session(
             app_name=APP_NAME, user_id=task.user_id, session_id=session.id
         )

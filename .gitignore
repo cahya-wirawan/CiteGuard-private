@@ -231,3 +231,7 @@ node_modules/
 
 # Benchmark corpus PDFs: downloaded by `python -m citeguard_bench fetch`, never committed.
 benchmarks/data/pdfs/
+
+# Thesis projects mounted into the Compose stack (PROJECTS_DIR, default ./projects).
+/projects/*
+!/projects/.gitkeep

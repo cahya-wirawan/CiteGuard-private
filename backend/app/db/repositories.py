@@ -181,10 +181,14 @@ class AuditRunRepository(Repository[AuditRun]):
             .where(AuditRun.id == run_id, Project.owner_id == owner_id)
         )
 
-    async def list_for_project(self, project_id: uuid.UUID) -> Sequence[AuditRun]:
-        result = await self.session.scalars(
+    async def list_for_project(
+        self, project_id: uuid.UUID, limit: int | None = None
+    ) -> Sequence[AuditRun]:
+        """Newest first (UUID v7 keys sort by creation time)."""
+        query = (
             select(AuditRun).where(AuditRun.project_id == project_id).order_by(AuditRun.id.desc())
         )
+        result = await self.session.scalars(query.limit(limit) if limit is not None else query)
         return result.all()
 
     async def mark_running(self, run_id: uuid.UUID, otel_trace_id: str | None = None) -> bool:

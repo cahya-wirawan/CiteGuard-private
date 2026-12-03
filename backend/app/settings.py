@@ -37,6 +37,7 @@ def _empty_is_none(value: Any) -> Any:
 CommaSeparated = Annotated[list[str], NoDecode, BeforeValidator(_split_comma)]
 OptionalStr = Annotated[str | None, BeforeValidator(_empty_is_none)]
 OptionalSecret = Annotated[SecretStr | None, BeforeValidator(_empty_is_none)]
+OptionalPath = Annotated[Path | None, BeforeValidator(_empty_is_none)]
 
 
 class Settings(BaseSettings):
@@ -57,6 +58,11 @@ class Settings(BaseSettings):
     paper_storage_dir: Path = Path("/data/papers")
     # The largest reference PDF accepted, in megabytes.
     paper_max_mb: int = Field(default=50, ge=1, le=500)
+    # The thesis projects' directories, <projects_root>/<project_id>/, which
+    # latex-mcp reads for the audit. The API reads them only to show a chapter in
+    # the workbench and to list a project's files (W3-03), mounted read-only in
+    # Compose. Unset, those two routes answer 503 and audits are not pre-checked.
+    projects_root: OptionalPath = None
     # The knowledge graph (TDD §5.2), read by the lineage and graph views
     # (W3-08). The API only reads it; the ingest worker writes it.
     neo4j_uri: str = DEFAULT_NEO4J_URI

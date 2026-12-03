@@ -15,12 +15,16 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.resources import files
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from app.graph.lightrag_index import ChatModel
 from app.llm import LiteLlmChat
+
+if TYPE_CHECKING:
+    # Only for its type: lightrag_index imports numpy, which the API image (no
+    # `graph` extra) lacks, and the API imports name_key from here.
+    from app.graph.lightrag_index import ChatModel
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +129,7 @@ def ground(chunk_index: int, chunk_text: str, result: ExtractedResult) -> Metric
 
 
 class MetricExtractor:
-    def __init__(self, chat: ChatModel | LiteLlmChat, concurrency: int = CONCURRENCY) -> None:
+    def __init__(self, chat: "ChatModel | LiteLlmChat", concurrency: int = CONCURRENCY) -> None:
         self._chat = chat
         self._limit = asyncio.Semaphore(concurrency)
 

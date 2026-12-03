@@ -13,7 +13,7 @@ import type { LoadLineage } from "@/audit/LineageView";
 import { PatchPanel } from "@/audit/PatchPanel";
 import type { AuditReport } from "@/audit/report";
 import type { PatchReviewControl } from "@/audit/review";
-import { ThesisViewer } from "@/audit/ThesisViewer";
+import { type PendingClaim, ThesisViewer } from "@/audit/ThesisViewer";
 
 export interface WorkbenchProps {
   report: AuditReport;
@@ -27,7 +27,13 @@ export interface WorkbenchProps {
   review?: PatchReviewControl;
   /** A claim's knowledge-graph lineage (`api.claimLineage`); no mini-view without it. */
   loadLineage?: LoadLineage;
+  /** Claims of a live run still being audited (W3-03), shown with pending pills. */
+  pending?: PendingClaim[];
+  /** Below the panes, such as the live run's telemetry drawer. */
+  footer?: ReactNode;
 }
+
+const NO_PENDING: PendingClaim[] = [];
 
 export function Workbench({
   report,
@@ -37,6 +43,8 @@ export function Workbench({
   badge,
   review,
   loadLineage,
+  pending = NO_PENDING,
+  footer,
 }: WorkbenchProps) {
   const groups = useMemo(() => groupClaims(report.claims), [report.claims]);
   const located = useMemo(() => locateGroups(source, groups), [source, groups]);
@@ -92,7 +100,11 @@ export function Workbench({
         <dl className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <Stat label="Run">{report.status.toLowerCase()}</Stat>
           <Stat label="Profile">{report.ablation_profile}</Stat>
-          <Stat label="Claims">{report.claims.length}</Stat>
+          <Stat label="Claims">
+            {pending.length > 0
+              ? `${report.claims.length} of ${report.claims.length + pending.length}`
+              : report.claims.length}
+          </Stat>
           {summary && (
             <>
               <Stat label="Patches">{summary.patches}</Stat>
@@ -132,6 +144,7 @@ export function Workbench({
           <ThesisViewer
             source={source}
             located={located}
+            pending={pending}
             selectedClaimId={selectedClaimId}
             onSelect={onSelect}
           />
@@ -150,6 +163,7 @@ export function Workbench({
           <PatchPanel claims={report.claims} claim={claim} onSelect={onSelect} review={review} />
         </Pane>
       </div>
+      {footer}
     </div>
   );
 }

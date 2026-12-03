@@ -56,6 +56,32 @@ class VerdictReady(_Event):
     )
 
 
+# The nodes of the per-claim workflow that report a finished step (TDD §3.1),
+# by their node names. `result_emitter`, always the last, is left out: its
+# result is the VERDICT_READY that follows.
+PipelineStep = Literal[
+    "cache_router",
+    "evidence_retriever",
+    "evidence_sanitizer",
+    "faithfulness_judge",
+    "quote_verifier",
+    "revision_patcher",
+    "cache_writer",
+]
+
+
+class AgentStep(_Event):
+    """One node of a claim's workflow finished (W3-03): the telemetry drawer's
+    agent transitions. A judge retried after a failed quote check appears again
+    after `quote_verifier`. `tokens` counts the step's model calls as the model
+    reported them (0 for a deterministic node or when no usage was reported)."""
+
+    type: Literal["AGENT_STEP"] = "AGENT_STEP"
+    claim_id: uuid.UUID
+    agent: PipelineStep
+    tokens: int = Field(default=0, ge=0)
+
+
 class PatchReady(_Event):
     type: Literal["PATCH_READY"] = "PATCH_READY"
     claim_id: uuid.UUID
@@ -74,7 +100,7 @@ class RunFailed(_Event):
 
 
 ProgressEvent = Annotated[
-    ClaimExtracted | CacheHit | VerdictReady | PatchReady | RunCompleted | RunFailed,
+    ClaimExtracted | AgentStep | CacheHit | VerdictReady | PatchReady | RunCompleted | RunFailed,
     Field(discriminator="type"),
 ]
 

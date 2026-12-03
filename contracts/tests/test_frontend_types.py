@@ -1,5 +1,5 @@
-"""The frontend's report and graph types (`frontend/src/audit/report.ts` and
-`graph.ts`) match the contract.
+"""The frontend's report, graph and progress-event types (`frontend/src/audit/report.ts`,
+`graph.ts` and `events.ts`) match the contract.
 
 The TypeScript interfaces are written by hand. This test reads them and checks,
 per model, that the field names, which fields are nullable and the sets of
@@ -22,6 +22,16 @@ from citeguard_contracts import (
     RunSummary,
 )
 from citeguard_contracts.ablation import AblationProfile
+from citeguard_contracts.events import (
+    AgentStep,
+    CacheHit,
+    ClaimExtracted,
+    PatchReady,
+    PipelineStep,
+    RunCompleted,
+    RunFailed,
+    VerdictReady,
+)
 from citeguard_contracts.graph import (
     ClaimLineage,
     ExplorerRelation,
@@ -37,7 +47,17 @@ from citeguard_contracts.verdict import EntailmentStatus, EvidenceCitation
 from pydantic import BaseModel
 
 AUDIT = Path(__file__).resolve().parents[2] / "frontend/src/audit"
-TYPES = [AUDIT / "report.ts", AUDIT / "graph.ts"]
+TYPES = [AUDIT / "report.ts", AUDIT / "graph.ts", AUDIT / "events.ts"]
+
+EVENTS: list[type[BaseModel]] = [
+    ClaimExtracted,
+    AgentStep,
+    CacheHit,
+    VerdictReady,
+    PatchReady,
+    RunCompleted,
+    RunFailed,
+]
 
 INTERFACES: dict[str, type[BaseModel]] = {
     "EvidenceCitation": EvidenceCitation,
@@ -51,6 +71,7 @@ INTERFACES: dict[str, type[BaseModel]] = {
     "GraphEdge": GraphEdge,
     "ClaimLineage": ClaimLineage,
     "ProjectGraph": ProjectGraph,
+    **{event.__name__: event for event in EVENTS},
 }
 
 ALIASES: dict[str, Any] = {
@@ -62,6 +83,8 @@ ALIASES: dict[str, Any] = {
     "GraphNodeKind": GraphNodeKind,
     "GraphEdgeRelation": GraphEdgeRelation,
     "ExplorerRelation": ExplorerRelation,
+    "PipelineStep": PipelineStep,
+    "ProgressEventType": Literal[tuple(e.model_fields["type"].default for e in EVENTS)],
 }
 
 

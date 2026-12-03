@@ -557,7 +557,7 @@ erDiagram
         uuid id PK "DEFAULT uuidv7()"
         uuid audit_run_id FK
         int seq "UNIQUE (audit_run_id, seq)"
-        text event_type "CLAIM_EXTRACTED | CACHE_HIT | VERDICT_READY | PATCH_READY | RUN_COMPLETED | RUN_FAILED"
+        text event_type "CLAIM_EXTRACTED | AGENT_STEP | CACHE_HIT | VERDICT_READY | PATCH_READY | RUN_COMPLETED | RUN_FAILED"
         jsonb payload "The published event"
         timestamptz created_at
     }
@@ -712,7 +712,10 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | `GET /api/v1/projects/{id}` & `PATCH` | Returns the project (`id`, `title`, `created_at`); `PATCH` changes its title. | Owner |
 | `GET /api/v1/projects/{id}/papers` | The project's reference papers by cite key, as `{items: [...]}`: each with its metadata, `doc_sha256`, `ingest_status`, `page_count` (once `INDEXED`), `chunk_count` and `ingest_error` (once `FAILED`). The corpus view polls it while a paper is `PENDING` (W3-07, §9.1). | Owner |
 | `POST /api/v1/projects/{id}/papers` | Uploads a reference PDF with its BibTeX metadata as a multipart form: `file` (sent as `application/pdf`, starting with `%PDF-`, at most `PAPER_MAX_MB`, default 50) and the fields `cite_key` (required, BibTeX key characters, unique per project), `title`, `year` and `doi`. The thesis's `.bib` file itself stays in the thesis repository, where `latex-mcp` is its one parser; the upload only ties a PDF to one of its keys. Creates the `papers` row as `PENDING`, stores the PDF in the paper storage as `<project_id>/<paper_id>.pdf` (staged under `.staging/` and renamed into place once the row exists), publishes `ingest.paper.requested` (`citeguard_contracts.IngestPaperRequested`) with publisher confirms, and then commits; if publishing fails, nothing is kept and the answer is `503 broker_unavailable`. Returns `201` with the paper. Errors: `409 duplicate_cite_key`, `413 pdf_too_large` (or `body_too_large`, when the body is cut off while it is received), `415 unsupported_media_type`, `422 not_a_pdf`. | Owner |
-| `POST /api/v1/projects/{id}/audits` | Starts an audit of one chapter: `{file_path, section_heading?, bib_path?}`, paths relative to the project directory that `latex-mcp` reads. The API cannot see that directory, so it checks the paths' form only, with the rules of `latex_mcp.paths` (relative, no `..`, `.tex` or `.md`, and `.bib` for `bib_path`) and normalises them (`./a\b.tex` → `a/b.tex`); whether the file exists is checked by `latex-mcp` when the worker reads it, and a missing file ends the run `FAILED` with the reason. Thesis files are not uploaded through the API: the project directory is mounted (`/data/projects/<project_id>/`). Creates the `audit_runs` row (UUID v7) as `QUEUED` with what was asked (migration `0005`), publishes `audit.chapter.requested` (`citeguard_contracts.AuditChapterRequested`) with publisher confirms, then commits; if publishing fails, nothing is kept and the answer is `503 broker_unavailable`. Returns `202 Accepted` with the run and `Location: /api/v1/audits/{run_id}/report`. Every run started here uses the `full` ablation profile, and a request naming one is refused (`422`, like any unknown field): the other profiles switch off safeguards and their verdicts would enter the author's claim cache, so the benchmark runner (W3-09) publishes its own commands instead. | Owner |
+| `POST /api/v1/projects/{id}/audits` | Starts an audit of one chapter: `{file_path, section_heading?, bib_path?}`, paths relative to the project directory that `latex-mcp` reads. It checks the paths' form with the rules of `latex_mcp.paths` (relative, no `..`, `.tex` or `.md`, and `.bib` for `bib_path`) and normalises them (`./a\b.tex` → `a/b.tex`). When the API can read the project directory (`PROJECTS_ROOT`, mounted read-only in Compose, W3-03), a chapter that is not there is refused with `422 chapter_not_found`; without it, whether the file exists is checked by `latex-mcp` when the worker reads it, and a missing file ends the run `FAILED` with the reason. Thesis files are not uploaded through the API: the project directory is mounted (`/data/projects/<project_id>/`). Creates the `audit_runs` row (UUID v7) as `QUEUED` with what was asked (migration `0005`), publishes `audit.chapter.requested` (`citeguard_contracts.AuditChapterRequested`) with publisher confirms, then commits; if publishing fails, nothing is kept and the answer is `503 broker_unavailable`. Returns `202 Accepted` with the run and `Location: /api/v1/audits/{run_id}/report`. Every run started here uses the `full` ablation profile, and a request naming one is refused (`422`, like any unknown field): the other profiles switch off safeguards and their verdicts would enter the author's claim cache, so the benchmark runner (W3-09) publishes its own commands instead. | Owner |
+| `GET /api/v1/projects/{id}/audits` | The project's audit runs, newest first, at most 50, as `{items: [...]}`: each run as `POST` returns it plus `started_at`, `completed_at`, `claims_total` (from the summary, once `COMPLETED`) and `error` (once `FAILED`). The project page polls it while a run is `QUEUED` or `RUNNING` (W3-03). | Owner |
+| `GET /api/v1/projects/{id}/files` | The thesis files an audit can start from (W3-03): the `.tex`, `.md` and `.bib` files of the project directory `<PROJECTS_ROOT>/<project_id>/`, by relative path with their size, as `{items, truncated}` (at most 1,000; hidden files and directories skipped, a symlink leading outside the directory left out). Empty while the directory does not exist. `503 projects_unavailable` when `PROJECTS_ROOT` is not set (the frontend then asks for the path as text). | Owner |
+| `GET /api/v1/projects/{id}/files/source?path=…` | One file's text exactly as stored, with its SHA-256 (`{path, content, sha256}`), for the workbench's thesis viewer: the claims' line numbers are lines of this text. The path follows the rules of `latex_mcp.paths` and must stay inside the project directory once symlinks are followed. Errors: `422 invalid_path`, `404 file_not_found`, `413 file_too_large` (over 5 MB, `latex-mcp`'s limit), `422 not_utf8`, `503 projects_unavailable`. The API never parses the file; `latex-mcp` stays the one parser the audit trusts. | Owner |
 | `GET /api/v1/audits/{run_id}/stream` | The run's progress events (§7.2) as Server-Sent Events, built on FastAPI's `EventSourceResponse`: `event:` the type (`CLAIM_EXTRACTED`, …), `id:` its `seq`, `data:` the event's JSON (`citeguard_contracts.events`). It opens with a comment and `retry: 3000`, and FastAPI sends a `: ping` comment after 15 s without an event, below nginx's `proxy_read_timeout`. A late subscriber gets every event exactly once and in order (`app/audit/stream.py`): the API first binds its own queue (server-named, exclusive, auto-deleted, on its own channel of the shared connection) to `audit.{run_id}.progress`, then sends the events stored in `audit_events`, then live ones, dropping a `seq` already sent and reading the table again when a `seq` arrives early (a publish that failed leaves a gap) or after 10 s without an event. A client resumes with `Last-Event-ID` (a browser's `EventSource` sends it on reconnecting) or `?after=<seq>` (for a new `EventSource`, e.g. after refreshing an expired session). The stream ends after `RUN_COMPLETED` or `RUN_FAILED`, or when the run has ended without one (marked `FAILED` from outside) and two readings found nothing new; a run that had already ended is served from the table without touching RabbitMQ, and once the client has its last event the route answers `204`, which stops an `EventSource` from reconnecting. Without RabbitMQ the stream is served from the table, read every 2 s. Ownership is checked before the stream starts, as for the report (`404 audit_not_found`); the request's database session is closed then, and the stream holds a connection only while it reads the table. The run's trace is linked from its report (`trace_url`, §10.2). | Owner |
 | `GET /api/v1/audits/{run_id}/report` | Returns `citeguard_contracts.AuditReport`: the run (status, chapter, section, profile, trace ID and, when the API traces, the trace's LangFuse URL, times), its counts once `COMPLETED` (`summary`), its error once `FAILED`, and every claim stored so far in document order with its verdict, quote, `evidence_ref` (paper, page, chunk), numeric mismatch, cache hit, ungrounded flag and patch (unified diff, or `null` for a citation-only patch; candidate citations; rationale; review state). A run still in progress reports the claims finished so far. Ownership is checked through the run's project in one query, so a run of another user's project and a missing run both answer `404 audit_not_found`. **Deviation:** the report carries no Neo4j subgraph. The audit writes no `ThesisClaim` nodes yet (§5.2), so there is nothing to link a claim to; each claim carries `graph_conflict_detected` and its `evidence_ref.chunk_id`, and the claim's lineage is loaded on demand from `GET /audits/{run_id}/claims/{claim_id}/lineage` (W3-08) rather than embedded in every report. | Owner |
 | `GET /api/v1/audits/{run_id}/claims/{claim_id}/lineage` | The knowledge graph around one audited claim (`citeguard_contracts.ClaimLineage`, W3-08): its cited paper, the evidence chunk and the results extracted from it, the papers it cites and that cite it, and its `CONTRADICTS` edges with the two results that disagree (§5.2, "Read by the API"), plus the claim's `graph_conflict_detected`. Read from Neo4j on each request, so a paper indexed after the audit is in it; `paper` is `null` when the cited paper is not in the graph. Ownership is checked through the run's project like the report (`404 audit_not_found`); a claim of another run answers `404 claim_not_found`; Neo4j unreachable answers `503 graph_unavailable` (the reason is logged only), and the report does not depend on it. | Owner |
@@ -729,7 +732,7 @@ Using `aio-pika`, messaging follows an explicit exchange-and-DLQ topology, decla
 | :--- | :--- | :--- | :--- |
 | `citeguard.commands` | `direct` (durable) | `audit.chapter.requested` | Routes to `q.audit.chapter` (prefetch=2, manual `ack`, dead-lettered to `citeguard.dlx` after 3 retries), consumed by `adk-worker` (`python -m app.workers.audit_worker`, `app/audit/chapter.py`). The body is `citeguard_contracts.AuditChapterRequested` (`audit_run_id`, `project_id`, `file_path`, optional `section_heading` and `bib_path`, `ablation_profile`, `requested_at`). The worker waits up to 10 s for the `audit_runs` row, leaves a finished run alone, marks the run `RUNNING`, extracts the claims and emits `CLAIM_EXTRACTED` for each in document order, then runs the per-claim workflow for at most `AUDIT_CLAIM_CONCURRENCY` claims at a time (default 4). Each finished claim is stored at once, its `claim_audits` row (ID = the claim's ID) and its patch in one transaction; the verdict's `ungrounded` flag and the patch's file, lines and rationale go into `verdict_payload`, a citation-only patch has an empty `unified_diff`. The run ends `COMPLETED` with a summary in `metrics_summary` (claim, cache-hit, patch and status counts, profile). An exception during the run cancels the claims in flight, keeps the finished ones, marks the run `FAILED` with `metrics_summary.error` (short, safe to show) and `stage`, emits `RUN_FAILED` and dead-letters the message. A run already `RUNNING` when its message arrives was left by a worker that died mid-run (RabbitMQ redelivers its unacknowledged message); it is failed the same way and not restarted, since a new audit is cheap with the claim cache. An error before the run starts is rejected for redelivery, and on the last delivery the worker fails the run itself. |
 | `citeguard.commands` | `direct` (durable) | `ingest.paper.requested` | Routes to `q.ingest.paper` (prefetch=4), consumed by the dedicated `ingest-worker` service, which parses the PDF with Docling, removes hidden text found by the pdfplumber visibility check, and writes `paper_chunks` (`pgvector`) and LightRAG/Neo4j directly (§5.0). The upload publishes before its transaction commits, so the worker waits up to 10 s for the `papers` row before dropping a message without one. A permanent failure marks the paper `FAILED` and is dead-lettered at once; any other error is rejected for redelivery, and on the last delivery (`x-delivery-count` 3) the worker marks the paper `FAILED` and dead-letters the message itself. `corpus-rag-mcp` is read-only and exposes no ingestion tool. |
-| `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`, `RUN_FAILED`) consumed by FastAPI SSE endpoints. Each event is JSON with a `type` discriminator, the `run_id`, a `seq` that counts 0, 1, 2, … per run (for replay and de-duplication), and a timezone-aware `emitted_at` (`citeguard_contracts.events`). `RUN_COMPLETED` and `RUN_FAILED` end a run. The worker stores each event in `audit_events` before publishing it (transient, publisher confirms, `message_id` `{run_id}:{seq}`, on its own channel), all under one lock per run so events go out in `seq` order; the table is what a late subscriber replays (W3-01) and where a worker taking over a run continues the numbering. A failed publish is logged and does not stop the run. |
+| `citeguard.events` | `topic` (durable) | `audit.{run_id}.progress` | Fan-out progress updates (`CLAIM_EXTRACTED`, `AGENT_STEP`, `CACHE_HIT`, `VERDICT_READY`, `PATCH_READY`, `RUN_COMPLETED`, `RUN_FAILED`) consumed by FastAPI SSE endpoints. `AGENT_STEP` (W3-03) reports that a claim's workflow finished one step: `agent` is one of `cache_router`, `evidence_retriever`, `evidence_sanitizer`, `faithfulness_judge`, `quote_verifier`, `revision_patcher`, `cache_writer` (a judge retry is a second `faithfulness_judge`), and `tokens` the total the step's model calls reported (0 for a deterministic node). `ClaimPipeline.run` reads the step from each ADK event's `node_info.path` (`app/audit/steps.py`) and reports it to a listener the chapter auditor sets in a context variable, so the per-claim protocol is unchanged; a failing listener is logged and never fails the claim. Each event is JSON with a `type` discriminator, the `run_id`, a `seq` that counts 0, 1, 2, … per run (for replay and de-duplication), and a timezone-aware `emitted_at` (`citeguard_contracts.events`). `RUN_COMPLETED` and `RUN_FAILED` end a run. The worker stores each event in `audit_events` before publishing it (transient, publisher confirms, `message_id` `{run_id}:{seq}`, on its own channel), all under one lock per run so events go out in `seq` order; the table is what a late subscriber replays (W3-01) and where a worker taking over a run continues the numbering. A failed publish is logged and does not stop the run. |
 | `citeguard.dlx` | `direct` (durable) | `dlq` | Both command queues are declared as **quorum queues** with `x-delivery-limit: 3` and `x-dead-letter-exchange: citeguard.dlx`, which is what enforces "3 retries" (classic queues do not count redeliveries): a message is dead-lettered when its delivery count exceeds 3, that is on the 4th failed delivery, with `x-first-death-reason: delivery_limit`. Only `basic.reject` (and a consumer that dies holding the message) counts as a failed delivery; a `basic.nack` requeue does not, so a consumer rejects with `requeue=True` a message it failed on. `q.citeguard.dlq` is a quorum queue too, because RabbitMQ 4 refuses transient non-exclusive queues. Captures poison messages in `q.citeguard.dlq` and marks the corresponding `audit_runs` row `FAILED` with error diagnostics. |
 
 ---
@@ -783,7 +786,7 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
 **Implementation (W1-14).**
 * **Same origin.** The browser calls the API at `/api/v1` on the frontend's own origin, so the session cookies are first-party and no CORS request is made. `pnpm dev` forwards `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8000`); in the image, `frontend/nginx.conf` forwards it to `backend-api:8000`, resolving the name per request so nginx starts before the API exists, with buffering off for SSE. `CORS_ORIGINS` stays for clients on other origins.
 * **API client** (`src/lib/api.ts`): problem documents become `ApiError` with the `code`; a failed connection becomes `NetworkError`. A `401` with `access_token_expired` triggers one `POST /auth/refresh`, shared by every request waiting on it, and one retry; a failed refresh ends the session. React Query holds server state; queries do not retry `4xx` answers.
-* **Routes:** `/login` (dev: email and password, prod: a link to `login_url`, plus the Google callback's `?error=` codes), `/register` (dev only), `/projects` (list oldest first, create), `/projects/:id` (placeholder until the live workbench, W3-03), `/projects/:id/corpus` (W3-07). Logged-out visitors are sent to `/login` and returned to the page they asked for, which must be a path inside the app.
+* **Routes:** `/login` (dev: email and password, prod: a link to `login_url`, plus the Google callback's `?error=` codes), `/register` (dev only), `/projects` (list oldest first, create), `/projects/:id` (start an audit and the project's runs, W3-03), `/projects/:id/audits/:runId` (the live workbench, W3-03), `/projects/:id/corpus` (W3-07), `/projects/:id/graph` (W3-08). Logged-out visitors are sent to `/login` and returned to the page they asked for, which must be a path inside the app.
 * **shadcn/ui** uses the Radix base (`components.json`, style `radix-nova`). The CLI's dependency step fails under pnpm 11, so the components in `src/components/ui/` were written by hand in the form `shadcn add` produces; retry the CLI when adding components.
 * **Fonts** are bundled from Fontsource (Inter, Source Serif 4, JetBrains Mono), so no page loads a font from a third-party CDN.
 
@@ -791,10 +794,16 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
 * **Libraries.** `codemirror-lang-latex` is licensed AGPL-3.0, which conflicts with the repository's MIT licence (the reason PyMuPDF was rejected in ADR 0003), so the viewer uses `@codemirror/view` and `@codemirror/state` with the `stex` mode of `@codemirror/legacy-modes` through `StreamLanguage` (all MIT). `react-diff-viewer-continued` 4.4 declares React 19 support and is MIT, but W2-15 renders the unified diff itself (a table of numbered `+`/`−` lines); W3-04 decides whether the side-by-side view is worth its Emotion dependency.
 * **Workbench** (`src/audit/Workbench.tsx`) takes an `AuditReport` and the chapter's source; the page owns the selected claim (in the recorded page, `?claim=<claim_id>` in the URL). Claims that share a sentence (one per cite key) form a group: the sentence is underlined wavy in its worst claim's colour (contradicted, then needs review, not found, partial, supported), dashed for an ungrounded verdict, and each cite key is tinted in its own claim's colour. Clicking a sentence or its margin pill selects the worst claim, clicking a cite key that claim; the inspector offers the sentence's other claims as tabs. A status is always shown with an icon and a label, not by colour alone. The editor's theme uses the design tokens, so it follows light and dark mode.
 * **Keyboard.** CodeMirror hides its gutters from assistive technology, so the margin pills are mouse targets only. The keyboard path is the "Go to claim" menu above the viewer, the previous and next buttons in the inspector, and `j` / `k` (next, previous) and `Esc` (clear) anywhere outside a form field. W3-11 does the full keyboard pass.
-* **Recorded data.** The report has no chapter source, so the workbench runs over `src/test/fixtures/` (`audit-report.json` and `related-work.tex`) at `/dev/workbench`, a route that exists only in the development server and tests; a production build contains neither the route nor the fixture. W3-03 adds the live route `/projects/:id/audits/:runId`, which needs the chapter's text from the API: a route such as `GET /projects/{id}/files?path=…` reading through `latex-mcp`, or the source in the report.
+* **Recorded data.** The report has no chapter source, so the workbench runs over `src/test/fixtures/` (`audit-report.json` and `related-work.tex`) at `/dev/workbench`, a route that exists only in the development server and tests; a production build contains neither the route nor the fixture. The live route `/projects/:id/audits/:runId` (W3-03) reads the chapter's text from `GET /projects/{id}/files/source`.
 * **Bundle.** The workbench is lazy-loaded: CodeMirror and the workbench are a 296 kB chunk (97 kB gzip) beside the 366 kB main bundle (114 kB gzip), which is unchanged.
 * **Types.** `src/audit/report.ts` mirrors `citeguard_contracts.reports` by hand; `contracts/tests/test_frontend_types.py` fails when a field name, a field's nullability or a set of literal values differs from the Pydantic models.
 * **Not yet functional:** "Remember this exception" (W3-05) is shown disabled; the knowledge-graph conflict is a notice until the lineage view (W3-08, now built).
+
+**Implementation (W3-03).**
+* **Chapter source.** The API reads the project directory itself, read-only (`PROJECTS_ROOT`; Compose mounts `PROJECTS_DIR` at `/data/projects:ro` in `backend-api` as in `latex-mcp`), rather than asking `latex-mcp`: the viewer needs the bytes, not a parse, and the agents' tool boundary stays as it is. `latex-mcp` remains the one parser for audits. Without the mount the workbench still shows the claims, with a notice in place of the text.
+* **Project page** (`src/audit/ProjectAudits.tsx`). "Audit a chapter" lists the `.tex` and `.md` files from `GET /projects/{id}/files`, the `.bib` files (`references.bib` preselected) and an optional section heading; on `503` it asks for the path as text. Starting navigates to the run. The runs list (`GET /projects/{id}/audits`) shows status, chapter, section, claim count and a failed run's error, and is fetched again every 5 s while a run is queued or running.
+* **Live workbench** (`src/pages/AuditRunPage.tsx`, lazy). It loads the report and the chapter's source and subscribes to `GET /audits/{run}/stream` with an `EventSource` (`src/audit/live.ts`, one listener per event type, de-duplicated by `seq`). Each `CLAIM_EXTRACTED` claim shows a pulsing "…" pill and a tinted line until the report lists it; after `VERDICT_READY`, `PATCH_READY` and the end of the run the report is fetched again (throttled to one fetch per 300 ms), so the panes fill in claim by claim without a reload while the server's report stays the one source of verdicts. The header counts "n of m" claims. When the stream closes without an end event (an expired access token makes the reconnect fail) the page fetches the report: a finished run ends the stream, otherwise it refreshes the session through `/auth/me` and opens a new `EventSource` with `?after=<last seq>`, at most four times with backoff, then says the connection was lost. A `204` after the run ended stops it.
+* **Telemetry drawer** (`src/audit/TelemetryDrawer.tsx`) below the panes, open while the run is queued or running: the stream's state (live, reconnecting, finished, failed, lost), "n of m claims audited", cache hits, total tokens, and "Open the trace in LangFuse" (the report's `trace_url`, or "No trace" when tracing is off). Opened, each claim is a row with its steps as they arrive (Extractor → Cache router → Retriever (1.2k) → Sanitizer → Judge (3.4k) → Quote verifier → …, a retry numbered "Judge (2nd)") and its verdict badge, "Cached" for a cache hit; a row selects the claim in the panes. The steps are `AGENT_STEP` events (§7.2).
 
 **Implementation (W3-04).**
 * **Diff view.** The patcher's diffs replace a few lines (one hunk of the claim's sentence with three lines of context), which the W2-15 table of numbered `+`/`−` lines shows in the mono face with the status tokens. A side-by-side view would not show more for a one-sentence change, and `react-diff-viewer-continued` brings Emotion and its own diff library, so it is not added; the bundle is unchanged (main bundle 366.6 kB, 114.3 kB gzip; the workbench stays a lazy chunk).
@@ -829,7 +838,7 @@ Rather than a generic dark-neon developer dashboard, CiteGuard adopts an **Edito
    * *Left Pane (40%):* LaTeX/Markdown thesis viewer with subtle colored wavy underlines on audited claims and line-margin status pills. Clicking any underlined claim locks focus across the other panes.
    * *Center Pane (35%):* **Evidence & Lineage Inspector** displaying the `ClaimVerificationVerdict` badge, numeric delta callout (e.g., `Thesis: 94.2%` vs. `Paper p. 7: 91.8%`), highlighted `exact_source_quote` rendered in editorial serif with page jump, and a toggleable **Neo4j Knowledge Graph** mini-view showing upstream/conflicting papers.
    * *Right Pane (25%):* **Revision Patcher & Memory Panel** showing the generated unified LaTeX diff, one-click Copy Patch / Accept / Dismiss controls, alternative citation cards, and a "Remember this exception" button writing to `author_memories`.
-2. **Live Audit Telemetry Drawer (Bottom Collapsible Sheet):** Real-time SSE stream showing active agent transitions (`Extractor -> Cache Router -> Retriever -> Judge -> Quote Verifier`), token counter, cache-hit savings, and a deep link to the exact LangFuse trace.
+2. **Live Audit Telemetry Drawer (Bottom Collapsible Sheet):** Real-time SSE stream showing active agent transitions (`Extractor -> Cache Router -> Retriever -> Judge -> Quote Verifier`), token counter, cache-hit savings, and a deep link to the exact LangFuse trace. Built in W3-03 below the live workbench (§9.1); the transitions are `AGENT_STEP` events (§7.2).
 3. **Corpus & Knowledge Graph Explorer:** Drag-and-drop PDF uploader, with the `.bib` read in the browser (W3-07, §9.1), with ingestion progress and a full-canvas interactive Neo4j graph filtered by `CONTRADICTS`, `CITES`, and `REPORTED_METRIC` (W3-08 built the graph as its own page, `/projects/:id/graph`, beside the corpus page; §9.1).
 4. **Benchmark & Ablation Dashboard:** Visualizes evaluation runs (Macro-F1, schema pass rate, cold vs. warm latency) directly inside the app for live group-project demos.
 
@@ -1024,20 +1033,55 @@ RUN corepack enable && pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-FROM nginx:1.27-alpine AS runtime
+# The unprivileged variant runs nginx as a non-root user, so it listens on 8080.
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /build/frontend/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080
 ```
 
-This image was built and checked in W1-14. `frontend/nginx.conf` serves the build, answers client-side routes with `index.html`, caches `/assets/` for a year, and forwards `/api/` to `backend-api:8000`. The `frontend` service joins `docker-compose.yml` together with `backend-api`.
+This image was built and checked in W1-14. `frontend/nginx.conf` serves the build, answers client-side routes with `index.html`, caches `/assets/` for a year, and forwards `/api/` to `backend-api:8000`. The `frontend` service joined `docker-compose.yml` together with `backend-api` in W3-03, which moved the image to `nginx-unprivileged` (port 8080) so that every service runs as a non-root user.
+
+**Found when the stack first ran (W3-03).** The API and worker image installs the backend without extras, so two imports that the development environment hid failed there: the API's graph views imported `app.graph.lightrag_index` (numpy, from the `graph` extra) for a type only, and ADK's MCP toolset needs `mcp`, which ADK does not declare and which only the MCP servers had brought into the shared environment. `mcp` is now a direct backend dependency, the import is for type checking only, `backend/tests/test_api_imports.py` imports the API and the audit worker with the extras' packages blocked, and the Compose workflow builds the images and imports the worker's code inside its image.
 
 ### 11.3 Reference `docker-compose.yml` (Development Defaults)
 
-This file is the development and demo stack. The `:-` fallbacks are development credentials, and the PostgreSQL, Neo4j and RabbitMQ ports are published on `127.0.0.1` only, for host-run migrations, tests and debugging. PostgreSQL uses host port 15432 (`POSTGRES_HOST_PORT`) and RabbitMQ's AMQP listener host port 15673 (`RABBITMQ_HOST_PORT`), so that they do not clash with a local PostgreSQL or RabbitMQ; the management port is `RABBITMQ_MGMT_HOST_PORT` (default 15672), which the RabbitMQ tests use to create a throwaway virtual host per test. A production deployment must supply every secret explicitly and remove those `ports` entries. The repository's `docker-compose.yml` grows towards this file: it starts with the three data services (task W1-03), and each later task adds its service. LangFuse is not part of the stack: the services export traces to LangFuse Cloud (§10.2), and tracing stays off while the two keys are empty. The models are not part of the stack either: `LITELLM_BASE_URL` and `LITELLM_API_KEY` have no default and must be set in `.env`.
+This is the repository's `docker-compose.yml` (W3-03 added the application services), the development and demo stack. The `:-` fallbacks are development credentials, and every published port binds to `127.0.0.1`: PostgreSQL on 15432 (`POSTGRES_HOST_PORT`), RabbitMQ's AMQP listener on 15673 (`RABBITMQ_HOST_PORT`) and its management API on `RABBITMQ_MGMT_HOST_PORT` (default 15672; the RabbitMQ tests create a throwaway virtual host through it), Neo4j on 7474 and 7687, the API on 18000 (`API_HOST_PORT`, for its docs and curl) and the frontend on 5173 (`FRONTEND_HOST_PORT`), each chosen not to clash with a local service. The MCP servers publish no port and sit on the `internal` network only; only `backend-api` and `frontend` join `edge`. Every application service runs as a non-root user (the frontend on `nginx-unprivileged`, port 8080). `migrate` applies the Alembic migrations once and exits, and the API, `corpus-rag-mcp` and the workers wait for it. The thesis projects are the host directory `PROJECTS_DIR` (default `./projects`, git-ignored), one subdirectory per project ID, bind-mounted read-only into `latex-mcp` and `backend-api` (the API serves the chapter's text to the workbench, §7.1), so authors put their files there directly; the reference PDFs stay in the `paper_storage` volume. `adk-worker` and `ingest-worker` are in the `workers` profile (`docker compose --profile workers up -d --wait`): both need the LiteLLM server and the audit worker refuses to start without it, and the ingest image is large. Without them the stack serves the UI and past audits, and a new audit stays `QUEUED` until an audit worker runs. A production deployment must supply every secret explicitly and remove the data services' `ports` entries. LangFuse is not part of the stack: the services export traces to LangFuse Cloud (§10.2), and tracing stays off while the two keys are empty. The models are not part of the stack either: `LITELLM_BASE_URL` and `LITELLM_API_KEY` have no default and must be set in `.env`.
 
 ```yaml
 name: citeguard
+
+x-langfuse: &langfuse
+  LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+
+# LightRAG's and the knowledge graph's connections (TDD §5.1).
+x-lightrag: &lightrag
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: citeguard_lightrag
+  POSTGRES_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
+  POSTGRES_DATABASE: citeguard
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USERNAME: neo4j
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD:-citeguard_neo4j_dev}
+  LIGHTRAG_WORKING_DIR: /tmp/citeguard-lightrag # LightRAG's anchor file; need not persist
+
+x-models: &models
+  LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
+  LITELLM_API_KEY: ${LITELLM_API_KEY:-}
+  MODEL_FAST: ${MODEL_FAST:-openai/gpt-6-luna}
+  MODEL_STRONG: ${MODEL_STRONG:-openai/gpt-6.1-terra}
+  MODEL_EMBEDDING: ${MODEL_EMBEDDING:-baai/bge-m3}
+
+x-database-url: &database-url postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
+x-rabbitmq-url: &rabbitmq-url amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
+
+# The API, the audit worker and the migrations share one image.
+x-backend-build: &backend-build
+  context: .
+  dockerfile: backend/Dockerfile
 
 services:
   postgres:
@@ -1047,8 +1091,12 @@ services:
       POSTGRES_USER: citeguard
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-citeguard_dev}
     ports:
+      # For migrations and database tests run from the host (`uv run ...`).
+      # 15432 rather than 5432, so it does not clash with a local PostgreSQL.
       - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
+      # PostgreSQL 18 images keep their data under a versioned subdirectory
+      # of /var/lib/postgresql, so the volume is mounted one level up.
       - pg_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U citeguard -d citeguard"]
@@ -1061,12 +1109,13 @@ services:
     image: neo4j:5.26-community
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-citeguard_neo4j_dev}
+      # Downloaded on first start, so the first start needs internet access.
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_server_memory_heap_initial__size: 512m
       NEO4J_server_memory_heap_max__size: 1G
     ports:
-      - "127.0.0.1:7474:7474"
-      - "127.0.0.1:7687:7687"
+      - "127.0.0.1:7474:7474" # browser
+      - "127.0.0.1:7687:7687" # bolt
     volumes:
       - neo4j_data:/data
     healthcheck:
@@ -1083,8 +1132,9 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-citeguard}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-citeguard_mq_dev}
     ports:
+      # AMQP for host-run tests and workers; 15673 so it does not clash with a local RabbitMQ.
       - "127.0.0.1:${RABBITMQ_HOST_PORT:-15673}:5672"
-      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672"
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672" # management UI
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -1095,186 +1145,184 @@ services:
       start_period: 20s
     networks: [internal]
 
+  # Applies the Alembic migrations, then exits; the API waits for it.
+  migrate:
+    build: *backend-build
+    image: citeguard-backend:dev
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: *database-url
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LIGHTRAG_DB_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    networks: [internal]
+
+  # The three MCP servers are on the internal network only and publish no port.
+  # Their images run as a non-root user and carry a /health check.
   latex-mcp:
     build:
       context: .
       dockerfile: mcp-servers/latex-mcp/Dockerfile
+    image: citeguard-latex-mcp:dev
     environment:
+      <<: *langfuse
       MCP_SERVICE_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
       PROJECTS_ROOT: /data/projects
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     volumes:
-      - thesis_storage:/data/projects:ro
+      - ${PROJECTS_DIR:-./projects}:/data/projects:ro
     networks: [internal]
 
   corpus-rag-mcp:
     build:
       context: .
       dockerfile: mcp-servers/corpus-rag-mcp/Dockerfile
+    image: citeguard-corpus-rag-mcp:dev
     environment:
+      <<: [*langfuse, *lightrag, *models]
       MCP_SERVICE_TOKEN: ${CORPUS_MCP_TOKEN:-dev_corpus_token}
-      DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
-      # LightRAG reads its connections from these variables (see section 5.1).
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      POSTGRES_USER: citeguard_lightrag
-      POSTGRES_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
-      POSTGRES_DATABASE: citeguard
-      NEO4J_URI: bolt://neo4j:7687
-      NEO4J_USERNAME: neo4j
-      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-citeguard_neo4j_dev}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL}
-      LITELLM_API_KEY: ${LITELLM_API_KEY}
-      MODEL_FAST: ${MODEL_FAST:-openai/gpt-6-luna}
-      MODEL_EMBEDDING: ${MODEL_EMBEDDING:-baai/bge-m3}
-      LIGHTRAG_WORKING_DIR: /tmp/citeguard-lightrag   # LightRAG's anchor file; need not persist
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      DATABASE_URL: *database-url
     depends_on:
       postgres: { condition: service_healthy }
       neo4j: { condition: service_healthy }
-    networks: [internal]
-
-  ingest-worker:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-      args:
-        UV_EXTRAS: "--extra ingest"   # Docling and pdfplumber, this image only
-    command: ["python", "-m", "app.workers.ingest_worker"]
-    environment:
-      DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      POSTGRES_USER: citeguard_lightrag
-      POSTGRES_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
-      POSTGRES_DATABASE: citeguard
-      NEO4J_URI: bolt://neo4j:7687
-      NEO4J_USERNAME: neo4j
-      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-citeguard_neo4j_dev}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL}
-      LITELLM_API_KEY: ${LITELLM_API_KEY}
-      MODEL_FAST: ${MODEL_FAST:-openai/gpt-6-luna}
-      MODEL_EMBEDDING: ${MODEL_EMBEDDING:-baai/bge-m3}
-      HIDDEN_TEXT_FILTER: ${HIDDEN_TEXT_FILTER:-true}   # false only for the unsanitized ablation corpus
-      HIDDEN_TEXT_MIN_FONT_PT: ${HIDDEN_TEXT_MIN_FONT_PT:-2.0}
-      HIDDEN_TEXT_COLOR_TOLERANCE: ${HIDDEN_TEXT_COLOR_TOLERANCE:-0.1}
-      LIGHTRAG_WORKING_DIR: /tmp/citeguard-lightrag   # LightRAG's anchor file; need not persist
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-    volumes:
-      - paper_storage:/data/papers:ro
-    depends_on:
-      postgres: { condition: service_healthy }
-      neo4j: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     networks: [internal]
 
   academic-search-mcp:
     build:
       context: .
       dockerfile: mcp-servers/academic-search-mcp/Dockerfile
+    image: citeguard-academic-search-mcp:dev
     environment:
+      <<: *langfuse
       MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     networks: [internal]
 
   backend-api:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    build: *backend-build
+    image: citeguard-backend:dev
     ports:
-      - "8000:8000"
+      # For the API docs (/api/v1/docs) and curl; the browser goes through the frontend.
+      - "127.0.0.1:${API_HOST_PORT:-18000}:8000"
     environment:
+      <<: *langfuse
       ENVIRONMENT: ${ENVIRONMENT:-development}
       AUTH_MODE: ${AUTH_MODE:-dev}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
-      DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
-      # Read-only, for the knowledge-graph views (W3-08); the API starts without Neo4j.
+      DATABASE_URL: *database-url
+      RABBITMQ_URL: *rabbitmq-url
+      # Read-only, for the knowledge-graph views; the API starts without Neo4j.
       NEO4J_URI: bolt://neo4j:7687
       NEO4J_USERNAME: neo4j
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:-citeguard_neo4j_dev}
       PAPER_STORAGE_DIR: /data/papers
       PAPER_MAX_MB: ${PAPER_MAX_MB:-50}
+      # The chapter's text for the workbench (GET /projects/{id}/files/source).
+      PROJECTS_ROOT: /data/projects
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8000/api/v1/auth/google/callback}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      # The browser reaches the API through the frontend's origin.
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/api/v1/auth/google/callback}
     volumes:
-      - thesis_storage:/data/projects
-      - paper_storage:/data/papers   # Uploaded reference PDFs, read by ingest-worker
+      - ${PROJECTS_DIR:-./projects}:/data/projects:ro
+      - paper_storage:/data/papers # uploaded reference PDFs, read by ingest-worker
+    healthcheck:
+      # The slim image has no curl, so Python asks.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     networks: [internal, edge]
 
   adk-worker:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    profiles: [workers]
+    build: *backend-build
+    image: citeguard-backend:dev
     command: ["python", "-m", "app.workers.audit_worker"]
     environment:
-      DATABASE_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
-      ADK_SESSION_DB_URL: postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
+      <<: [*langfuse, *models]
+      DATABASE_URL: *database-url
+      RABBITMQ_URL: *rabbitmq-url
       LATEX_MCP_URL: http://latex-mcp:8001/mcp
       CORPUS_MCP_URL: http://corpus-rag-mcp:8002/mcp
       ACADEMIC_MCP_URL: http://academic-search-mcp:8003/mcp
       LATEX_MCP_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
       CORPUS_MCP_TOKEN: ${CORPUS_MCP_TOKEN:-dev_corpus_token}
       ACADEMIC_MCP_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL}
-      LITELLM_API_KEY: ${LITELLM_API_KEY}
-      MODEL_FAST: ${MODEL_FAST:-openai/gpt-6-luna}
-      MODEL_STRONG: ${MODEL_STRONG:-openai/gpt-6.1-terra}
-      MODEL_EMBEDDING: ${MODEL_EMBEDDING:-baai/bge-m3}
       AUDIT_CLAIM_CONCURRENCY: ${AUDIT_CLAIM_CONCURRENCY:-4}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      latex-mcp: { condition: service_healthy }
+      corpus-rag-mcp: { condition: service_healthy }
+      academic-search-mcp: { condition: service_healthy }
+    restart: unless-stopped
+    networks: [internal]
+
+  ingest-worker:
+    profiles: [workers]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        UV_EXTRAS: "--extra ingest" # Docling and pdfplumber, this image only
+    image: citeguard-ingest:dev
+    command: ["python", "-m", "app.workers.ingest_worker"]
+    environment:
+      <<: [*langfuse, *lightrag, *models]
+      DATABASE_URL: *database-url
+      RABBITMQ_URL: *rabbitmq-url
+      HIDDEN_TEXT_FILTER: ${HIDDEN_TEXT_FILTER:-true} # false only for the unsanitized ablation corpus
+      HIDDEN_TEXT_MIN_FONT_PT: ${HIDDEN_TEXT_MIN_FONT_PT:-2.0}
+      HIDDEN_TEXT_COLOR_TOLERANCE: ${HIDDEN_TEXT_COLOR_TOLERANCE:-0.1}
+    volumes:
+      - paper_storage:/data/papers:ro
     depends_on:
       postgres: { condition: service_healthy }
       neo4j: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
-      latex-mcp: { condition: service_started }
-      corpus-rag-mcp: { condition: service_started }
-      academic-search-mcp: { condition: service_started }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
     networks: [internal]
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+    image: citeguard-frontend:dev
     ports:
-      - "5173:80"
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     depends_on:
-      - backend-api
+      backend-api: { condition: service_healthy }
     networks: [edge]
 
 volumes:
   pg_data:
   neo4j_data:
   rabbitmq_data:
-  thesis_storage:
   paper_storage:
 
 networks:
+  # Service-to-service traffic. Every backend service joins it.
   internal:
     driver: bridge
+  # Traffic from the browser. Only backend-api and frontend join it.
   edge:
     driver: bridge
 ```
