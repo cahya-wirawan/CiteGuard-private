@@ -9,6 +9,7 @@ from packaging.version import Version
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = [
     "citeguard-backend",
+    "citeguard-benchmarks",
     "citeguard-contracts",
     "latex-mcp",
     "corpus-rag-mcp",

@@ -10,6 +10,7 @@ ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 # The workspace has one lock file, and uv needs every member's manifest to read it.
 COPY pyproject.toml uv.lock VERSION ./
 COPY backend/pyproject.toml backend/
+COPY benchmarks/pyproject.toml benchmarks/
 COPY contracts/pyproject.toml contracts/
 COPY mcp-servers/mcp-common/pyproject.toml mcp-servers/mcp-common/
 COPY mcp-servers/latex-mcp/pyproject.toml mcp-servers/latex-mcp/

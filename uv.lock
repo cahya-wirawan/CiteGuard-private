@@ -6,6 +6,7 @@ requires-python = "==3.12.*"
 members = [
     "academic-search-mcp",
     "citeguard-backend",
+    "citeguard-benchmarks",
     "citeguard-contracts",
     "citeguard-mcp-common",
     "corpus-rag-mcp",
@@ -375,6 +376,20 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
     { name = "uuid-utils", specifier = ">=1.3.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
+]
+
+[[package]]
+name = "citeguard-benchmarks"
+source = { editable = "benchmarks" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
 ]
 
 [[package]]

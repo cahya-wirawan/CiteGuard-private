@@ -224,12 +224,12 @@ citeguard/
 │   ├── corpus-rag-mcp/
 │   └── academic-search-mcp/
 ├── frontend/                 # React audit workbench
-├── benchmarks/               # Corruption generator and ablation runner
+├── benchmarks/               # Benchmark data, its validator, and later the corruption generator and ablation runner
 ├── docs/                     # TDD, implementation plan, evaluation protocol, ADRs
 └── docker-compose.yml
 ```
 
-The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication and the projects API; the frontend has the login and project pages. `docker-compose.yml` starts the data services only. The other subdirectories of `backend/app/` and `benchmarks/` do not exist yet.
+The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication and the projects API; the frontend has the login and project pages. `docker-compose.yml` starts the data services only. `benchmarks/` has the data format, its validator and the corpus fetch script ([annotator guide](benchmarks/README.md)); the data itself is still empty. The other subdirectories of `backend/app/` do not exist yet.
 
 ## Development
 
