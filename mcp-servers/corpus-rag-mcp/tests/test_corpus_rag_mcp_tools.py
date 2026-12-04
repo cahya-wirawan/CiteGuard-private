@@ -507,7 +507,9 @@ def test_join_page_drops_the_carried_overlap() -> None:
 def _embedding_response(vector: list[float], status: int = 200) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer key"
-        assert json.loads(request.content)["model"] == "some/model"
+        body = json.loads(request.content)
+        assert body["model"] == "some/model"
+        assert body["dimensions"] == 1024
         return httpx.Response(status, json={"data": [{"index": 0, "embedding": vector}]})
 
     return httpx.MockTransport(handler)

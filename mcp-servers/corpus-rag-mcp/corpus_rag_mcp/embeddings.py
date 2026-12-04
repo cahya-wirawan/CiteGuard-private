@@ -2,8 +2,8 @@
 
 The ingest worker embeds chunks with `backend/app/embeddings.py`; this server
 cannot import the backend, so it repeats the one call it needs: `POST
-{LITELLM_BASE_URL}/embeddings` with `MODEL_EMBEDDING`, checked for 1,024
-dimensions and L2-normalised exactly like the chunk vectors, so that cosine scores
+{LITELLM_BASE_URL}/embeddings` with `MODEL_EMBEDDING` and `dimensions: 1024`,
+checked for 1,024 dimensions and L2-normalised exactly like the chunk vectors, so that cosine scores
 between a query and a chunk mean the same as during ingestion. Keep the two in
 step. No retry, cache or fallback model (AGENTS.md, "Models").
 """
@@ -48,7 +48,12 @@ class LiteLlmQueryEmbedder:
             response = await self._client.post(
                 self.url,
                 headers=self._headers,
-                json={"model": self.model, "input": [text], "encoding_format": "float"},
+                json={
+                    "model": self.model,
+                    "input": [text],
+                    "encoding_format": "float",
+                    "dimensions": DIMENSIONS,
+                },
             )
         except httpx.HTTPError as error:
             raise EmbeddingError(f"embedding request failed: {type(error).__name__}") from error

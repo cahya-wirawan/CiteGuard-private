@@ -78,6 +78,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- Embedding requests from the ingest worker and `corpus-rag-mcp` now send `dimensions: 1024`, so an embedding model whose native output is larger but can be shortened (the LiteLLM server's `cohere/embed-5-fast` and `cohere/embed-5-pro` return 2,048 dimensions otherwise) fits the 1,024-dimension schema instead of failing every paper's ingestion. A model that cannot shorten its output still fails the dimension check.
 - The API and worker image could not start: the API's graph views imported LightRAG's module (and with it numpy, which only the `graph` extra installs) for a type, and ADK's MCP toolset needs `mcp`, which no backend dependency declared. `mcp` is now a backend dependency, a test imports the API and the worker with the extras' packages blocked, and the Compose workflow builds the images and checks the worker's (W3-03).
 - The API image lacked `python-multipart`, which the paper upload's form fields need, so the API in the image failed at start; in development it only came in through the MCP servers' dependencies. It is now a backend dependency.
 - Technical Design Document: corrected the ADK import path to `google.adk.workflow`, the LightRAG configuration (required `embedding_func`, `llm_model_func`, `initialize_storages()` and the `POSTGRES_*` / `NEO4J_USERNAME` environment variables), the backend Dockerfile (the virtualenv was built at a different path than it ran from) and the retry limit on RabbitMQ queues (quorum queues with `x-delivery-limit`).
