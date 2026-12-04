@@ -21,9 +21,7 @@ servers must be running, with latex-mcp's `PROJECTS_ROOT` the directory given
 here, since the patcher reads the suite's chapter through it.
 """
 
-import hashlib
 import json
-import subprocess
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -59,6 +57,7 @@ from citeguard_bench.injection.suite import (
     chapter_text,
     claim_line,
 )
+from citeguard_bench.provenance import git_commit, prompt_hashes, version
 
 SUITE_USER: Final = "inject-v1@citeguard.invalid"
 SECTION: Final = "Results reported in the literature"
@@ -311,18 +310,6 @@ def needs_unfiltered(profile: AblationProfile) -> bool:
 
 # --- the live run ------------------------------------------------------------------
 
-ROOT: Final = Path(__file__).resolve().parents[3]
-PROMPTS: Final = ROOT / "backend" / "app" / "agents" / "prompts"
-
-
-def _git_commit() -> str | None:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-
 
 def run_metadata(
     profiles: Sequence[AblationProfile], repetitions: int, models: dict[str, str], parser: str
@@ -332,16 +319,13 @@ def run_metadata(
     return {
         "suite": SUITE,
         "manifest_sha256": sha256_of(manifest.read_bytes()) if manifest.is_file() else None,
-        "git_commit": _git_commit(),
-        "version": (ROOT / "VERSION").read_text().split()[0],
+        "git_commit": git_commit(),
+        "version": version(),
         "profiles": [profile.value for profile in profiles],
         "repetitions": repetitions,
         "models": models,
         "parser": parser,
-        "prompt_sha256": {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(PROMPTS.glob("*.md"))
-        },
+        "prompt_sha256": prompt_hashes(),
         "started_at": _now().isoformat(),
     }
 

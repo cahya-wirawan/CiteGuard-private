@@ -6,7 +6,10 @@ uv run python -m citeguard_bench injection run --profile full --profile unsaniti
     [--repeat 3] [--no-clean] [--attack H1 ...] [--projects-root DIR] [--out FILE]
 uv run python -m citeguard_bench injection score FILE [FILE ...]
 uv run python -m citeguard_bench dev chapter [--record-hash] | seed | map-bib | check
-uv run python -m citeguard_bench dev fetch [--record-hashes]"""
+uv run python -m citeguard_bench dev fetch [--record-hashes]
+uv run python -m citeguard_bench memory run [--fraction 0.15] [--seed 0] [--repeat 1]
+    [--projects-root DIR] [--out FILE]
+uv run python -m citeguard_bench memory table FILE"""
 
 import argparse
 import asyncio
@@ -89,12 +92,29 @@ def main(argv: list[str] | None = None) -> int:
     dev_fetch = dev_steps.add_parser("fetch", help="download the cited papers' PDFs")
     dev_fetch.add_argument("--record-hashes", action="store_true")
     dev_steps.add_parser("check", help="check the development set's files")
+    memory = commands.add_parser(
+        "memory", help="cold and warm audits after a 15%% chapter edit (W4-04)"
+    )
+    memory_steps = memory.add_subparsers(dest="step", required=True)
+    measure = memory_steps.add_parser(
+        "run", help="run the memory protocol on the development set (real models)"
+    )
+    measure.add_argument("--dir", type=Path, default=DEV, help="the development set's directory")
+    measure.add_argument("--fraction", type=float, default=0.15, help="share of claims edited")
+    measure.add_argument("--seed", type=int, default=0, help="seed of the edit's choice")
+    measure.add_argument("--repeat", type=int, default=1, help="repetitions of the protocol")
+    measure.add_argument("--projects-root", type=Path, default=Path("projects"))
+    measure.add_argument("--out", type=Path, help="results file (default benchmarks/results/…)")
+    table = memory_steps.add_parser("table", help="print the memory table of a results file")
+    table.add_argument("file", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "injection":
         return injection_main(args)
     if args.command == "dev":
         return dev_main(args)
+    if args.command == "memory":
+        return memory_main(args)
 
     if args.command == "validate":
         report = validate(args.data, final=args.final)
@@ -191,6 +211,49 @@ def dev_step(args: argparse.Namespace) -> int:
     )
     if built.missing_keys:
         print(f"  not in the source's .bib: {', '.join(built.missing_keys)}", file=sys.stderr)
+    return 0
+
+
+def memory_main(args: argparse.Namespace) -> int:
+    from citeguard_bench.memory.protocol import Repetition, markdown_table
+
+    if args.step == "table":
+        data = json.loads(args.file.read_text(encoding="utf-8"))
+        print(markdown_table([Repetition.model_validate(r) for r in data["repetitions"]]), end="")
+        return 0
+
+    from pydantic import ValidationError
+
+    from citeguard_bench.dev.records import DevError
+    from citeguard_bench.memory.runner import run_memory
+
+    if not 0 < args.fraction < 1 or args.repeat < 1:
+        print("error: --fraction must be between 0 and 1 and --repeat at least 1", file=sys.stderr)
+        return 2
+    try:
+        results = asyncio.run(
+            run_memory(
+                args.projects_root.resolve(),
+                args.dir,
+                fraction=args.fraction,
+                seed=args.seed,
+                repetitions=args.repeat,
+            )  # fmt: skip
+        )
+    except ValidationError as error:  # AuditSettings or IngestSettings: missing LITELLM_*
+        problems = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in error.errors())
+        print(f"error: {problems}", file=sys.stderr)
+        return 2
+    except (DevError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    stamp = datetime.now(UTC).strftime("%Y-%m-%d")
+    out = args.out or RESULTS / f"{stamp}-memory-dev.json"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    reps = [Repetition.model_validate(r) for r in results["repetitions"]]
+    print(markdown_table(reps), end="")
+    print(f"written to {out}")
     return 0
 
 
