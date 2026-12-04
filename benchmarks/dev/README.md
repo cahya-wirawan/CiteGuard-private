@@ -68,4 +68,6 @@ The seeded chapter is the clean chapter with a handful of planted mistakes: a ch
 - `note` says what is wrong and what the sentence should say. The M2 check compares CiteGuard's patches with it.
 - `dev seed` writes `build/seeded.jsonl` with each error's line number and the keys cited on that line.
 
-**Write the seeded errors yourself, without a model**, like the benchmark's claims (EVALUATION.md, "Labelling procedure", rule 5). Evidence quotes must be copied from the PDF's text, not from the cited paper's LaTeX, because CiteGuard checks quotes against the text it extracts from the PDF.
+**A person decides every seeded error.** Rule 5 of EVALUATION.md ("Labelling procedure") binds the benchmark, which is never written with a model. The development set may be tuned on, so a model may suggest seeded errors, but a person checks each one against the cited paper's PDF and decides whether to commit it. The current seven were suggested by Claude with the PDF pages in their notes, and the maintainer accepted them. Evidence quotes must be copied from the PDF's text, not from the cited paper's LaTeX, because CiteGuard checks quotes against the text it extracts from the PDF.
+
+The clean chapter is the authors' text and may itself be imprecise. Line 28 credits EDLM with "a 1.3x speedup alongside notable gains in generation quality", but the paper reports the speedup at equal quality and the quality gain at an equal number of steps. If CiteGuard flags that sentence, it is a real finding, not a false positive.
