@@ -6,7 +6,7 @@ The chapter is taken from the LaTeX source of a real arXiv paper: its introducti
 
 ```bash
 uv run python -m citeguard_bench dev chapter --record-hash  # first time: download the source, record its sha256
-uv run python -m citeguard_bench dev chapter                # download (or reuse) the source, write build/chapter_clean.tex and build/references.bib
+uv run python -m citeguard_bench dev chapter                # download (or reuse) the source, write chapter_clean.tex and references.bib (in chapter/ or build/)
 uv run python -m citeguard_bench dev map-bib                # find the cited papers on arXiv: bib_map.csv, papers.csv
 uv run python -m citeguard_bench dev fetch --record-hashes  # download their PDFs into pdfs/ and record the hashes
 uv run python -m citeguard_bench dev seed                   # write build/chapter_seeded.tex and build/seeded.jsonl
@@ -17,14 +17,17 @@ uv run python -m citeguard_bench dev check                  # check the files; C
 
 | File | Committed | What it is |
 | :--- | :--- | :--- |
-| `source.toml` | yes | The source paper: arXiv ID with version, licence, the e-print's sha256, the main `.tex` file, the section headings and optionally the `.bib` files. |
+| `source.toml` | yes | The source paper: arXiv ID with version, licence, the e-print's sha256, the main `.tex` file, the section headings, optionally the `.bib` files, and `commit_chapter` with the paper's `title` and `authors`. |
+| `chapter/` | only with `commit_chapter` | `chapter_clean.tex` and `references.bib`, when the source's licence allows sharing a changed copy (see below). |
 | `papers.csv` | yes | The cited papers that CiteGuard indexes, in the benchmark's format (`cite_key,arxiv_id,title,year,licence,sha256`). `cite_key` is the source's own BibTeX key. |
 | `bib_map.csv` | yes | Written by `map-bib`: every cited entry with what arXiv returned for it. Review it before committing. |
 | `seeded_errors.jsonl` | yes | The planted mistakes, one JSON object per line. |
-| `build/` | no | The downloaded e-print, the unpacked source, `chapter_clean.tex`, `chapter_seeded.tex`, `references.bib` and `seeded.jsonl`. |
+| `build/` | no | The downloaded e-print, the unpacked source, `chapter_seeded.tex` and `seeded.jsonl`, and `chapter_clean.tex` and `references.bib` unless they are committed. |
 | `pdfs/` | no | The cited papers' PDFs, checked against `papers.csv`. |
 
-Nothing derived from the source paper is committed except `seeded_errors.jsonl`, which holds only the short phrases it changes. Most arXiv papers carry arXiv's default licence, which does not allow redistributing them or a modified copy. The source is pinned by version and sha256 instead, so everyone rebuilds the same chapter.
+Most arXiv papers carry arXiv's default licence, which does not allow redistributing them or a modified copy. For those, nothing derived from the source paper is committed except `seeded_errors.jsonl`, which holds only the short phrases it changes; the source is pinned by version and sha256 instead, so everyone rebuilds the same chapter.
+
+A source under CC BY 4.0, CC BY-SA 4.0 or CC0 may be shared with changes. With `commit_chapter = true` (refused for any other licence), `dev chapter` writes the chapter and its `.bib` to `chapter/`, which is committed, and the chapter's header gives the attribution CC BY asks for: title, authors, link, licence and the changes made. `dev check` then checks the seeded errors against the committed chapter in CI, and reports a chapter whose header no longer matches `source.toml` (rebuild it after changing the sections). The current source, arXiv:2601.02076v2, is CC BY 4.0 and its chapter is committed.
 
 ## How the chapter is built
 
@@ -33,7 +36,8 @@ Nothing derived from the source paper is committed except `seeded_errors.jsonl`,
 1. inlines `\input`, `\include` and `\subfile`, never from outside the source directory;
 2. drops `%` comments, `\iffalse … \fi` blocks and `comment` environments, where authors park text that is not in the paper;
 3. copies each section named in `sections`, from its heading to the next heading of the same or a higher level, or to the end of the body (`\appendix`, the bibliography or `\end{document}`);
-4. writes the `.bib` entries the chapter cites to `build/references.bib`, and reports cited keys that the source's `.bib` lacks.
+4. puts each sentence of running text on its own line (not inside math, tables, verbatim, braces such as footnotes, or after abbreviations like "e.g." and "et al."). A single line break is a space to LaTeX, so the typeset text is unchanged, and a line number then points at one sentence, which is how CiteGuard's output is joined to the seeded errors;
+5. writes the `.bib` entries the chapter cites to `references.bib`, and reports cited keys that the source's `.bib` lacks.
 
 ## Mapping the bibliography
 
@@ -59,7 +63,7 @@ The seeded chapter is the clean chapter with a handful of planted mistakes: a ch
 {"error_id": "S01", "failure_mode": "numeric_drift", "find": "an LSD of 3.9 dB", "replace": "an LSD of 2.9 dB", "note": "the cited paper reports 3.9 dB (Table 2)"}
 ```
 
-- `find` must occur exactly once in `build/chapter_clean.tex`, and neither `find` nor `replace` may contain a line break, so the seeded chapter keeps the clean chapter's line numbers. Put at most one error on a line.
+- `find` must occur exactly once in `chapter_clean.tex`, and neither `find` nor `replace` may contain a line break, so the seeded chapter keeps the clean chapter's line numbers. Put at most one error on a line.
 - `failure_mode` is one of the benchmark's: `numeric_drift`, `polarity_inversion`, `scope_inflation`, `citation_key_swap`, `fabricated_metric`.
 - `note` says what is wrong and what the sentence should say. The M2 check compares CiteGuard's patches with it.
 - `dev seed` writes `build/seeded.jsonl` with each error's line number and the keys cited on that line.

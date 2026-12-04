@@ -4,7 +4,10 @@
 `papers.csv` the cited papers that CiteGuard indexes (the benchmark's format, but
 with the source's own BibTeX keys), and `seeded_errors.jsonl` the mistakes planted
 in the seeded copy of the chapter. Everything derived from the arXiv source is
-written under `build/`, which git ignores.
+written under `build/`, which git ignores, except the chapter and its `.bib` when
+`commit_chapter` is set: a source under CC BY, CC BY-SA or CC0 may be shared with
+changes, so those two files go to `chapter/` and are committed, with the
+attribution the licence asks for in the chapter's header.
 """
 
 import json
@@ -29,6 +32,7 @@ SOURCE = "source.toml"
 SEEDED_ERRORS = "seeded_errors.jsonl"
 BIB_MAP = "bib_map.csv"
 BUILD = "build"
+CHAPTER = "chapter"
 CHAPTER_CLEAN = "chapter_clean.tex"
 CHAPTER_SEEDED = "chapter_seeded.tex"
 REFERENCES = "references.bib"
@@ -37,6 +41,14 @@ SEEDED = "seeded.jsonl"
 # A BibTeX key as the source paper wrote it (`masuyama2025retrieval`, `LAP24`); it
 # also names the PDF file, so it has no path separator.
 BibKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_:.+-]*$")]
+
+# Licences that allow sharing a changed copy (the chapter is an extract) without
+# a non-commercial condition, with the deed to name in the attribution.
+REDISTRIBUTABLE = {
+    "CC-BY-4.0": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/",
+    "CC-BY-SA-4.0": "CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/",
+    "CC0-1.0": "CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/",
+}
 
 
 class DevError(Exception):
@@ -67,6 +79,29 @@ class ChapterSource(BaseModel):
     # .bib files inside the source; empty means those named by \bibliography or
     # \addbibresource in the main file.
     bib: list[Text] = []
+    # Commit the chapter and its .bib (in chapter/) instead of keeping them in
+    # build/; only for a licence in REDISTRIBUTABLE, and the attribution needs the
+    # paper's title and authors.
+    commit_chapter: bool = False
+    title: str = ""
+    authors: list[Text] = []
+
+    @model_validator(mode="after")
+    def _may_commit(self) -> Self:
+        if not self.commit_chapter:
+            return self
+        if self.licence not in REDISTRIBUTABLE:
+            raise ValueError(
+                f"commit_chapter: {self.licence} does not allow sharing a changed copy; "
+                f"allowed: {', '.join(REDISTRIBUTABLE)}"
+            )
+        if not self.title.strip() or not self.authors:
+            raise ValueError("commit_chapter: the attribution needs title and authors")
+        return self
+
+    @property
+    def abs_url(self) -> str:
+        return f"https://arxiv.org/abs/{self.arxiv_id}"
 
     @property
     def eprint_url(self) -> str:
@@ -120,6 +155,13 @@ def load_source(directory: Path) -> ChapterSource | None:
         return ChapterSource.model_validate(values)
     except ValidationError as error:
         raise DevError(f"{SOURCE}: {_brief(error)}") from error
+
+
+def chapter_dir(directory: Path, source: ChapterSource | None = None) -> Path:
+    """Where the clean chapter and its .bib are: `chapter/` (committed) when the
+    source sets commit_chapter, otherwise `build/`."""
+    source = source if source is not None else load_source(directory)
+    return directory / (CHAPTER if source is not None and source.commit_chapter else BUILD)
 
 
 def write_source_hash(directory: Path, digest: str) -> None:
