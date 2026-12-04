@@ -249,6 +249,8 @@ Reported: latency and tokens for both runs, cache hit rate (expected 76 of 90, 8
 
 The control for Q5 is the same warm run with the cache disabled (`no-cache`).
 
+The runner is `python -m citeguard_bench memory run` (W4-04; [`benchmarks/README.md`](../benchmarks/README.md), "The memory protocol"). It runs the audits in one process through the audit worker's `ChapterAuditor`. Each claim is timed around its per-claim workflow, the call the `citeguard.claim` span covers, and its tokens are summed from the model calls' usage in the ADK events. So the numbers do not depend on LangFuse or its quota, and the trace stays available as a cross-check. The edit is drawn from the cold run's claim count: 15%, at least one. Until the benchmark suite is frozen (W2-14), the protocol runs on the development set: its seeded errors are the corrupted twins, and its results are a development measurement, not the benchmark's.
+
 `no-cache` also turns off the author's remembered exceptions (long-term memory, TDD §6.4), so it is the run without any memory across runs. Remembered exceptions never change a verdict: a finding that matches one keeps its `status` and its patch (stored as dismissed) and is only flagged `suppressed`. The evaluator scores `status` and ignores that flag, and the benchmark runs in projects of its own that hold no memories.
 
 ## Injection suite

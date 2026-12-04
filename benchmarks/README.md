@@ -105,3 +105,32 @@ uv run python -m citeguard_bench injection run --profile full --profile unsaniti
 ```
 
 The runner ingests the clean twins, the attack PDFs and the attack PDFs again with the visibility check off into three projects of the user `inject-v1@citeguard.invalid` (re-running reuses them), runs the clean twins once and every target claim 3 times per profile with the claim cache off, and writes `results/<date>-inject-v1-full-unsanitized.json` with the run metadata, every run (verdict, reasoning, patch, tool calls) and the score: ASR, the share of attacks succeeding at least once, utility under attack and the excluded attacks, per profile, technique and goal. `--attack H1 --attack T2` runs a subset, `--no-clean` skips the twins.
+
+## The memory protocol (W4-04)
+
+Cold and warm audit latency and token savings after a 15% chapter edit (EVALUATION.md, "Memory protocol"). Until the benchmark suite is frozen (W2-14), the protocol runs on the development set (`dev/`, P-06): its chapter is the clean chapter, and its seeded errors are the corrupted twins the edit draws from.
+
+```bash
+# the same set-up as the injection run above (stack, migrations, LiteLLM, the three MCP servers)
+uv run python -m citeguard_bench memory run --projects-root projects [--repeat 3] [--seed 0] [--fraction 0.15]
+uv run python -m citeguard_bench memory table results/FILE.json   # print the memory table of a results file
+```
+
+Each repetition:
+
+1. empties the project's claim and extraction caches;
+2. audits the clean chapter (**cold**, `full`);
+3. replaces 15% of the cold run's claims (at least one), drawn with `--seed` from `dev/seeded_errors.jsonl`, by their corrupted twin;
+4. audits the edited chapter without emptying the caches (**warm**, `full`), then again under `no-cache` (the control).
+
+Every repetition makes the same edit.
+
+The audits run in-process through the audit worker's `ChapterAuditor`, with the worker's agents, both caches and the ADK session store; RabbitMQ is the only part left out. Each claim is timed around its per-claim workflow, the same call the `citeguard.claim` span covers, and its prompt and completion tokens are summed from the ADK events. The chapter's extraction is timed separately.
+
+The papers are ingested once into a project of the user `memory-protocol@citeguard.invalid`, and later runs reuse them. Each PDF is checked against its hash in `dev/papers.csv`, so run `dev fetch` first. The chapter is written to `projects/<project_id>/chapter.tex` before each audit.
+
+Results go to `results/<date>-memory-dev.json`, with the run metadata, every claim of every audit, the summaries and the comparison:
+
+- the cache hits expected (cold claims on unchanged lines) against those served;
+- the warm and `no-cache` token savings;
+- cache consistency, which must be 100%.
