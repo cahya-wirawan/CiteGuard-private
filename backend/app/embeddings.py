@@ -1,8 +1,10 @@
 """Text embeddings through the group's LiteLLM server (ADR 0001, TDD §5).
 
 The server speaks the OpenAI embeddings API: `POST {LITELLM_BASE_URL}/embeddings`
-with `{"model": MODEL_EMBEDDING, "input": [...]}`. The model is configuration,
-never named in code. Every vector is checked for the schema's 1,024 dimensions
+with `{"model": MODEL_EMBEDDING, "input": [...], "dimensions": 1024}`. The model
+is configuration, never named in code. `dimensions` asks a model with a larger
+native output (Cohere's embed-5 models answer 2,048 without it) for the
+schema's size; every vector is still checked for the schema's 1,024 dimensions
 and L2-normalised, so cosine distance and inner product agree.
 
 There is no retry, response cache or fallback model here (AGENTS.md, "Models"):
@@ -68,7 +70,12 @@ class LiteLlmEmbedder:
             response = await self._client.post(
                 self.url,
                 headers=self._headers,
-                json={"model": self.model, "input": list(texts), "encoding_format": "float"},
+                json={
+                    "model": self.model,
+                    "input": list(texts),
+                    "encoding_format": "float",
+                    "dimensions": self.dimensions,
+                },
             )
         except httpx.HTTPError as error:
             raise EmbeddingError(f"embedding request failed: {type(error).__name__}") from error

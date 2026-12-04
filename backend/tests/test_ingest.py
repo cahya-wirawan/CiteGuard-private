@@ -334,6 +334,7 @@ async def test_embedder_batches_orders_and_normalises() -> None:
         "model": "test/embedder",
         "input": ["a", "b"],
         "encoding_format": "float",
+        "dimensions": 1024,
     }
     assert len(vectors) == 3 and all(len(v) == 1024 for v in vectors)
     assert all(math.isclose(sum(x * x for x in v), 1.0) for v in vectors)
