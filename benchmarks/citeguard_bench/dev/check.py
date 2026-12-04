@@ -1,15 +1,17 @@
-"""Checking the development set's committed files, and the built chapter when it
-is there. Errors break the format; warnings are for a person to look at."""
+"""Checking the development set's committed files, and the chapter when it is
+there: committed in `chapter/`, so CI checks the seeded errors against it, or
+built in `build/`. Errors break the format; warnings are for a person to look at."""
 
 from pathlib import Path
 
 from citeguard_bench.dataset import PAPERS, Report, read_papers
-from citeguard_bench.dev.chapter import apply_errors, cited_keys
+from citeguard_bench.dev.chapter import apply_errors, chapter_header, cited_keys
 from citeguard_bench.dev.records import (
-    BUILD,
+    CHAPTER,
     CHAPTER_CLEAN,
     DevError,
     DevPaperRecord,
+    chapter_dir,
     load_seeded_errors,
     load_source,
 )
@@ -54,10 +56,23 @@ def check(directory: Path, benchmark_dir: Path) -> Report:
         errors = []
     report.progress.append(f"seeded errors: {len(errors)}")
 
-    chapter = directory / BUILD / CHAPTER_CLEAN
-    if source is None or not chapter.exists():
+    committed = source is not None and source.commit_chapter
+    if not committed and (directory / CHAPTER).exists():
+        report.errors.append(
+            f"{CHAPTER}/ is present but source.toml does not set commit_chapter; "
+            "only a chapter under a licence that allows it may be committed"
+        )
+    if source is None:
+        return report
+    chapter = chapter_dir(directory, source) / CHAPTER_CLEAN
+    where = chapter.relative_to(directory)
+    if not chapter.exists():
+        if committed:
+            report.errors.append(f"{where}: missing; run `dev chapter` and commit it")
         return report
     text = chapter.read_text(encoding="utf-8")
+    if not text.startswith(chapter_header(source)):
+        report.errors.append(f"{where}: not built from source.toml as it is; run `dev chapter`")
     try:
         apply_errors(text, errors)
     except DevError as error:

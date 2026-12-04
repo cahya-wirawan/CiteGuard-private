@@ -130,6 +130,7 @@ def dev_step(args: argparse.Namespace) -> int:
     from citeguard_bench.dev.records import (
         DevError,
         DevPaperRecord,
+        chapter_dir,
         load_seeded_errors,
         load_source,
     )
@@ -183,9 +184,10 @@ def dev_step(args: argparse.Namespace) -> int:
         raise DevError("source.toml names no arXiv paper yet (decision P-06)")
     root = prepare_source(directory, source, record_hash=args.record_hash)
     built = build_chapter(directory, source, root)
+    where = chapter_dir(directory, source).relative_to(directory)
     print(
         f"{built.lines} lines, {built.citations} citations of {len(built.cited_keys)} keys "
-        f"in build/chapter_clean.tex"
+        f"in {where}/chapter_clean.tex"
     )
     if built.missing_keys:
         print(f"  not in the source's .bib: {', '.join(built.missing_keys)}", file=sys.stderr)

@@ -14,3 +14,8 @@ main = "ijcai26.tex"
 sections = ["Related Works"]
 # The .bib files inside the source; empty means those the main file names.
 bib = []
+# Commit the chapter and its .bib in chapter/ (only for CC-BY-4.0, CC-BY-SA-4.0
+# or CC0-1.0); the header then credits the title and authors below.
+commit_chapter = true
+title = "Deferred Commitment Decoding for Diffusion Language Models"
+authors = ["Yingte Shu", "Yuchuan Tian", "Chao Xu", "Yunhe Wang", "Hanting Chen"]

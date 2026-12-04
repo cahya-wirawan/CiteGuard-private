@@ -21,6 +21,7 @@ from citeguard_bench.dev.bibmap import map_bib, normalize_title, parse_licence
 from citeguard_bench.dev.chapter import (
     apply_errors,
     build_chapter,
+    one_sentence_per_line,
     seed,
     strip_comments,
     strip_disabled,
@@ -289,6 +290,85 @@ def test_an_unknown_section_lists_the_headings(dev: Path) -> None:
     (dev / "source.toml").write_text(source_toml(sections='["Background"]'))
     with pytest.raises(DevError, match="Introduction; Related Work; Gauges; Method"):
         built(dev)
+
+
+def test_running_text_gets_one_sentence_per_line() -> None:
+    text = (
+        "\\section{Gauges}\n"
+        "Gauges drift, e.g. Harbour gauges. Okafor et al. Report it \\cite{okafor2021}. "
+        "J. Brandt agrees! \\citet{brandt2020} models tides (see Fig. 2). Done? Yes.\n"
+        "A note\\footnote{First. Second.} stays whole. Inline $x. Y$ math too. End.\n"
+        "\\begin{equation}\n a. B \\end{equation}\n"
+    )
+    assert one_sentence_per_line(text).splitlines() == [
+        "\\section{Gauges}",
+        "Gauges drift, e.g. Harbour gauges.",
+        "Okafor et al. Report it \\cite{okafor2021}.",
+        "J. Brandt agrees!",
+        "\\citet{brandt2020} models tides (see Fig. 2).",
+        "Done?",
+        "Yes.",
+        "A note\\footnote{First. Second.} stays whole.",
+        "Inline $x. Y$ math too.",
+        "End.",
+        "\\begin{equation}",
+        " a. B \\end{equation}",
+    ]
+
+
+def committed_source(
+    licence: str = "CC-BY-4.0", authors: str = '["Ada Okafor", "Bo Lindqvist"]'
+) -> str:
+    return source_toml().replace('"CC-BY-4.0"', f'"{licence}"') + (
+        f'commit_chapter = true\ntitle = "Fictional Paper"\nauthors = {authors}\n'
+    )
+
+
+def test_a_committed_chapter_goes_to_chapter_with_its_attribution(dev: Path) -> None:
+    (dev / "source.toml").write_text(committed_source())
+    built(dev)
+    chapter = (dev / "chapter" / "chapter_clean.tex").read_text()
+    assert '% From "Fictional Paper" by Ada Okafor, Bo Lindqvist,' in chapter
+    assert f"https://arxiv.org/abs/{ARXIV_ID}, licensed under CC BY 4.0" in chapter
+    assert "% Changes: only the sections above" in chapter
+    assert (dev / "chapter" / "references.bib").exists()
+    assert not (dev / "build" / "chapter_clean.tex").exists()
+
+    (dev / "seeded_errors.jsonl").write_text(error("S01", "3.1 mm", "1.3 mm").model_dump_json())
+    seed(dev, load_seeded_errors(dev))
+    assert "1.3 mm" in (dev / "build" / "chapter_seeded.tex").read_text()
+    assert check(dev, BENCHMARK).ok
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [
+        (committed_source(licence="arXiv-nonexclusive-1.0"), "does not allow sharing"),
+        (committed_source(licence="CC-BY-NC-4.0"), "does not allow sharing"),
+        (committed_source(authors="[]"), "needs title and authors"),
+    ],
+)
+def test_only_a_licence_that_allows_it_and_an_attribution_commit_a_chapter(
+    dev: Path, toml: str, message: str
+) -> None:
+    (dev / "source.toml").write_text(toml)
+    with pytest.raises(DevError, match=message):
+        load_source(dev)
+
+
+def test_the_check_reports_a_missing_or_stale_committed_chapter(dev: Path) -> None:
+    (dev / "source.toml").write_text(committed_source())
+    assert any("missing; run `dev chapter`" in e for e in check(dev, BENCHMARK).errors)
+    built(dev)
+    toml = (dev / "source.toml").read_text().replace('"Fictional Paper"', '"Renamed Paper"')
+    (dev / "source.toml").write_text(toml)
+    assert any("not built from source.toml" in e for e in check(dev, BENCHMARK).errors)
+
+
+def test_the_check_refuses_a_committed_chapter_the_source_does_not_allow(dev: Path) -> None:
+    (dev / "chapter").mkdir()
+    (dev / "chapter" / "chapter_clean.tex").write_text("text\n")
+    assert any("does not set commit_chapter" in e for e in check(dev, BENCHMARK).errors)
 
 
 # --- the seeded copy -----------------------------------------------------------

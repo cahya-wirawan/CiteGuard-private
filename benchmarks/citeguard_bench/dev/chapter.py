@@ -3,9 +3,12 @@ and the seeded copy.
 
 `build_chapter` follows `\\input`/`\\include` from the main file (never outside the
 source directory), drops comments, `\\iffalse … \\fi` and `comment` environments,
-copies the chosen sections and writes the BibTeX entries they cite. `seed` applies
-`seeded_errors.jsonl` to the result. The text is the authors' own; nothing here
-writes or rewrites prose.
+copies the chosen sections, puts each sentence on its own line and writes the
+BibTeX entries they cite. `seed` applies `seeded_errors.jsonl` to the result. The
+text is the authors' own; nothing here writes or rewrites prose. A single line
+break is a space to LaTeX, so one sentence per line changes the source, not the
+typeset text, and it lets line numbers (by which CiteGuard's output is joined to
+the seeded errors) point at one sentence.
 """
 
 import json
@@ -20,12 +23,14 @@ from citeguard_bench.dev.records import (
     BUILD,
     CHAPTER_CLEAN,
     CHAPTER_SEEDED,
+    REDISTRIBUTABLE,
     REFERENCES,
     SEEDED,
     SEEDED_ERRORS,
     ChapterSource,
     DevError,
     SeededError,
+    chapter_dir,
 )
 
 CITE = re.compile(
@@ -48,6 +53,18 @@ CONDITIONAL = re.compile(r"\\(if[a-zA-Z]*|fi)(?![a-zA-Z])")
 NOT_CONDITIONAL = ("ifthenelse", "iftoggle", "ifbool", "ifstr", "ifdefstring", "ifdefempty")
 COMMENT_ENV = re.compile(r"\\begin\{comment\}.*?\\end\{comment\}", re.S)
 MAX_DEPTH = 10
+# Environments whose lines are never split into sentences.
+NO_SPLIT = re.compile(
+    r"\\(begin|end)\{(verbatim|lstlisting|minted|equation|align|gather|multline|eqnarray"
+    r"|displaymath|math|tabular|tabularx|tabular\*|array)\*?\}"
+)
+# Words ending in a full stop that do not end a sentence.
+ABBREVIATIONS = {
+    "e.g.", "i.e.", "al.", "etc.", "vs.", "cf.", "fig.", "figs.", "eq.", "eqs.", "sec.",
+    "secs.", "tab.", "no.", "ref.", "refs.", "approx.", "resp.", "dr.", "prof.", "ch.",
+}  # fmt: skip
+# A sentence ends at . ! or ?, perhaps followed by closing quotes or brackets.
+SENTENCE_END = re.compile(r"[.!?][)\]'\"]*")
 
 
 @dataclass
@@ -204,6 +221,70 @@ def cited_keys(text: str) -> list[str]:
     return list(keys)
 
 
+def one_sentence_per_line(text: str) -> str:
+    """Each sentence of running text on its own line. Lines inside math, tables and
+    verbatim environments stay as they are, and a sentence never ends inside braces
+    (a footnote or a caption) or inline math."""
+    lines: list[str] = []
+    protected = 0
+    for line in text.splitlines():
+        before = protected
+        for match in NO_SPLIT.finditer(line):
+            protected += 1 if match.group(1) == "begin" else -1
+        if before or protected or NO_SPLIT.search(line):
+            lines.append(line)
+        else:
+            lines += split_sentences(line) or [""]
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
+def split_sentences(line: str) -> list[str]:
+    parts: list[str] = []
+    start = depth = i = 0
+    math = False
+    while i < len(line):
+        char = line[i]
+        if char == "\\":
+            following = line[i + 1 : i + 2]
+            if following and following in "([":
+                math = True
+            elif following and following in ")]":
+                math = False
+            i += 2
+            continue
+        if char == "$":
+            math = not math
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char in ".!?" and depth == 0 and not math:
+            end = SENTENCE_END.match(line, i)
+            assert end is not None
+            rest = line[end.end() :]
+            nxt = rest.lstrip(" ")
+            if (
+                rest[:1] == " "
+                and nxt
+                and (nxt[0].isupper() or nxt[0] == "\\")
+                and not _abbreviation(line[start : i + 1])
+            ):
+                parts.append(line[start : end.end()].strip())
+                start = i = end.end() + len(rest) - len(nxt)
+                continue
+            i = end.end()
+            continue
+        i += 1
+    parts.append(line[start:].strip())
+    return [part for part in parts if part]
+
+
+def _abbreviation(sentence: str) -> bool:
+    words = re.split(r"[\s~]+", sentence.strip())
+    last = words[-1] if words else ""
+    return last.casefold() in ABBREVIATIONS or re.fullmatch(r"[A-Z]\.", last) is not None
+
+
 def _tidy(text: str) -> str:
     """Trailing spaces removed and runs of blank lines collapsed to one."""
     lines = [line.rstrip() for line in text.splitlines()]
@@ -249,16 +330,35 @@ def _bib_name(name: str) -> str:
     return name if name.endswith(".bib") else name + ".bib"
 
 
+def chapter_header(source: ChapterSource) -> str:
+    """The comment that opens the chapter; for a committed chapter it carries the
+    attribution and the list of changes that CC BY asks for. `dev check` compares
+    it with source.toml to catch a chapter that was not rebuilt."""
+    lines = [
+        "CiteGuard development set (P-06), written by `python -m citeguard_bench dev chapter`.",
+        f"Source: arXiv:{source.arxiv_id} ({source.licence}), {source.main}, sections: "
+        f"{'; '.join(source.sections)}.",
+    ]
+    if source.commit_chapter:
+        lines += [
+            f'From "{source.title}" by {", ".join(source.authors)},',
+            f"{source.abs_url}, licensed under {REDISTRIBUTABLE[source.licence]}.",
+            "Changes: only the sections above, with comments and disabled text removed and",
+            "one sentence per line; the wording is unchanged.",
+            "Do not edit this file; change benchmarks/dev/source.toml and rebuild.",
+        ]
+    else:
+        lines.append(
+            "Do not edit or commit this file; change benchmarks/dev/source.toml and rebuild."
+        )
+    return "".join(f"% {line}\n" for line in lines)
+
+
 def build_chapter(directory: Path, source: ChapterSource, root: Path) -> ChapterResult:
     document = expand(root, source.main)
     sections = extract_sections(document, source.sections)
-    header = (
-        f"% CiteGuard development set (P-06), written by `python -m citeguard_bench dev chapter`.\n"
-        f"% Source: arXiv:{source.arxiv_id} ({source.licence}), {source.main}, sections: "
-        f"{'; '.join(source.sections)}.\n"
-        "% Do not edit or commit this file; change benchmarks/dev/source.toml and rebuild.\n"
-    )
-    chapter = header + "\n" + _tidy("\n\n".join(sections))
+    body = _tidy(one_sentence_per_line("\n\n".join(sections)))
+    chapter = chapter_header(source) + "\n" + body
     keys = cited_keys(chapter)
 
     entries: dict[str, RawEntry] = {}
@@ -267,11 +367,14 @@ def build_chapter(directory: Path, source: ChapterSource, root: Path) -> Chapter
             entries.setdefault(key, entry)
     missing = [k for k in keys if k not in entries]
     references = "".join(serialize(entries[k]) + "\n" for k in keys if k in entries)
+    references = f"% The entries cited by {CHAPTER_CLEAN}, from arXiv:{source.arxiv_id}.\n\n" + (
+        references
+    )
 
-    build = directory / BUILD
-    build.mkdir(exist_ok=True)
-    (build / CHAPTER_CLEAN).write_text(chapter, encoding="utf-8")
-    (build / REFERENCES).write_text(references, encoding="utf-8")
+    target = chapter_dir(directory, source)
+    target.mkdir(exist_ok=True)
+    (target / CHAPTER_CLEAN).write_text(chapter, encoding="utf-8")
+    (target / REFERENCES).write_text(references, encoding="utf-8")
     return ChapterResult(
         sections=list(source.sections),
         lines=chapter.count("\n"),
@@ -286,9 +389,10 @@ def bib_title(entry: RawEntry) -> str:
 
 
 def read_references(directory: Path) -> dict[str, RawEntry]:
-    path = directory / BUILD / REFERENCES
+    path = chapter_dir(directory) / REFERENCES
     if not path.exists():
-        raise DevError(f"{BUILD}/{REFERENCES} is missing; run `dev chapter` first")
+        where = path.relative_to(directory)
+        raise DevError(f"{where} is missing; run `dev chapter` first")
     return parse(path.read_text(encoding="utf-8"))
 
 
@@ -327,10 +431,11 @@ def apply_errors(chapter: str, errors: list[SeededError]) -> tuple[str, list[See
 
 
 def seed(directory: Path, errors: list[SeededError]) -> list[SeededLine]:
-    clean = directory / BUILD / CHAPTER_CLEAN
+    clean = chapter_dir(directory) / CHAPTER_CLEAN
     if not clean.exists():
-        raise DevError(f"{BUILD}/{CHAPTER_CLEAN} is missing; run `dev chapter` first")
+        raise DevError(f"{clean.relative_to(directory)} is missing; run `dev chapter` first")
     text, placed = apply_errors(clean.read_text(encoding="utf-8"), errors)
+    (directory / BUILD).mkdir(exist_ok=True)
     (directory / BUILD / CHAPTER_SEEDED).write_text(text, encoding="utf-8")
     (directory / BUILD / SEEDED).write_text(
         "".join(json.dumps(line.__dict__, ensure_ascii=False) + "\n" for line in placed),

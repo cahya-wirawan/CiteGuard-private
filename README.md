@@ -379,4 +379,4 @@ CiteGuard follows [Semantic Versioning](https://semver.org/). The current versio
 
 ## License
 
-[MIT](LICENSE), copyright 2026 FHTW-AI25.
+[MIT](LICENSE), copyright 2026 FHTW-AI25, except `benchmarks/dev/chapter/`: an extract from an arXiv paper under its own licence (CC BY 4.0), credited in the header of `chapter_clean.tex`.
