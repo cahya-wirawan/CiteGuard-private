@@ -11,6 +11,8 @@ fictional. `test_live_graph_models` checks the real models and is run by hand.
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -712,3 +714,26 @@ async def test_live_graph_models(tmp_path: Path) -> None:
         await chat.close()
     assert {fact.value_text for fact in facts} >= {"91.8", "88.0"}
     assert answer.strip()
+
+
+def _probe_after_import(module: str, cwd: Path) -> str:
+    """What `CITEGUARD_DOTENV_PROBE` is after importing `module` in a fresh
+    interpreter whose working directory has a `.env` that sets it."""
+    (cwd / ".env").write_text("CITEGUARD_DOTENV_PROBE=leaked\n")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"PYTHON_DOTENV_DISABLED", "CITEGUARD_DOTENV_PROBE"}
+    }
+    code = f"import os, {module}; print(os.environ.get('CITEGUARD_DOTENV_PROBE'))"
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip().splitlines()[-1]
+
+
+def test_importing_lightrag_through_app_graph_reads_no_env_file(tmp_path: Path) -> None:
+    # LightRAG alone loads the working directory's .env when imported (the control);
+    # through `app.graph` it must not, or a host run picks up the LangFuse keys.
+    assert _probe_after_import("lightrag.lightrag", tmp_path) == "leaked"
+    assert _probe_after_import("app.graph.lightrag_index", tmp_path) == "None"
