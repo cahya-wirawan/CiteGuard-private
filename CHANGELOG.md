@@ -60,6 +60,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
+- LangFuse checks of ADR 0002 completed with the project's keys (W1-04): a test span sent from inside the backend image is stored in the EU project, and a cold one-claim audit with the real models costs 32 units (12 per audit, 19 per verified claim). ADR 0002 and TDD §10.2 now estimate about 600 units for a cold 30-claim chapter and about 32,000 for the W4-02/W4-03 benchmark runs; the Hobby plan's 50,000 hold that only with little else in the month.
+
 - The frontend's form-control borders (`--input`) and focus ring meet 3:1 against the page in both themes, and links inside sentences are underlined (W3-11). Dark mode is the `dark` class on `<html>`, set from the reader's choice, instead of following only the system setting.
 - The claim cache now also keeps the verdicts of claims whose cited paper is not indexed, under an empty document hash: they are no longer audited again on every run, and are re-audited once the paper is indexed. A paper re-ingested from another PDF changes the key of every claim citing it (W2-13).
 - `latex-mcp` refuses a tool call whose `project_id` differs from the request's `X-CiteGuard-Project-Id` header, as `corpus-rag-mcp` already did (W2-07).
