@@ -1,10 +1,19 @@
 cite_key,arxiv_id,title,year,licence,sha256
-arend2023magnitude,2303.09966v1,Magnitude-Corrected and Time-Aligned Interpolation of Head-Related Transfer Functions,2023,CC-BY-NC-ND-4.0,efd03cc6087adfa84057e7caadc6725a40cde2e357be38f62b12de6881f02da9
-masuyama2024niirf,2402.17907v1,NIIRF: Neural IIR Filter Field for HRTF Upsampling and Personalization,2024,arXiv-nonexclusive-1.0,5fe4586914ad02e8e490d25ec90c54b4e6c1ceb343a413013f5e9ef8a03bb994
-masuyama2025retrieval,2501.13017v1,Retrieval-Augmented Neural Field for HRTF Upsampling and Personalization,2025,CC-BY-NC-SA-4.0,152a76f38d35ef593f29d3a98ed2a01e82ade8c1bd75c1db8df138199c19a728
-zhang2023hrtf,2210.15196v3,HRTF Field: Unifying Measured HRTF Magnitude Representation with Neural Fields,2022,arXiv-nonexclusive-1.0,fc082f9730920bf1bd9bc5d00100352a9c62617df79d17f84d5789bc73e71061
-hu2026graph,2511.10697v1,Graph Neural Field with Spatial-Correlation Augmentation for HRTF Personalization,2025,arXiv-nonexclusive-1.0,0218e1b0debb2da8fb88d2066d709986d7ab448ff44e27fa09cbb0dac47e42b0
-wang2024latent,2406.03923v5,Latent Neural Operator for Solving Forward and Inverse PDE Problems,2024,CC-BY-NC-SA-4.0,e754d7c2de0e503a0a7038dcc6c758b62e88f5cd861bb62a254001a39a1e7237
-krishnan2026gaia,2607.01128v2,GAIA: Geometry-Adaptive Operator Learning for Forward and Inverse Problems,2026,CC-BY-4.0,5f755acb83cdf94151f83e628d531243ddc87ce51ecd60250d9e9366cb6edacf
-kovachki2023neural,2108.08481v6,Neural Operator: Learning Maps Between Function Spaces,2021,arXiv-nonexclusive-1.0,49cfb7b76ab9b422da6d0c61d6ba8538b9b4dab1cc4b07a8e78dc767f1081165
-lu2021learning,1910.03193v3,DeepONet: Learning nonlinear operators for identifying differential equations based on the universal approximation theorem of operators,2019,CC-BY-NC-SA-4.0,4b0bea3d69cbcb044b4e6b754de87ad3dc6efe7e5f2606cb090bca0e00bbad4a
+ho2020denoising,2006.11239v2,Denoising Diffusion Probabilistic Models,2020,arXiv-nonexclusive-1.0,aee5e07a802e8dfd2a386374c94fd61d1d056cb7e1e0fec4f28e8120ff5d8505
+li2022diffusion,2205.14217v1,Diffusion-LM Improves Controllable Text Generation,2022,CC-BY-4.0,f786dd9d65a604f22336a49947b7db26751c5f76ef6a2086873e912f83423367
+gong2022diffuseq,2210.08933v3,DiffuSeq: Sequence to Sequence Text Generation with Diffusion Models,2022,CC-BY-NC-SA-4.0,bc22af15da9554a5c90854e55ff462df27ac6672facb6c8c4a0e9d4c4aaef605
+devlin2019bert,1810.04805v2,BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding,2018,arXiv-nonexclusive-1.0,5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e
+gong2024scaling,2410.17891v3,Scaling Diffusion Language Models via Adaptation from Autoregressive Models,2024,CC-BY-NC-SA-4.0,c6553cddd45288365a20d0bcd1326328e0e37d86b73f7cbba6ba321ce4749521
+arriola2025block,2503.09573v3,Block Diffusion: Interpolating Between Autoregressive and Diffusion Language Models,2025,CC-BY-4.0,d57ae21f556a9c1d5d5a95b2067d3232933be2d421b484bea7cc2b39b980ce92
+tian2025next,2512.06776v2,From Next-Token to Next-Block: A Principled Adaptation Path for Diffusion LLMs,2025,arXiv-nonexclusive-1.0,4163b8b2cab055bbb35c4574c08f146d82856984a68167f1ea898a273e9f36e2
+wu2025fast2,2509.26328v1,Fast-dLLM v2: Efficient Block-Diffusion LLM,2025,CC-BY-NC-ND-4.0,9e3dcb349e0269fee8ac8c525131284a6408e506900c69940bb898f41274d49f
+nie2025large,2502.09992v3,Large Language Diffusion Models,2025,arXiv-nonexclusive-1.0,18942f14544d696bef711acd43c84017e51b8428b15edc74130761218e66f73b
+ye2025dream,2508.15487v1,Dream 7B: Diffusion Large Language Models,2025,arXiv-nonexclusive-1.0,461f5ac618e86dd398af3662958178c3c243ee97b7e5ee9c20f5ed6399107a0d
+austin2021structured,2107.03006v3,Structured Denoising Diffusion Models in Discrete State-Spaces,2021,CC-BY-NC-SA-4.0,80406c2c520bac1e202013aca713f0ed7d90d85ea5057165361f02ef4727d14b
+sahoo2024simple,2406.07524v2,Simple and Effective Masked Diffusion Language Models,2024,CC-BY-4.0,d3f6e01211777db2145d55fb51826eff0f9c1bfe315b142540973f35b626be35
+xu2024energy,2410.21357v4,Energy-Based Diffusion Language Models for Text Generation,2024,CC-BY-4.0,2c065d1f85ad434480b8e47c398713f3531f10d55e667198a5b92d60e316f48a
+monsefi2025fs,2509.20624v5,FS-DFM: Fast and Accurate Long Text Generation with Few-Step Diffusion Language Models,2025,CC-BY-4.0,6bbf021ca74341c0207f8c6064557cb0b98c27978beb48673a8a656e36ebdaf7
+liu2025sequential,2509.24007v1,Sequential Diffusion Language Models,2025,arXiv-nonexclusive-1.0,52309e037766f130df7bf49436afa8eb7cbf3cab3c6ab8302cf48db0f2015448
+fu2025bits,2511.21103v1,From Bits to Rounds: Parallel Decoding with Exploration for Diffusion Language Models,2025,arXiv-nonexclusive-1.0,a3bf0832305231229bba2e1c00a32beb12e10a44f81832720f045745e82bb175
+chen2025beyond,2512.02044v1,Beyond Confidence: Adaptive and Coherent Decoding for Diffusion Language Models,2025,arXiv-nonexclusive-1.0,e3d88e41f795a9c85e24d5cd90459ef64f392fe6992045ebf819205793ab67de
+li2025diffusion,2508.19982v5,Diffusion Language Models Know the Answer Before Decoding,2025,CC-BY-4.0,83f108319ed14bbeb8f460d52034511bf9546c0d23a76c66366c65d669e0f679

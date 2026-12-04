@@ -1,15 +1,16 @@
 # The development set's chapter source (decision P-06; see README.md).
-# Chosen for P-06: SPARO (arXiv:2610.20400v1), its Introduction.
+# Chosen for P-06: "Deferred Commitment Decoding for Diffusion Language Models"
+# (arXiv:2601.02076v2), its Related Works section.
 
 # The arXiv paper whose LaTeX source holds the chapter, always with its version.
-arxiv_id = "2610.20400v1"
+arxiv_id = "2601.02076v2"
 # Its licence as arXiv lists it (CC-BY-4.0, CC-BY-SA-4.0, …, arXiv-nonexclusive-1.0).
-licence = "arXiv-nonexclusive-1.0"
+licence = "CC-BY-4.0"
 # The e-print's sha256; `dev chapter --record-hash` fills it in on the first download.
-sha256 = "07c707a8fb523dda9bc161926272e6c0c1201896ae0b11449aee3d9c162731b3"
+sha256 = "83b7543de70859d5cdb10d5bc753e910557f375e2d43643a57811551d6590b1b"
 # The main .tex file inside the source (a source that is one gzipped file is main.tex).
-main = "Template.tex"
+main = "ijcai26.tex"
 # The headings of the sections that form the chapter, in order.
-sections = ["Introduction"]
+sections = ["Related Works"]
 # The .bib files inside the source; empty means those the main file names.
 bib = []

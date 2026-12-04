@@ -1,22 +1,19 @@
 bib_key,status,arxiv_id,licence,bib_title,arxiv_title
-wenzel1993localization,not-found,,,Localization using nonindividualized head-related transfer functions,
-moller1996binaural,not-found,,,Binaural technique: Do we need individual recordings?,
-cuevas2021impact,not-found,,,Impact of non-individualised head related transfer functions on speech-in-noise performances within a synthesised virtual environment,
-engel2023sonicom,not-found,,,The SONICOM HRTF dataset,
-algazi2001cipic,not-found,,,The CIPIC HRTF database,
-majdak20103,not-found,,,"3-D localization of virtual sound sources: Effects of visual environment, pointing method, and training",
-hogg2025listener,not-found,,,Listener acoustic personalisation challenge-LAP24: Head-related transfer function upsampling,
-zhong2014and,not-found,,,Head Related Transfer Function and Virtual Auditory Display,
-duraiswami2004interpolation,not-found,,,Interpolation and range extrapolation of HRTFs,
-arend2023magnitude,matched,2303.09966v1,CC-BY-NC-ND-4.0,Magnitude-corrected and time-aligned interpolation of head-related transfer functions,Magnitude-Corrected and Time-Aligned Interpolation of Head-Related Transfer Functions
-zotkin2009regularized,not-found,,,Regularized HRTF fitting using spherical harmonics,
-masuyama2024niirf,matched,2402.17907v1,arXiv-nonexclusive-1.0,NIIRF: Neural IIR filter field for HRTF upsampling and personalization,NIIRF: Neural IIR Filter Field for HRTF Upsampling and Personalization
-masuyama2025retrieval,matched,2501.13017v1,CC-BY-NC-SA-4.0,Retrieval-augmented neural field for HRTF upsampling and personalization,Retrieval-Augmented Neural Field for HRTF Upsampling and Personalization
-fantini2025survey,not-found,,,A survey on machine learning techniques for head-related transfer function individualization,
-zhang2023hrtf,matched,2210.15196v3,arXiv-nonexclusive-1.0,HRTF field: Unifying measured HRTF magnitude representation with neural fields,HRTF Field: Unifying Measured HRTF Magnitude Representation with Neural Fields
-masuyama2025sudafield,not-found,,,SuDaField: Subject-and Dataset-Aware Neural Field for HRTF Modeling,
-hu2026graph,matched,2511.10697v1,arXiv-nonexclusive-1.0,Graph Neural Field with Spatial-Correlation Augmentation for HRTF Personalization,Graph Neural Field with Spatial-Correlation Augmentation for HRTF Personalization
-kovachki2023neural,manual,2108.08481v6,arXiv-nonexclusive-1.0,Neural operator: Learning maps between function spaces with applications to PDEs,Neural Operator: Learning Maps Between Function Spaces
-lu2021learning,manual,1910.03193v3,CC-BY-NC-SA-4.0,Learning nonlinear operators via DeepONet based on the universal approximation theorem of operators,DeepONet: Learning nonlinear operators for identifying differential equations based on the universal approximation theorem of operators
-wang2024latent,matched,2406.03923v5,CC-BY-NC-SA-4.0,Latent neural operator for solving forward and inverse pde problems,Latent Neural Operator for Solving Forward and Inverse PDE Problems
-krishnan2026gaia,matched,2607.01128v2,CC-BY-4.0,GAIA: Geometry-Adaptive Operator Learning for Forward and Inverse Problems,GAIA: Geometry-Adaptive Operator Learning for Forward and Inverse Problems
+ho2020denoising,matched,2006.11239v2,arXiv-nonexclusive-1.0,Denoising diffusion probabilistic models,Denoising Diffusion Probabilistic Models
+li2022diffusion,matched,2205.14217v1,CC-BY-4.0,Diffusion-lm improves controllable text generation,Diffusion-LM Improves Controllable Text Generation
+gong2022diffuseq,matched,2210.08933v3,CC-BY-NC-SA-4.0,Diffuseq: Sequence to sequence text generation with diffusion models,DiffuSeq: Sequence to Sequence Text Generation with Diffusion Models
+devlin2019bert,matched,1810.04805v2,arXiv-nonexclusive-1.0,Bert: Pre-training of deep bidirectional transformers for language understanding,BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding
+gong2024scaling,matched,2410.17891v3,CC-BY-NC-SA-4.0,Scaling diffusion language models via adaptation from autoregressive models,Scaling Diffusion Language Models via Adaptation from Autoregressive Models
+arriola2025block,matched,2503.09573v3,CC-BY-4.0,Block diffusion: Interpolating between autoregressive and diffusion language models,Block Diffusion: Interpolating Between Autoregressive and Diffusion Language Models
+tian2025next,matched,2512.06776v2,arXiv-nonexclusive-1.0,From Next-Token to Next-Block: A Principled Adaptation Path for Diffusion LLMs,From Next-Token to Next-Block: A Principled Adaptation Path for Diffusion LLMs
+wu2025fast2,matched,2509.26328v1,CC-BY-NC-ND-4.0,Fast-dllm v2: Efficient block-diffusion llm,Fast-dLLM v2: Efficient Block-Diffusion LLM
+nie2025large,matched,2502.09992v3,arXiv-nonexclusive-1.0,Large language diffusion models,Large Language Diffusion Models
+ye2025dream,matched,2508.15487v1,arXiv-nonexclusive-1.0,Dream 7b: Diffusion large language models,Dream 7B: Diffusion Large Language Models
+austin2021structured,matched,2107.03006v3,CC-BY-NC-SA-4.0,Structured denoising diffusion models in discrete state-spaces,Structured Denoising Diffusion Models in Discrete State-Spaces
+sahoo2024simple,matched,2406.07524v2,CC-BY-4.0,Simple and effective masked diffusion language models,Simple and Effective Masked Diffusion Language Models
+xu2024energy,matched,2410.21357v4,CC-BY-4.0,Energy-based diffusion language models for text generation,Energy-Based Diffusion Language Models for Text Generation
+monsefi2025fs,matched,2509.20624v5,CC-BY-4.0,FS-DFM: Fast and Accurate Long Text Generation with Few-Step Diffusion Language Models,FS-DFM: Fast and Accurate Long Text Generation with Few-Step Diffusion Language Models
+liu2025sequential,matched,2509.24007v1,arXiv-nonexclusive-1.0,Sequential diffusion language models,Sequential Diffusion Language Models
+fu2025bits,matched,2511.21103v1,arXiv-nonexclusive-1.0,From Bits to Rounds: Parallel Decoding with Exploration for Diffusion Language Models,From Bits to Rounds: Parallel Decoding with Exploration for Diffusion Language Models
+chen2025beyond,matched,2512.02044v1,arXiv-nonexclusive-1.0,Beyond Confidence: Adaptive and Coherent Decoding for Diffusion Language Models,Beyond Confidence: Adaptive and Coherent Decoding for Diffusion Language Models
+li2025diffusion,matched,2508.19982v5,CC-BY-4.0,Diffusion language models know the answer before decoding,Diffusion Language Models Know the Answer Before Decoding
