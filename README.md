@@ -185,6 +185,37 @@ Both modes issue the same internal JWT in `HttpOnly` cookies. Every project-scop
 
 In `dev` mode, `uv run python -m app.auth.seed` creates the demo account `researcher@citeguard.local` with the password `citeguard-demo` (run it again to reset the password, or pass `--password`).
 
+### Verifying production login
+
+W4-06 checks Google login end to end with a real account. It is done once per deployment, and again after the auth code changes.
+
+1. **Create the OAuth client.**
+   - In the Google Cloud console, create an OAuth client of type *Web application*.
+   - Give it the authorized redirect URI that `GOOGLE_REDIRECT_URI` names. In Compose this defaults to `http://localhost:5173/api/v1/auth/google/callback`, through the frontend.
+   - While the consent screen is in *Testing*, add the account you will sign in with as a test user.
+2. **Configure the stack.** In `.env`, set:
+   - `AUTH_MODE=prod`;
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI`;
+   - a `JWT_SECRET_KEY` of at least 32 bytes (`openssl rand -base64 48`).
+
+   The API refuses to start if any of these is missing or too short. Then run `docker compose up -d --wait`.
+3. **Check the deployment from outside:** `uv run python -m app.auth.prod_check`. This makes no request to Google. It checks:
+   - `/auth/config` names the Google login;
+   - the dev routes answer 404 and `/auth/me` answers 401 without a session;
+   - the login redirects to Google with the authorization code flow, PKCE (`S256`), a state and a nonce, and the expected redirect URI;
+   - the OAuth cookie is scoped to the Google routes, `HttpOnly` and `SameSite=lax`, and `Secure` when the API is served over HTTPS.
+
+   Add `--base-url` for another origin and `--redirect-uri` to compare the redirect URI. Add `--development` when `ENVIRONMENT=development`, which leaves the API docs on.
+4. **Sign in.** Open the frontend, sign in with the Google account and create a project.
+5. **Confirm the database.** The account is a `google` user that owns the project:
+
+   ```bash
+   docker compose exec postgres psql -U citeguard citeguard -c \
+     "SELECT u.email, u.auth_provider, p.title FROM users u JOIN projects p ON p.owner_id = u.id WHERE u.auth_provider = 'google';"
+   ```
+
+   Record the result in the W4-06 issue.
+
 ## Observability
 
 API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.

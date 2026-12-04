@@ -7,7 +7,9 @@ verifies the ID token's signature and nonce. Users are created on first login,
 keyed on the Google `sub`; Google must report the email as verified.
 
 The browser is then sent to FRONTEND_URL with the session cookies set, or to
-FRONTEND_URL/login?error=<code> if anything failed. Verified end to end in W4-06.
+FRONTEND_URL/login?error=<code> if anything failed. W4-06 verifies it end to end:
+`python -m app.auth.prod_check` checks a running API from outside, and a person
+signs in with a real account (README, "Verifying production login").
 """
 
 import logging
