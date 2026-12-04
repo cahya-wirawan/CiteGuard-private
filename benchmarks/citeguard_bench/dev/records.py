@@ -116,8 +116,8 @@ class ChapterSource(BaseModel):
 class SeededError(BaseModel):
     """One line of `seeded_errors.jsonl`: replace `find`, which must occur exactly
     once in the chapter, by `replace`. Neither may contain a line break, so the
-    seeded chapter keeps the clean chapter's line numbers. Written by a person,
-    never by a model (EVALUATION.md, rule 5)."""
+    seeded chapter keeps the clean chapter's line numbers. A model may suggest one,
+    but a person checks it against the PDF and decides (benchmarks/dev/README.md)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
