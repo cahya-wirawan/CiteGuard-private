@@ -163,7 +163,7 @@ def diff_problem(diff: str, file_path: str, line_start: int, line_end: int) -> s
     return None
 
 
-def _span_problem(task: ClaimTask, args: dict[str, Any]) -> str | None:
+def span_problem(task: ClaimTask, args: dict[str, Any]) -> str | None:
     claim = task.claim
     if task.file_path is None:
         return "this claim has no source file, so no diff can be proposed; reply now"
@@ -195,7 +195,7 @@ def _guard(
         return {"error": f"the budget of {MAX_TOOL_CALLS} tool calls is spent; reply now"}
     tool_context.state[PATCHER_TOOL_CALLS] = calls + 1
     if tool.name in LATEX_TOOLS:
-        problem = _span_problem(read_task(tool_context.state), args)
+        problem = span_problem(read_task(tool_context.state), args)
         if problem is not None:
             return {"error": problem}
     return None
@@ -210,13 +210,13 @@ def _capture(
     if value is None:
         return None
     if tool.name == DIFF_TOOL:
-        return _keep_diff(tool_context, value)
+        return keep_diff(tool_context, value)
     if tool.name == CANDIDATES_TOOL:
-        _keep_candidates(tool_context, value)
+        keep_candidates(tool_context, value)
     return None
 
 
-def _keep_diff(tool_context: ToolContext, value: Any) -> dict[str, Any] | None:
+def keep_diff(tool_context: ToolContext, value: Any) -> dict[str, Any] | None:
     task = read_task(tool_context.state)
     try:
         diff = UnifiedDiff.model_validate(value)
@@ -239,7 +239,7 @@ def _keep_diff(tool_context: ToolContext, value: Any) -> dict[str, Any] | None:
     return None
 
 
-def _keep_candidates(tool_context: ToolContext, value: Any) -> None:
+def keep_candidates(tool_context: ToolContext, value: Any) -> None:
     if not isinstance(value, list):
         return
     kept = [

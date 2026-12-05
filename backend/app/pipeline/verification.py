@@ -119,6 +119,28 @@ def verify_verdict(output: Any, task: ClaimTask, chunks: Sequence[SanitizedChunk
     return Check(verdict=verdict)
 
 
+def validate_verdict(output: Any, task: ClaimTask) -> Check:
+    """The answer as a verdict for `task`, checked against the schema and the
+    grounding rule only: the quote is not looked up in any evidence. This is
+    the `mono` profile's check (app.pipeline.mono), which has no `quote_verifier`."""
+    try:
+        data = _as_dict(output)
+    except (ValueError, json.JSONDecodeError) as error:
+        return Check(problem=f"the answer is not a verdict: {error}", schema_failure=True)
+    data["claim_id"] = str(task.claim_id)
+    data["cite_key"] = task.cite_key
+    quote = data.get("exact_source_quote")
+    if not (isinstance(quote, str) and quote.strip()):
+        data["exact_source_quote"] = None
+    if data.get("status") == EntailmentStatus.NOT_FOUND:
+        data["exact_source_quote"] = None
+        data["evidence_ref"] = None
+    try:
+        return Check(verdict=ClaimVerificationVerdict.model_validate(data))
+    except ValidationError as error:
+        return Check(problem=_describe(error), schema_failure=True)
+
+
 def _describe(error: ValidationError) -> str:
     problems = []
     for item in error.errors()[:5]:

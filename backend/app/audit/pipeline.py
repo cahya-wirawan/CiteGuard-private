@@ -11,8 +11,8 @@ The models and MCP endpoints come in as an `AgentConfig`, which
 `AuditSettings.agent_config()` builds for production and tests build with
 scripted models and in-process servers.
 
-The `mono` profile has no separate agents to assemble (one agent with every
-tool, W3-09), so `ClaimPipeline` refuses it.
+Under the `mono` profile `ClaimPipeline` assembles the single agent
+(`mono_auditor`, W3-09) in the workflow of `build_mono_workflow` instead.
 """
 
 import uuid
@@ -28,6 +28,7 @@ from google.adk.runners import Runner
 from google.adk.sessions.base_session_service import BaseSessionService
 from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
+from google.adk.workflow import Workflow
 from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -40,6 +41,7 @@ from app.agents.claim_extractor import (
 from app.agents.evidence_retriever import build_evidence_retriever
 from app.agents.faithfulness_judge import build_faithfulness_judge
 from app.agents.mcp import McpEndpoint
+from app.agents.mono_auditor import build_mono_auditor
 from app.agents.revision_patcher import build_revision_patcher
 from app.audit.extraction_cache import (
     CachedExtractor,
@@ -50,6 +52,7 @@ from app.audit.extraction_cache import (
 from app.audit.steps import StepTracker
 from app.db.repositories import PaperRepository
 from app.pipeline.cache import ClaimCache
+from app.pipeline.mono import build_mono_workflow
 from app.pipeline.nodes import build_deterministic_nodes
 from app.pipeline.state import RESULT, ClaimResult, ClaimTask, initial_state
 from app.pipeline.workflow import build_claim_workflow
@@ -124,7 +127,8 @@ class ClaimExtraction:
 
 
 class ClaimPipeline:
-    """The per-claim workflow with the real agents, built for one profile."""
+    """The per-claim workflow with the real agents, built for one profile: the
+    three agents of TDD §3.1, or the single agent under `mono`."""
 
     def __init__(
         self,
@@ -133,24 +137,29 @@ class ClaimPipeline:
         cache: ClaimCache,
         session_service: BaseSessionService | None = None,
     ) -> None:
-        if not switches(profile).multi_agent:
-            raise ValueError(
-                f"the {profile.value!r} profile runs a single agent, which is not assembled here"
-            )
         self.profile = profile
-        self.retriever = build_evidence_retriever(
-            config.fast, config.corpus, config.academic, profile
-        )
-        self.judge = build_faithfulness_judge(
-            config.strong, profile, corpus=config.corpus, academic=config.academic
-        )
-        self.patcher = build_revision_patcher(config.strong, config.latex, config.academic, profile)
-        self.workflow = build_claim_workflow(
-            build_deterministic_nodes(cache),
-            evidence_retriever=self.retriever,
-            faithfulness_judge=self.judge,
-            revision_patcher=self.patcher,
-        )
+        nodes = build_deterministic_nodes(cache)
+        self.agents: list[LlmAgent]
+        self.workflow: Workflow
+        if not switches(profile).multi_agent:
+            mono = build_mono_auditor(
+                config.strong, config.latex, config.corpus, config.academic, profile
+            )
+            self.agents = [mono]
+            self.workflow = build_mono_workflow(nodes, mono_auditor=mono)
+        else:
+            retriever = build_evidence_retriever(
+                config.fast, config.corpus, config.academic, profile
+            )
+            judge = build_faithfulness_judge(
+                config.strong, profile, corpus=config.corpus, academic=config.academic
+            )
+            patcher = build_revision_patcher(config.strong, config.latex, config.academic, profile)
+            self.agents = [retriever, judge, patcher]
+            self.workflow = build_claim_workflow(
+                nodes, evidence_retriever=retriever, faithfulness_judge=judge,
+                revision_patcher=patcher,
+            )  # fmt: skip
         self.runner = Runner(
             node=self.workflow,
             app_name=APP_NAME,
@@ -194,8 +203,15 @@ class ClaimPipeline:
             raise ClaimRunError(f"the workflow produced no result for claim {task.claim_id}")
         return ClaimResult.model_validate(payload)
 
+    def agent(self, name: str) -> LlmAgent:
+        """The workflow's agent called `name`; KeyError when this profile has none."""
+        for agent in self.agents:
+            if agent.name == name:
+                return agent
+        raise KeyError(f"the {self.profile.value!r} pipeline has no agent {name!r}")
+
     async def close(self) -> None:
-        await _close_toolsets([self.retriever, self.judge, self.patcher])
+        await _close_toolsets(self.agents)
 
 
 async def cited_paper_hash(

@@ -76,6 +76,11 @@ PATCH_DECISION: Final = "temp:patch_decision"
 PATCH_DIFF: Final = "temp:patch_diff"
 PATCH_CANDIDATES: Final = "temp:patch_candidates"
 PATCHER_TOOL_CALLS: Final = "temp:patcher_tool_calls"
+# The single agent of the `mono` profile (app.agents.mono_auditor): its answer
+# and its tool calls. The diff and candidates it finds use PATCH_DIFF and
+# PATCH_CANDIDATES, as the patcher's do.
+MONO_OUTPUT: Final = "temp:mono_output"
+MONO_TOOL_CALLS: Final = "temp:mono_tool_calls"
 TEMP_KEYS: Final = (
     RETRIEVED_CHUNKS,
     GRAPH_CONTEXT,

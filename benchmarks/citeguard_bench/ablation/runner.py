@@ -73,6 +73,9 @@ EVAL_USER: Final = "ablation-runner@citeguard.invalid"
 CHAPTERS: Final[tuple[ChapterFile, ...]] = get_args(ChapterFile)
 REFERENCES: Final = "references.bib"
 CLAIMS: Final = "claims.jsonl"
+# The node that checks each verdict the model gives: quote_verifier in the
+# workflow of TDD §3.1, mono_finisher under `mono` (app.pipeline.mono).
+JUDGING_STEPS: Final = frozenset({"quote_verifier", "mono_finisher"})
 # Measured, not part of the protocol: Recall@5 needs no more.
 RETRIEVAL_TOP_K: Final = TOP_K
 
@@ -166,7 +169,7 @@ class _ClaimEvents:
             counts = self.tokens[self.models.get(step, step)]
             counts[0] += usage.prompt_token_count or 0
             counts[1] += usage.candidates_token_count or 0
-        if step == "quote_verifier":
+        if step in JUDGING_STEPS:
             delta = event.actions.state_delta or {}
             count = delta.get(SCHEMA_FAILURES)
             failed = isinstance(count, int) and count > self.schema_failures
@@ -437,7 +440,12 @@ def project_title(directory: Path, hidden_text_filter: bool) -> str:
 
 def agent_models(fast: str, strong: str) -> dict[str, str]:
     """The model behind each agent of the per-claim workflow (ADR 0001)."""
-    return {"evidence_retriever": fast, "faithfulness_judge": strong, "revision_patcher": strong}
+    return {
+        "evidence_retriever": fast,
+        "faithfulness_judge": strong,
+        "revision_patcher": strong,
+        "mono_auditor": strong,
+    }
 
 
 async def run_profile(
@@ -453,8 +461,6 @@ async def run_profile(
     from app.pipeline.cache import SqlClaimCache
     from app.workers.ingest_worker import ingest_service
 
-    if not switches(profile).multi_agent:
-        raise RunError(f"the {profile.value!r} profile's single agent is not assembled yet")
     suite = load_suite(directory)
     ingest_settings = IngestSettings()
     audit_settings = AuditSettings()
