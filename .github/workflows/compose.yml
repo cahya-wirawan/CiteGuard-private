@@ -49,6 +49,11 @@ jobs:
         run: |
           curl -fsS http://127.0.0.1:5173/api/v1/health
           curl -fsS http://127.0.0.1:5173/projects | grep -q '<title>CiteGuard</title>'
+          # A paper larger than nginx's default 1 MB reaches the API (401 without a session), not nginx's 413.
+          head -c 2000000 /dev/zero > /tmp/paper.pdf
+          code=$(curl -s -o /dev/null -w '%{http_code}' -F 'file=@/tmp/paper.pdf;type=application/pdf' -F cite_key=size2020 \
+            http://127.0.0.1:5173/api/v1/projects/00000000-0000-0000-0000-000000000000/papers)
+          test "$code" = 401 || { echo "a 2 MB upload through the frontend answered $code"; exit 1; }
       - name: Hardening (docs/THREAT_MODEL.md)
         run: |
           # No process of the running stack is root (TDD §10.1).
