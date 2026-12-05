@@ -99,6 +99,8 @@ Tie-breaks: a wrong number is `CONTRADICTED`, not `PARTIALLY_SUPPORTED`, even wh
 4. Disagreements are resolved by a third member and the decision is noted.
 5. Annotators do not use CiteGuard, or any model with the paper in context, to decide a label.
 
+Steps 3 and 4 use `python -m citeguard_bench blind sheet | score` (W2-14; [`benchmarks/README.md`](../benchmarks/README.md), "Labelling the twins blind"). The labeller of a twin is someone other than the member who wrote its base claim, drafted it or reviewed it, because the reviewer has seen the expected label. A twin is labelled only after its review. Kappa is computed over the four labels, against the expected label recorded when the blind label was scored, so a label corrected after a resolution does not raise it. `validate --final` requires every twin to be labelled, scored and, where the labels disagree, resolved, with the expected label matching the resolution.
+
 ### Format
 
 The benchmark is delivered the way a user would deliver a thesis, so that the whole pipeline is exercised:

@@ -270,6 +270,7 @@ def test_targets_met() -> None:
     small = Targets(
         papers=(2, 2), ground_truth=2, numeric=1, per_paper=(1, 1), in_table=0, graph_conflicts=1,
         corruptions={"numeric_drift": 1},  # the fixture's one reviewed twin
+        blind_labels=False,  # tested in test_blind_labels.py
     )  # fmt: skip
     items = records(MINI)
     report = validate(MINI, final=True, targets=small)

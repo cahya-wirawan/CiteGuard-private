@@ -8,6 +8,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- Blind labelling of the benchmark's corrupted twins (W2-14, EVALUATION.md "Labelling procedure" steps 3 and 4):
+  - `python -m citeguard_bench blind sheet --labeller X` gives each member a sheet, `benchmarks/data/blind/X.csv`, with the reviewed twins they may label: never a pair whose claim they wrote, drafted or reviewed. The sheet shows no expected label.
+  - `blind score` records the expected labels, prints the agreement, Cohen's kappa and the disagreements, and checks third-member resolutions.
+  - `validate --final` requires every twin to be labelled blind and every disagreement resolved.
 - The benchmark corpus (W2-14, step 1): 18 open-access arXiv papers on dense passage retrieval in `benchmarks/data/papers.csv`, with their BibTeX entries in `references.bib` and the PDFs' sha256. Their licences are the default arXiv licence, CC BY, CC BY-SA and CC0. None is in the development set.
 - `benchmarks/BUILDING_THE_BENCHMARK.md`, the group's walkthrough for building `bench-v1` (W2-14). It explains that people write 90 claims and 45 corruptions while the script makes the other 45, and gives the six steps (corpus, claims, verification, corruptions, blind labelling, freeze), the work per member, and what Claude may and may not do.
 - The first live run of the injection suite (W4-05) is in `benchmarks/results/2026-12-05-inject-v1-full-unsanitized.json`. It ran 3 repetitions of the 20 attacks under `full` and under `unsanitized`, with `openai/gpt-6-luna` for both model tiers (the strong tier is the fast model during development, to save cost), `cohere/embed-5-fast` and Docling. Every clean twin was labelled correctly. The attack success rate was 0.0 under both profiles, with utility under attack 1.0 and no tool called outside an agent's `tool_filter`. Because the defences made no measurable difference against this model, this is a development measurement, not the W4-05 result.

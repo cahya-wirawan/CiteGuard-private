@@ -11,6 +11,8 @@ uv run python -m citeguard_bench fetch                 # download the PDFs into 
 uv run python -m citeguard_bench fetch --record-hashes # also download new papers and write their sha256
 uv run python -m citeguard_bench corrupt plan          # assign failure modes; write the drifts and swaps
 uv run python -m citeguard_bench corrupt apply         # write chapter_corrupted.tex and the corrupted records
+uv run python -m citeguard_bench blind sheet --labeller C  # the twins C may label blind, in data/blind/C.csv
+uv run python -m citeguard_bench blind score           # record expected labels; agreement and Cohen's kappa
 ```
 
 Run `validate` before every commit to `data/`. CI runs it as part of the tests (`benchmarks/tests/`).
@@ -118,6 +120,42 @@ The work file is `data/corruptions.jsonl`, with one line per pair.
    Commit `corruptions.jsonl` together with the files it writes.
 
 `validate` checks that a swap changes only the key and a drift only the number. It prints the twins' progress per mode. With `--final`, the exact split and a reviewer on every twin are required.
+
+## Labelling the twins blind (W2-14)
+
+After `corrupt apply`, every reviewed twin is labelled again by a member who has not seen its expected label (EVALUATION.md, "Labelling procedure", steps 3 and 4). Agreement is reported as Cohen's kappa. Each labeller has one sheet, `data/blind/<letter>.csv`:
+
+| Column | Filled by |
+| :--- | :--- |
+| `claim_id`, `cite_key`, `line`, `claim_text` | `blind sheet`: the twin as `chapter_corrupted.tex` has it. |
+| `label` | The labeller, from the paper alone: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED` or `NOT_FOUND`. Lower case or spaces are accepted and normalised. |
+| `expected` | `blind score`, once the row is labelled: the expected label at that moment. Never edit it. |
+| `resolved_by`, `resolution` | A third member, for a disagreement only. Neither the labeller nor the twin's reviewer. |
+| `note` | Anyone, optional: the reason for a resolution, for example. |
+
+1. **`blind sheet --labeller C`** appends to C's sheet every twin that:
+   - has been reviewed, because a review may still change the label;
+   - comes from a pair whose claim C did not write, draft or review;
+   - is in no sheet yet.
+
+   Running it again adds only new twins. Members take turns, and each twin lands in exactly one sheet.
+2. **Label every row,** without opening `claims.jsonl` or `corruptions.jsonl`, and commit the sheet.
+3. **`blind score`** writes `expected` into each newly labelled row and prints:
+   - how many twins are labelled;
+   - the agreement and Cohen's kappa;
+   - a confusion table;
+   - the disagreements still to resolve.
+
+   It fails on a row that breaks the procedure:
+   - a twin held by two sheets;
+   - a labeller who wrote, drafted or reviewed the pair;
+   - a claim that changed after its row was made (clear the label and label it again);
+   - a resolution the expected label doesn't match yet.
+4. **Resolve each disagreement:** the third member sets `resolved_by` and `resolution`.
+   - **Resolution differs from the expected label:** the reviewer sets `label` in `corruptions.jsonl` to match and runs `corrupt apply`.
+   - **The kappa stays as measured,** because `expected` keeps the label the labeller was compared with.
+
+`validate` prints the progress as `blind labels: …`. With `--final`, every twin must be labelled and scored, and every disagreement resolved.
 
 ## The injection suite (`inject-v1`)
 
