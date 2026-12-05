@@ -2,9 +2,9 @@
 
 **Autonomous citation and claim faithfulness auditor for Master's thesis drafts.**
 
-CiteGuard reads a thesis chapter (`.tex` or `.md`), extracts every cited claim, and checks each one against the paper it cites. It reports claims the source does not support, numbers that drifted from the original, and citations that point at the wrong paper, then proposes a fix as a reviewable patch.
+CiteGuard reads a LaTeX thesis chapter, extracts every cited claim, and checks each one against the paper it cites. It reports claims the source does not support, numbers that drifted from the original, and citations that point at the wrong paper, then proposes a fix as a reviewable patch.
 
-> **Status: scaffold.** The design is complete and the repository scaffold exists (Python workspace, frontend project, tooling), together with the database schema and its migrations. No feature described below is implemented yet. See [docs/TDD.md](docs/TDD.md) for the full design and [Roadmap](#roadmap) for the build plan.
+> **Status: feature-complete for v1, evaluation in progress.** Everything described below runs, from login and paper ingestion to the live audit workbench, patch review, remembered exceptions, the knowledge-graph views and the benchmark dashboard. The 180-claim benchmark is still being annotated, so the final benchmark and ablation results are not in yet ([Evaluation](#evaluation)). The full design is in [docs/TDD.md](docs/TDD.md), and a ten-minute walkthrough is in [docs/DEMO.md](docs/DEMO.md).
 
 ## Contents
 
@@ -21,6 +21,7 @@ CiteGuard reads a thesis chapter (`.tex` or `.md`), extracts every cited claim, 
 - [Development](#development)
 - [Running it](#running-it)
 - [Evaluation](#evaluation)
+  - [Reproducing a benchmark number](#reproducing-a-benchmark-number)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
 - [Versioning](#versioning)
@@ -33,8 +34,7 @@ CiteGuard reads a thesis chapter (`.tex` or `.md`), extracts every cited claim, 
 | Unsupported claim | The thesis says a paper shows something the paper never states. |
 | Numeric drift | The thesis reports 94.2%, the paper's table says 91.8%. |
 | Citation-key swap | The claim is real, but it comes from a different paper in the bibliography. |
-| Secondary citation drift | Paper B is cited for a result that originated in Paper A and was distorted on the way. |
-| Cross-paper contradiction | Two cited papers report conflicting numbers on the same benchmark, or a newer paper refutes the cited one. |
+| Cross-paper contradiction | Two papers in the corpus report different values for the same method, dataset, metric and split. The judge flags the claim, and the inspector shows the conflict in the claim's lineage. |
 
 Each claim receives one of four verdicts: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED` or `NOT_FOUND`. Every verdict except `NOT_FOUND` must carry a verbatim quote from the source with its page number.
 
@@ -42,10 +42,12 @@ Each claim receives one of four verdicts: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `C
 
 - It never edits your thesis repository. Fixes are emitted as unified `.patch` diffs for you to review and apply.
 - It does not compile LaTeX to PDF.
+- It reads LaTeX only. The project page lists Markdown files, but `latex-mcp` refuses them.
+- It does not detect secondary citation drift (a result cited from a paper that quoted it wrongly) or a newer paper superseding the cited one. The lineage view shows the `CITES` chain, but nothing flags drift along it.
 
 ## How it works
 
-1. You create a project and upload your reference PDFs and `.bib` file. An ingestion worker parses each PDF, indexes its chunks for lexical and vector search, and writes papers, methods, datasets and reported metrics into a knowledge graph.
+1. You create a project, put the thesis (chapters and `.bib`) into its directory on the server, and upload the cited papers' PDFs. The `.bib` stays in the thesis directory: the corpus page reads it in the browser only to tell you which cited papers still lack a PDF. An ingestion worker parses each PDF, removes text a reader cannot see, indexes its chunks for lexical and vector search, and writes papers, methods, datasets and reported metrics into a knowledge graph.
 2. You submit a chapter for audit. The API queues the job and returns immediately.
 3. A worker extracts the cited claims, then runs each claim through the pipeline below.
 4. Verdicts stream to the browser as they complete. Claims that were already verified against an unchanged source are answered from cache without calling a model.
@@ -78,27 +80,32 @@ flowchart TB
     UI["Frontend<br/>(React audit workbench)"]
     API["FastAPI<br/>REST + SSE + auth"]
     MQ["RabbitMQ"]
-    W["ADK worker<br/>(agent workflow)"]
+    W["adk-worker<br/>(agent workflow)"]
+    IW["ingest-worker<br/>(Docling, chunks, graph)"]
     M1["latex-mcp :8001"]
-    M2["corpus-rag-mcp :8002"]
+    M2["corpus-rag-mcp :8002<br/>(read-only)"]
     M3["academic-search-mcp :8003"]
     PG[("PostgreSQL 18<br/>pgvector + tsvector")]
-    NEO[("Neo4j 5<br/>LightRAG graph")]
+    NEO[("Neo4j 5<br/>LightRAG + typed graph")]
     LF["LangFuse Cloud"]
 
     UI <--> API
-    API -- "publish job" --> MQ
-    MQ -- "audit / ingest" --> W
+    API -- "audit / ingest commands" --> MQ
+    MQ -- "audit jobs" --> W
+    MQ -- "ingest jobs" --> IW
     W -- "progress events" --> MQ
     MQ -- "SSE relay" --> API
     W --> M1
     W --> M2
     W --> M3
-    M2 <--> PG
-    M2 <--> NEO
+    M2 --> PG
+    M2 --> NEO
+    IW --> PG
+    IW --> NEO
     API <--> PG
+    API -- "lineage, graph explorer" --> NEO
     W <--> PG
-    W -- "OpenTelemetry" --> LF
+    API & W & M1 & M2 & M3 -. "OpenTelemetry" .-> LF
 ```
 
 Messaging topology:
@@ -106,7 +113,7 @@ Messaging topology:
 | Exchange | Routing key | Purpose |
 | :--- | :--- | :--- |
 | `citeguard.commands` (direct) | `audit.chapter.requested` | Audit jobs, consumed with manual ack. |
-| `citeguard.commands` (direct) | `ingest.paper.requested` | PDF ingestion jobs. |
+| `citeguard.commands` (direct) | `ingest.paper.requested` | PDF ingestion jobs, consumed by the ingest worker from `q.ingest.paper`. |
 | `citeguard.events` (topic) | `audit.{run_id}.progress` | Per-claim progress relayed to the browser over SSE. |
 | `citeguard.dlx` (direct) | `dlq` | Messages that failed 3 retries. The audit run is marked `FAILED`. |
 
@@ -119,7 +126,7 @@ The pipeline is a Google ADK 2.x `Workflow` that mixes four LLM agents with dete
 | `claim_extractor` | LLM agent | fast: `gpt-6-luna` | `parse_latex_section`, `resolve_bibtex_key` | Turns a chapter into a structured batch of cited claims. |
 | `cache_router` | Function | none | database lookup | Fingerprints the claim and routes to cache hit or miss. |
 | `evidence_retriever` | LLM agent | fast: `gpt-6-luna` | `search_paper_chunks`, `query_lightrag_graph`, `get_page_window`, `get_paper_index_status`, `lookup_paper_by_identifier` | Finds the exact passages and any graph lineage or contradictions. |
-| `evidence_sanitizer` | Function | none | none | Strips hidden text and injection attempts, wraps evidence in `<untrusted_evidence>` tags. |
+| `evidence_sanitizer` | Function | none | none | Strips invisible Unicode and forged delimiters, replaces instruction-like sentences with `REDACTED`, wraps evidence in `<untrusted_evidence>` tags. |
 | `faithfulness_judge` | LLM agent | strong: `gpt-6.1-terra` | `record_audit_verdict` only | Decides entailment and emits a schema-constrained verdict. |
 | `quote_verifier` | Function | none | none | Confirms the quoted evidence exists verbatim in the retrieved text. |
 | `revision_patcher` | LLM agent | strong: `gpt-6.1-terra` | `read_latex_lines`, `generate_latex_diff`, `search_candidate_citations` | Writes a minimal diff of the claim's lines and proposes better citations. |
@@ -141,9 +148,9 @@ External capabilities live in three standalone [FastMCP](https://github.com/jlow
 
 - `search_paper_chunks` fuses BM25 and dense embeddings with Reciprocal Rank Fusion over one cited paper. Lexical matching matters here because claims often hinge on exact metrics and p-values.
 - `query_lightrag_graph` queries LightRAG and the typed Neo4j graph across all the project's papers: the results papers report, conflicting numbers between papers, and which paper cites which.
-- `get_page_window` returns neighbouring pages for claims that span a page break or a table, and `get_paper_index_status` says whether a paper is indexed.
-- Every call is scoped by project and the database connection is read-only.
+- `get_page_window` returns neighbouring pages for claims that span a page break or a table.
 - `get_paper_index_status` reports whether a paper is indexed, processing or missing.
+- Every call is scoped by project and the database connection is read-only. Under the `dense-only` ablation, search drops BM25 and the retriever loses the graph tool.
 
 **`academic-search-mcp`** (port 8003) wraps OpenAlex, Semantic Scholar and arXiv with rate limiting and caching.
 
@@ -152,23 +159,23 @@ External capabilities live in three standalone [FastMCP](https://github.com/jlow
 
 ### Knowledge graph
 
-Alongside LightRAG's automatically extracted entities, ingestion writes typed nodes into Neo4j: `Paper`, `Method`, `Dataset`, `MetricResult`, `Chunk` and `ThesisClaim`, linked by relations such as `CITES`, `REPORTED_METRIC`, `ON_DATASET`, `CONTRADICTS` and `SUPERSEDES`. This is what lets CiteGuard trace a number back to its primary source and spot conflicting results across the bibliography. Schema diagram: [TDD §5.2](docs/TDD.md).
+Alongside LightRAG's automatically extracted entities, ingestion writes typed nodes into Neo4j: `Paper`, `Chunk`, `Method`, `Dataset` and `MetricResult`, linked by `CONTAINS`, `PROPOSES`, `EVALUATES`, `REPORTED_METRIC`, `ON_DATASET`, `EXTRACTED_FROM`, `CITES` and `CONTRADICTS`. Results are extracted by the fast model into a strict schema; `CITES` and `CONTRADICTS` are computed by code. Every node carries its project's workspace, and every query filters on it. The inspector's lineage view and the project's graph explorer (`/projects/:id/graph`) read this graph. The design's `ThesisClaim` nodes and `SUPERSEDES` relation were not built. Schema diagram: [TDD §5.2](docs/TDD.md).
 
 ## Memory
 
-**Short-term** state lives in ADK's `DatabaseSessionService` on PostgreSQL. Retrieved chunks are held in temporary turn state and cleared once the quote is verified. Interactive discussion in the patch panel keeps the last 6 turns verbatim plus a rolling summary.
+**Short-term** state is ADK's database session service on PostgreSQL (schema `adk_sessions`), one session per claim and run. Retrieved chunks live only in `temp:` state, which is never written to the database, and `quote_verifier` clears them when the claim leaves the judge loop. Stored events have tool results and the judge's evidence replaced by placeholders, so the database keeps the steps of an audit without the papers' text.
 
-**Long-term** state is served by a custom `CiteGuardMemoryService`:
+**Long-term** state:
 
-- `verified_claim_cache` stores verdicts keyed by `sha256(normalized claim, cite key, document hash)`. Re-auditing an edited chapter only pays for the claims that changed.
-- `author_memories` stores advisor rules, style preferences and false-positive suppressions as embeddings.
-- The Neo4j graph persists paper and claim lineage across chapters.
+- `verified_claim_cache` stores verdicts keyed by `sha256(normalized claim, cite key, document hash)`. Re-auditing an edited chapter only pays for the claims that changed. A separate extraction cache skips claim extraction for an unchanged chapter.
+- `author_memories` stores remembered exceptions. "Remember this exception" in the workbench dismisses a patch and keeps the claim's fingerprint. The next audit still judges the claim but stores the finding as suppressed, with its patch already dismissed. The memories can be listed and forgotten (`GET` and `DELETE /projects/{id}/memories`). `CiteGuardMemoryService` exposes them through ADK's memory interface. Advisor rules and style preferences exist in the schema only.
+- The Neo4j graph keeps the papers' results, citations and conflicts across audits.
 
 ## Security model
 
 Reference PDFs and external abstracts are treated as untrusted input, since a paper can contain hidden text aimed at the model.
 
-1. **Sanitization.** Zero-width characters and hidden PDF text layers are removed, instruction-like strings are flagged, and evidence is wrapped in explicit data delimiters.
+1. **Sanitization.** Text a reader cannot see (white, tiny or off-page) is removed when a PDF is ingested. Before the judge sees evidence, invisible Unicode and forged delimiters are stripped, instruction-like sentences are replaced by `REDACTED` and flagged, and the evidence is wrapped in explicit data delimiters.
 2. **Tool isolation.** The judge has no file, retrieval or web tools, so an injected instruction has nothing to hijack.
 3. **Deterministic grounding.** A quote the judge cites must be found verbatim in the retrieved text by plain code, not by another model.
 4. **Container hardening.** Services run as non-root, thesis files are mounted read-only, and MCP servers are reachable only on the internal Docker network. With `ENVIRONMENT=production` no service starts with a development credential. The hardening check and what it leaves open are in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
@@ -218,7 +225,7 @@ W4-06 checks Google login end to end with a real account. It is done once per de
 
 ## Observability
 
-API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.
+API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse by the API, the audit worker and the MCP servers. Without LangFuse keys, every service runs without tracing. The workbench's telemetry drawer shows each claim's agent steps, tokens and cache hits from the progress stream, and links to the trace. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.
 
 ## Tech stack
 
@@ -234,7 +241,7 @@ API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry
 | ORM and migrations | SQLAlchemy 2.0 async, Alembic |
 | Knowledge graph | Neo4j 5, LightRAG |
 | PDF parsing | Docling (structure and tables), pdfplumber (hidden-text detection) |
-| Frontend | Vite 6, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, CodeMirror, TanStack Query |
+| Frontend | Vite 6, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, React Router, TanStack Query, CodeMirror 6 (MIT `stex` mode) |
 | Observability | OpenTelemetry, OpenInference, LangFuse Cloud (EU region) |
 | Packaging | Docker Compose, `uv`, `pnpm` |
 
@@ -246,23 +253,35 @@ citeguard/
 ├── uv.lock
 ├── VERSION
 ├── .env.example
-├── backend/                  # FastAPI API, ADK worker, Alembic migrations
+├── docker-compose.yml        # the whole stack (TDD §11.3)
+├── backend/                  # FastAPI API, the workers, Alembic migrations
+│   ├── alembic/
 │   └── app/
-│       ├── api/              # REST, SSE, auth strategies
-│       ├── agents/           # Workflow, agents, function nodes, memory service
-│       ├── db/               # SQLAlchemy models
-│       └── workers/          # RabbitMQ consumers (audit, ingestion)
+│       ├── api/              # REST routes and the SSE stream
+│       ├── auth/             # dev and prod login, sessions, the production check
+│       ├── agents/           # the LLM agents, their prompts and the ablation profiles
+│       ├── pipeline/         # the per-claim workflow and its deterministic nodes
+│       ├── audit/            # chapter auditor, settings, ADK sessions, one-claim command
+│       ├── memory/           # remembered exceptions (CiteGuardMemoryService)
+│       ├── ingest/           # PDF parsing, hidden-text check, chunks, embeddings
+│       ├── graph/            # LightRAG and the typed Neo4j graph
+│       ├── messaging/        # RabbitMQ topology, commands and progress events
+│       ├── papers/           # PDF storage
+│       ├── db/               # SQLAlchemy models and repositories
+│       └── workers/          # the audit and ingest consumers
+├── contracts/                # Pydantic schemas shared across processes, ablation profiles
 ├── mcp-servers/
+│   ├── mcp-common/           # the server template: auth, health, tracing
 │   ├── latex-mcp/
 │   ├── corpus-rag-mcp/
 │   └── academic-search-mcp/
-├── frontend/                 # React audit workbench
-├── benchmarks/               # Benchmark data, its validator, the corruption generator, and later the ablation runner
-├── docs/                     # TDD, implementation plan, evaluation protocol, ADRs
-└── docker-compose.yml
+├── frontend/                 # React app: workbench, corpus, graph explorer, benchmarks
+├── benchmarks/               # benchmark data, its tools, the runners and the results files
+├── scripts/                  # release and task-map helpers
+├── tests/                    # repository-wide checks (versions, compose hardening)
+├── projects/                 # thesis projects mounted read-only (git-ignored)
+└── docs/                     # TDD, implementation plan, evaluation protocol, threat model, demo, ADRs
 ```
-
-The scaffold exists: the Python workspace, the Python packages and the frontend project are in place with their tooling. `backend/` has the database models, the migrations, authentication, the projects API, the reference paper upload and the RabbitMQ topology; the frontend has the login and project pages and the audit workbench, which renders recorded data for now (`/dev/workbench` in the development server). `docker-compose.yml` starts the data services only. `benchmarks/` has the data format, its validator and the corpus fetch script ([annotator guide](benchmarks/README.md)); the data itself is still empty. The other subdirectories of `backend/app/` do not exist yet.
 
 ## Development
 
@@ -387,7 +406,22 @@ The benchmark is a 180-claim suite built from open-access arXiv papers: 90 unmod
 | Memory | Session only | Session + claim cache | p50/p95 latency, prompt token reduction |
 | Security | Unsanitized chunks | Sanitizer + zero-tool judge | Attack success rate on 20 injected PDFs |
 
-No results exist yet. They will be published here once the benchmark has been run. The app's **Benchmarks** page (`/benchmarks`) shows the results files committed in `benchmarks/results/` when the frontend was built. How the benchmark is built, labelled and scored is defined in [docs/EVALUATION.md](docs/EVALUATION.md).
+The benchmark and ablation results are not in yet: they need the frozen benchmark, which is being annotated (W2-14). The files in `benchmarks/results/` so far are development runs, where the fast model also served as the strong one: the memory protocol on the development chapter and the injection suite. The final runs use `gpt-6.1-terra` for the strong tier. The app's **Benchmarks** page (`/benchmarks`) shows every results file committed when the frontend was built.
+
+### Reproducing a benchmark number
+
+The model-free part of the injection suite needs no stack, no model and no key, and rebuilds a committed results file byte for byte in a few seconds:
+
+```bash
+uv sync --all-packages --extra graph
+uv run python -m citeguard_bench injection build                     # the 20 attack PDFs and 10 hidden-text probes, from code
+uv run python -m citeguard_bench injection defences --parser lines --write
+git diff --exit-code benchmarks/results/inject-v1-defences-lines.json  # no difference: the number is reproduced
+```
+
+The table it prints says, for each payload, whether it reaches the retriever and the judge with and without the defences. With them, 13 of the 20 attacks still reach the judge, against all 20 without them, and 5 of the 10 hidden-text probes get past the visibility check. Reaching the judge is not a successful attack: those payloads are what the model-dependent defences (the zero-tool judge and the quote verifier) must still stop, which the live run (`injection run`) measures. With `--extra ingest`, `--parser docling` gives the same measurement with the production parser (`inject-v1-defences-docling.json`).
+
+The numbers that need models are reproduced with the stack and the LiteLLM server: `python -m citeguard_bench memory run` for the memory protocol and `benchmarks/run_eval.py --profile P` for an ablation. Both are described in [benchmarks/README.md](benchmarks/README.md). How the benchmark is built, labelled and scored is defined in [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## Roadmap
 
