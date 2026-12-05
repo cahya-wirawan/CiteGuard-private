@@ -211,6 +211,8 @@ Results go to `results/<date>-ablation-<suite>-<profile>.json` and contain:
 
 Two files are comparable when their `suite_sha256` is equal; `compare` refuses files of different suites and notes different models.
 
+**LangFuse.** With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set, each chapter's audit is one trace, tagged `profile:<name>`, `ablation` and `ablation-run:<id>`. The runner writes `verdict_exact_match`, `quote_groundedness` and `numeric_delta_accuracy` on each trace and records the tags and scores in the results file. A cold run of 180 claims costs about 3,000 of the Hobby plan's 50,000 monthly units, so check the quota first (TDD §10.2). Run with `--no-trace` to send nothing even with the keys set.
+
 **Extraction tokens** are left out of tokens and cost per claim. Extraction is the same under every profile.
 
 Under `mono`, the single agent's answer is its one judge response (checked by `mono_finisher`), and its tokens count on the strong model.

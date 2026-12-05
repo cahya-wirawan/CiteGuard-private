@@ -12,7 +12,7 @@ uv run python -m citeguard_bench memory run [--fraction 0.15] [--seed 0] [--repe
     [--projects-root DIR] [--out FILE]
 uv run python -m citeguard_bench memory table FILE
 uv run python -m citeguard_bench ablation run --profile full [--data DIR]
-    [--projects-root DIR] [--out FILE]
+    [--projects-root DIR] [--out FILE] [--no-trace]
 uv run python -m citeguard_bench ablation compare FILE [FILE ...]"""
 
 import argparse
@@ -135,6 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     sweep.add_argument("--data", type=Path, default=DATA, help="the benchmark's directory")
     sweep.add_argument("--projects-root", type=Path, default=Path("projects"))
     sweep.add_argument("--out", type=Path, help="results file (default benchmarks/results/…)")
+    sweep.add_argument(
+        "--no-trace", action="store_true", help="do not trace or score in LangFuse, keys or not"
+    )
     side = ablation_steps.add_parser("compare", help="results files side by side")
     side.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
@@ -398,7 +401,9 @@ def ablation_main(args: argparse.Namespace) -> int:
 
     profile = AblationProfile(args.profile)
     try:
-        results = asyncio.run(run_profile(args.data, args.projects_root.resolve(), profile))
+        results = asyncio.run(
+            run_profile(args.data, args.projects_root.resolve(), profile, trace=not args.no_trace)
+        )
     except ValidationError as error:  # AuditSettings or IngestSettings: missing LITELLM_*
         problems = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in error.errors())
         print(f"error: {problems}", file=sys.stderr)

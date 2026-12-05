@@ -128,6 +128,9 @@ class BinaryScores(_Model):
 
 class Accuracy(_Model):
     macro_f1: float
+    # The share of claims whose label is exactly the gold label (LangFuse's
+    # `verdict_exact_match`, TDD §10.2); a line without a verdict is wrong.
+    exact_match: float | None
     per_class: dict[str, ClassScores]
     # confusion[gold][predicted], predicted including ERROR.
     confusion: dict[str, dict[str, int]]
@@ -256,6 +259,7 @@ def accuracy(claims: Sequence[ClaimRecord], matched: Mapping[str, list[Predictio
     extracted = sum(1 for c in claims if any(p.cite_key == c.cite_key for p in matched[c.claim_id]))
     return Accuracy(
         macro_f1=sum(s.f1 for s in per_class.values()) / len(LABELS),
+        exact_match=_share(sum(confusion[label][label] for label in LABELS), len(claims)),
         per_class=per_class,
         confusion=confusion,
         error_detection=BinaryScores(precision=precision, recall=recall, f1=_f1(precision, recall)),

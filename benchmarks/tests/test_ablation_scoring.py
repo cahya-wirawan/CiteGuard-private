@@ -107,7 +107,7 @@ def claim(claim_id: str) -> ClaimRecord:
 def test_a_perfect_run() -> None:
     scores = run(perfect())
     accuracy = scores.accuracy
-    assert accuracy.macro_f1 == 1.0
+    assert accuracy.macro_f1 == 1.0 and accuracy.exact_match == 1.0
     assert accuracy.error_detection.precision == accuracy.error_detection.recall == 1.0
     assert accuracy.pair_accuracy == 1.0 and accuracy.extraction_recall == 1.0
     assert accuracy.detection_rate == {
@@ -129,6 +129,7 @@ def test_one_wrong_label_by_hand() -> None:
     f1_supported, f1_contradicted = 2 * 0.8 / 1.8, 2 * 0.5 / 1.5
     assert accuracy.macro_f1 == pytest.approx((f1_supported + f1_contradicted + 1 + 1) / 4)
     assert accuracy.confusion["CONTRADICTED"]["SUPPORTED"] == 1
+    assert accuracy.exact_match == pytest.approx(7 / 8)
     assert accuracy.detection_rate["polarity_inversion"] == 0.0
     assert accuracy.pair_accuracy == 0.75
     assert accuracy.error_detection.recall == 0.75 and accuracy.error_detection.precision == 1.0

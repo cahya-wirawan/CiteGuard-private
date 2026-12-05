@@ -36,7 +36,7 @@ import logging
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -170,7 +170,10 @@ class ChapterAuditor:
         concurrency: int = 4,
         row_wait_seconds: float = ROW_WAIT_SECONDS,
         memory: SuppressionMemory | None = None,
+        trace_tags: Sequence[str] = (),
     ) -> None:
+        """`trace_tags` are added to every run's trace besides `profile:<name>`;
+        the ablation runner tags the traces of one benchmark run with them."""
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         self.sessions = sessions
@@ -180,6 +183,7 @@ class ChapterAuditor:
         self.concurrency = concurrency
         self.row_wait_seconds = row_wait_seconds
         self.memory: SuppressionMemory = memory or CiteGuardMemoryService(sessions)
+        self.trace_tags = tuple(trace_tags)
 
     async def audit(
         self, request: AuditChapterRequested, trace_parent: Context | None = None
@@ -203,6 +207,7 @@ class ChapterAuditor:
             ablation_profile=request.ablation_profile.value,
             user_id=str(row.triggered_by),
             parent=trace_parent,
+            extra_tags=self.trace_tags,
         ) as span:
             outcome = await self._audit(request, row.status, str(row.triggered_by))
             span.set_attribute("citeguard.outcome", outcome.value)

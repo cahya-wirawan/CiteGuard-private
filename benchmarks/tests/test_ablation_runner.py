@@ -29,6 +29,8 @@ from citeguard_bench.ablation.runner import (
     results_name,
     retrieval_checks,
     run_suite,
+    send_scores,
+    trace_scores,
 )
 from citeguard_bench.ablation.scoring import ChapterFile, Prediction, score
 from citeguard_contracts import (
@@ -399,3 +401,56 @@ async def test_the_single_agents_answer_is_its_one_judge_response(
     (found,) = runner.take()
     assert found.judge_responses == responses
     assert found.ungrounded is ungrounded
+
+
+class RecordingSink:
+    def __init__(self) -> None:
+        self.scores: list[dict[str, Any]] = []
+        self.flushed = 0
+
+    def create_score(
+        self, *, name: str, value: float, trace_id: str, data_type: Any, comment: str
+    ) -> None:
+        self.scores.append(
+            {
+                "name": name,
+                "value": value,
+                "trace_id": trace_id,
+                "type": data_type,
+                "comment": comment,
+            }
+        )
+
+    def flush(self) -> None:
+        self.flushed += 1
+
+
+def test_each_chapters_trace_gets_its_own_scores(suite_dir: Path) -> None:
+    suite = load_suite(suite_dir)
+    texts = {"almeida2024": f"... {QUOTE} ...", "okafor2023": "Recall falls beyond 16k tokens."}
+    # Clean chapter: both right, one quote invented. Corrupted chapter: the drift
+    # is called SUPPORTED.
+    predictions = claim_verdicts(suite_dir, "SUPPORTED")
+    predictions[1] = predictions[1].model_copy(update={"exact_source_quote": "invented"})
+    chapters = [
+        ChapterRun(file="chapter_clean.tex", audit_run_id=uuid.uuid4(), trace_id="t-clean",
+                   seconds=1, extraction_seconds=0.1),
+        ChapterRun(file="chapter_corrupted.tex", audit_run_id=uuid.uuid4(), trace_id="t-bad",
+                   seconds=1, extraction_seconds=0.1),
+    ]  # fmt: skip
+    found = {
+        (s.trace_id, s.name): s.value for s in trace_scores(suite, predictions, chapters, texts)
+    }
+    assert found == {
+        ("t-clean", "verdict_exact_match"): 1.0,
+        ("t-clean", "quote_groundedness"): 0.5,
+        ("t-bad", "verdict_exact_match"): 0.0,
+        ("t-bad", "quote_groundedness"): 1.0,
+    }  # numeric delta accuracy is undefined: no drift was labelled CONTRADICTED
+    untraced = [chapters[0].model_copy(update={"trace_id": None}), chapters[1]]
+    assert {s.trace_id for s in trace_scores(suite, predictions, untraced, texts)} == {"t-bad"}
+
+    sink = RecordingSink()
+    send_scores(sink, trace_scores(suite, predictions, chapters, texts), comment="ablation full")
+    assert len(sink.scores) == 4 and sink.flushed == 1
+    assert all(s["type"] == "NUMERIC" and s["comment"] == "ablation full" for s in sink.scores)
