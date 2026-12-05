@@ -180,3 +180,37 @@ Results go to `results/<date>-memory-dev.json`, with the run metadata, every cla
 - the cache hits expected (cold claims on unchanged lines) against those served;
 - the warm and `no-cache` token savings;
 - cache consistency, which must be 100%.
+
+## Ablation runs (W3-09)
+
+One profile of the ablation matrix (EVALUATION.md, "Ablations"; TDD §12) over the benchmark, scored with every metric of EVALUATION.md, "Metrics":
+
+```bash
+# the same set-up as the injection run above (stack, migrations, LiteLLM, the three MCP servers,
+# latex-mcp serving projects/ as its PROJECTS_ROOT), and the PDFs fetched with their hashes
+uv run python benchmarks/run_eval.py --profile full          # = python -m citeguard_bench ablation run --profile full
+uv run python benchmarks/run_eval.py --profile dense-only
+uv run python -m citeguard_bench ablation compare results/A.json results/B.json   # side by side
+```
+
+A run:
+
+1. ingests the papers of `papers.csv` that are not yet indexed into a project of the user `ablation-runner@citeguard.invalid`. Each PDF is checked against its hash. `unsanitized` uses a second project, whose papers are ingested with the hidden-text filter off.
+2. empties the project's claim and extraction caches, because every accuracy run starts cold;
+3. audits `chapter_clean.tex` and then `chapter_corrupted.tex` under the profile. It writes each to `projects/<project_id>/` under its own name and runs it in-process through the audit worker's `ChapterAuditor`, as the memory protocol does.
+4. records each claim's verdict as a prediction: its span, status, quote, evidence page, numeric mismatch, graph conflict, candidate citations, cache hit, seconds and tokens per model, and whether each judge response validated (read from `quote_verifier`'s schema-failure count);
+5. measures what the system does not report, without a model:
+   - each cited paper's full text, its chunks in order, for quote groundedness;
+   - `search_paper_chunks` with each claim's text (citation commands removed) and cite key under the profile's header, for Recall@5. Each search embeds its query, which is the only model call in this step.
+6. scores the run (`citeguard_bench/ablation/scoring.py`).
+
+Results go to `results/<date>-ablation-<suite>-<profile>.json` and contain:
+- the metadata: suite hashes, models, prompt hashes, commit and concurrency;
+- each chapter's audit run and trace ID;
+- the scores, the predictions and the retrieval checks.
+
+Two files are comparable when their `suite_sha256` is equal; `compare` refuses files of different suites and notes different models.
+
+Two parts are not in the run yet:
+- **Extraction tokens** are left out of tokens and cost per claim. Extraction is the same under every profile.
+- **`mono`** is refused until its single agent exists.

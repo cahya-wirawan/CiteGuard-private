@@ -10,7 +10,10 @@ uv run python -m citeguard_bench dev chapter [--record-hash] | seed | map-bib | 
 uv run python -m citeguard_bench dev fetch [--record-hashes]
 uv run python -m citeguard_bench memory run [--fraction 0.15] [--seed 0] [--repeat 1]
     [--projects-root DIR] [--out FILE]
-uv run python -m citeguard_bench memory table FILE"""
+uv run python -m citeguard_bench memory table FILE
+uv run python -m citeguard_bench ablation run --profile full [--data DIR]
+    [--projects-root DIR] [--out FILE]
+uv run python -m citeguard_bench ablation compare FILE [FILE ...]"""
 
 import argparse
 import asyncio
@@ -18,6 +21,8 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+
+from citeguard_contracts import AblationProfile
 
 from citeguard_bench.dataset import Report, read_papers, validate
 from citeguard_bench.fetch import fetch
@@ -119,6 +124,19 @@ def main(argv: list[str] | None = None) -> int:
     measure.add_argument("--out", type=Path, help="results file (default benchmarks/results/…)")
     table = memory_steps.add_parser("table", help="print the memory table of a results file")
     table.add_argument("file", type=Path)
+    ablation = commands.add_parser("ablation", help="one profile over the benchmark (W3-09)")
+    ablation_steps = ablation.add_subparsers(dest="step", required=True)
+    sweep = ablation_steps.add_parser(
+        "run", help="audit both chapters under one profile and score them (real models)"
+    )
+    sweep.add_argument(
+        "--profile", required=True, choices=[p.value for p in AblationProfile], help="the profile"
+    )
+    sweep.add_argument("--data", type=Path, default=DATA, help="the benchmark's directory")
+    sweep.add_argument("--projects-root", type=Path, default=Path("projects"))
+    sweep.add_argument("--out", type=Path, help="results file (default benchmarks/results/…)")
+    side = ablation_steps.add_parser("compare", help="results files side by side")
+    side.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "injection":
@@ -129,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         return memory_main(args)
     if args.command == "corrupt":
         return corrupt_main(args)
+    if args.command == "ablation":
+        return ablation_main(args)
 
     if args.command == "validate":
         report = validate(args.data, final=args.final)
@@ -358,3 +378,37 @@ def injection_main(args: argparse.Namespace) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def ablation_main(args: argparse.Namespace) -> int:
+    from citeguard_bench.ablation.compare import NotComparable, comparison_table
+
+    if args.step == "compare":
+        documents = [json.loads(f.read_text(encoding="utf-8")) for f in args.files]
+        try:
+            print(comparison_table(documents), end="")
+        except NotComparable as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        return 0
+
+    from pydantic import ValidationError
+
+    from citeguard_bench.ablation.runner import RunError, results_name, run_profile
+
+    profile = AblationProfile(args.profile)
+    try:
+        results = asyncio.run(run_profile(args.data, args.projects_root.resolve(), profile))
+    except ValidationError as error:  # AuditSettings or IngestSettings: missing LITELLM_*
+        problems = "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in error.errors())
+        print(f"error: {problems}", file=sys.stderr)
+        return 2
+    except (RunError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    out = args.out or RESULTS / results_name(args.data, profile)
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(comparison_table([results]), end="")
+    print(f"written to {out}")
+    return 0

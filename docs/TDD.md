@@ -1387,6 +1387,13 @@ The hidden-text removal is applied when a paper is ingested, not per audit run, 
 
 **Switching per run.** The profile names of [EVALUATION.md](EVALUATION.md) are `AblationProfile` in `citeguard_contracts.ablation`. A component never compares profile names: it reads `switches(profile)`, whose fields are `multi_agent` (`mono`), `constrained_output` (`free-json`), `lexical_retrieval` and `graph_retrieval` (`dense-only`), `claim_cache` and `author_memory` (`no-cache`), and `sanitize_evidence`, `judge_without_tools` and `hidden_text_filter` (`unsanitized`; the last applies at ingestion, see below). The profile travels in the `ClaimTask`, reaches the MCP servers as the `X-CiteGuard-Ablation-Profile` header (an unknown name is refused rather than run as `full`) and is to be recorded as the `ablation_profile` span attribute once the audit spans exist (W3).
 
+**As implemented (W3-09).** `benchmarks/run_eval.py --profile P` runs one profile over the benchmark in one process, through the audit worker's `ChapterAuditor` and the profile's `ClaimPipeline`, with RabbitMQ left out, as the memory protocol does.
+- Every run starts from empty claim and extraction caches and audits `chapter_clean.tex`, then `chapter_corrupted.tex`.
+- `PredictingRunner` (`citeguard_bench/ablation/runner.py`) records each claim's verdict, its seconds, its tokens per model from the ADK events, and whether each judge response validated (whether its `quote_verifier@N` run raised `schema_failure_count`).
+- The evaluator measures two things itself: the papers' full text (their chunks in order) and `search_paper_chunks` under the profile's header for Recall@5.
+- `citeguard_bench/ablation/scoring.py` scores the run and `ablation compare` sets results files side by side.
+- Still to come: the `mono` single agent, refused until then, and the run's LangFuse tags and scores.
+
 ### Implementation Milestones (4-Week Group Sprint Plan)
 1. **Week 1 — Foundation & Data Plane:** Docker Compose bring-up (PostgreSQL 18 + `pgvector`, Neo4j, RabbitMQ), LangFuse Cloud project, Alembic UUID v7 migrations, pluggable Dev/Prod Auth, and `latex-mcp` + `academic-search-mcp`.
 2. **Week 2 — Knowledge Graph & ADK Graph Core:** PDF ingestion worker (Docling + pdfplumber -> `pgvector` + LightRAG/Neo4j), `corpus-rag-mcp`, ADK 2.x `Workflow` with all 4 agents, constrained decoding schemas, and `quote_verifier` loop.
