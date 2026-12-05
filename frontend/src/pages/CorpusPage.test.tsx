@@ -172,3 +172,69 @@ test("another user's project is not found", async () => {
   renderCorpus();
   expect(await screen.findByRole("heading", { name: "Project not found" })).toBeInTheDocument();
 });
+
+test("without an ingest worker a pending paper is shown as waiting, not as in progress", async () => {
+  const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+  fake.workers = { ingest: { running: false }, audit: { running: true } };
+  fake.papers[PROJECT.id] = [
+    {
+      id: "0190a3c4-0000-7000-9000-000000000001",
+      cite_key: "vaswani2017attention",
+      title: "Attention Is All You Need",
+      pub_year: 2017,
+      doi: null,
+      doc_sha256: "a".repeat(64),
+      ingest_status: "PENDING",
+      page_count: null,
+      chunk_count: 0,
+      ingest_error: null,
+      created_at: new Date(Date.now() - 31 * 60_000).toISOString(),
+    } as Paper,
+  ];
+  renderCorpus();
+
+  const notice = await screen.findByTestId("waiting-for-ingest-worker");
+  expect(notice).toHaveTextContent("No ingest worker is running");
+  expect(notice).toHaveTextContent("docker compose --profile workers up -d");
+  const row = screen.getByTestId("paper-vaswani2017attention");
+  expect(within(row).getByText(/Waiting for the ingest worker · queued 31 min/)).toBeInTheDocument();
+  expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(within(row).queryByText(/Parsing, chunking/)).not.toBeInTheDocument();
+
+  // A worker started and indexed it: nothing is queued, so the notice goes.
+  fake.workers = { ingest: { running: true }, audit: { running: true } };
+  fake.ingest("vaswani2017attention", { ingest_status: "INDEXED", page_count: 15, chunk_count: 48 });
+  expect(await within(row).findByText("Indexed")).toBeInTheDocument();
+  expect(screen.queryByTestId("waiting-for-ingest-worker")).not.toBeInTheDocument();
+});
+
+test("the worker status is asked only while a paper is pending, and an unknown one changes nothing", async () => {
+  const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+  fake.on("GET /api/v1/workers", () => problem(503, "broker_unavailable", "Not available."));
+  fake.papers[PROJECT.id] = [
+    {
+      id: "0190a3c4-0000-7000-9000-000000000001",
+      cite_key: "vaswani2017attention",
+      title: null,
+      pub_year: null,
+      doi: null,
+      doc_sha256: "a".repeat(64),
+      ingest_status: "PENDING",
+      page_count: null,
+      chunk_count: 0,
+      ingest_error: null,
+      created_at: new Date().toISOString(),
+    } as Paper,
+  ];
+  renderCorpus();
+  const row = await screen.findByTestId("paper-vaswani2017attention");
+  await waitFor(() => expect(fake.calls).toContain("GET /api/v1/workers"));
+  expect(within(row).getByText(/Parsing, chunking/)).toBeInTheDocument();
+  expect(screen.queryByTestId("waiting-for-ingest-worker")).not.toBeInTheDocument();
+
+  fake.ingest("vaswani2017attention", { ingest_status: "INDEXED", page_count: 1, chunk_count: 1 });
+  expect(await within(row).findByText("Indexed")).toBeInTheDocument();
+  const asked = fake.calls.filter((call) => call === "GET /api/v1/workers").length;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(fake.calls.filter((call) => call === "GET /api/v1/workers").length).toBe(asked);
+});

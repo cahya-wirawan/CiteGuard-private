@@ -140,3 +140,14 @@ test("the runs are listed and a running one moves on without a reload", async ()
   await new Promise((resolve) => setTimeout(resolve, 150));
   expect(fetches()).toBe(settled);
 });
+
+test("a queued audit without an audit worker says what it is waiting for", async () => {
+  setup((fake) => {
+    fake.workers = { ingest: { running: true }, audit: { running: false } };
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items: [], truncated: false }));
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/audits`, () => json(200, { items: [run(1, {})] }));
+  });
+  const notice = await screen.findByTestId("waiting-for-audit-worker");
+  expect(notice).toHaveTextContent("No audit worker is running");
+  expect(within(await screen.findByRole("list")).getByRole("link")).toHaveTextContent("Queued");
+});

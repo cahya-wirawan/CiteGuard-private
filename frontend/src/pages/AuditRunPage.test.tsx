@@ -227,3 +227,12 @@ test("another user's run looks missing", async () => {
   expect(await screen.findByRole("heading", { name: "Audit not found" })).toBeInTheDocument();
   expect(FakeEventSource.instances).toHaveLength(0);
 });
+
+test("a queued run without an audit worker says it waits for one", async () => {
+  setup({ status: "QUEUED", started_at: null }, (fake) => {
+    fake.workers = { ingest: { running: true }, audit: { running: false } };
+  });
+  expect(await screen.findByTestId("waiting-for-audit-worker")).toHaveTextContent(
+    "No audit worker is running: this audit starts as soon as one does.",
+  );
+});

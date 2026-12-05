@@ -105,6 +105,22 @@ class Broker:
             logger.warning("publishing %s failed: %s", command.ROUTING_KEY, type(error).__name__)
             raise BrokerUnavailable from error
 
+    async def consumers(self, queue: str) -> int:
+        """How many consumers `queue` has now, from a passive declare on a channel
+        of its own (a failed declare closes its channel). The topology is
+        declared first, so the queue exists even before the first publish."""
+        await self._exchange()
+        channel = await self.open_channel()
+        try:
+            declared = await channel.declare_queue(queue, passive=True)
+            return declared.declaration_result.consumer_count or 0
+        except Exception as error:
+            logger.warning("RabbitMQ did not report %s: %s", queue, type(error).__name__)
+            raise BrokerUnavailable from error
+        finally:
+            if not channel.is_closed:
+                await channel.close()
+
     async def ping(self) -> bool:
         try:
             await self._exchange()

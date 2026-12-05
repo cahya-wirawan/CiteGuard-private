@@ -128,8 +128,8 @@ Back on **Benchmarks**: the memory protocol (the warm run's cache hits and token
 
 | Symptom | Cause and fix |
 | :--- | :--- |
-| A new audit stays queued | The audit worker is not running: start the stack with `--profile workers`. It refuses to start without `LITELLM_BASE_URL` and `LITELLM_API_KEY`. |
-| A paper stays pending | The ingest worker is not running, or is still on an earlier paper (`docker compose logs ingest-worker`). |
+| A new audit stays queued | The audit worker is not running; the project page says so. Start the stack with `--profile workers`. It refuses to start without `LITELLM_BASE_URL` and `LITELLM_API_KEY`. |
+| A paper stays pending | Without an ingest worker, the corpus page says the paper is waiting for one: start the stack with `--profile workers`. Otherwise the worker is still on an earlier paper, at a few minutes each on a CPU (`docker compose logs ingest-worker`). |
 | The workbench shows claims but no chapter text | The API cannot read `projects/<id>/`: check `PROJECTS_DIR` and that the files are there. |
 | The lineage view or the graph explorer answers that the graph is unavailable | Neo4j is down: `docker compose up -d --wait neo4j`. |
 | No trace link | The LangFuse keys are empty; tracing is off. |
