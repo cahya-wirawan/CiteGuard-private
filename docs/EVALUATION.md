@@ -66,11 +66,12 @@ Polarity inversion and scope inflation together are the "scope/polarity inversio
 
 Resulting class balance over the 180 claims: 90 `SUPPORTED`, 35 `CONTRADICTED`, 15 `PARTIALLY_SUPPORTED`, 40 `NOT_FOUND`.
 
-Rules for the generator (`benchmarks/corrupt.py`, task W2-14):
+Rules for the generator (`python -m citeguard_bench corrupt`, in `benchmarks/citeguard_bench/corrupt.py`; task W2-14):
 
 - Numeric drift and citation-key swap are produced by script from a fixed random seed.
 - Polarity, scope and fabricated-metric corruptions may be drafted with a language model, but every one is reviewed and edited by a person. The drafting model and prompt are recorded.
 - A corruption is assigned to a claim that can carry it: numeric drift only to numeric claims, scope inflation only to claims with a stated condition.
+- The generator's work file is `corruptions.jsonl`, one entry per pair: `corrupt plan` assigns the modes and writes the scripted ones, a person writes the others, and `corrupt apply` writes `chapter_corrupted.tex` and the corrupted records. A twin is on the same line number as its ground-truth claim. A numeric drift changes only the number and a citation-key swap only the key, which `validate` checks.
 - The expected label in the table is a default. The reviewer checks it against the paper and applies the [labelling rules](#labelling-rules). For example, if the swapped-in paper happens to state the opposite, the swap target is changed rather than the label.
 
 ### Contradiction probes
@@ -107,7 +108,8 @@ benchmarks/data/
 ├── papers.csv            # corpus manifest with hashes
 ├── references.bib        # one entry per corpus paper
 ├── chapter_clean.tex     # the 90 ground-truth claims
-├── chapter_corrupted.tex # the 90 corrupted claims
+├── chapter_corrupted.tex # the 90 corrupted claims, generated from corruptions.jsonl
+├── corruptions.jsonl     # how each corrupted twin differs from its claim (generator input)
 └── claims.jsonl          # labels and gold evidence
 ```
 

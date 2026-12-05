@@ -32,6 +32,15 @@ DEFAULT_LABEL: dict[FailureMode, Label] = {
     "fabricated_metric": "NOT_FOUND",
 }
 
+# The split of the 90 corrupted twins over the failure modes (EVALUATION.md, "Corruptions").
+CORRUPTION_TARGETS: dict[FailureMode, int] = {
+    "numeric_drift": 25,
+    "polarity_inversion": 10,
+    "scope_inflation": 15,
+    "citation_key_swap": 20,
+    "fabricated_metric": 20,
+}
+
 # arXiv licences, as https://arxiv.org/licenses/ lists them, by SPDX-style name.
 Licence = Literal[
     "CC-BY-4.0",

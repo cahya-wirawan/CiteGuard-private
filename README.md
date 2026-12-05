@@ -257,7 +257,7 @@ citeguard/
 │   ├── corpus-rag-mcp/
 │   └── academic-search-mcp/
 ├── frontend/                 # React audit workbench
-├── benchmarks/               # Benchmark data, its validator, and later the corruption generator and ablation runner
+├── benchmarks/               # Benchmark data, its validator, the corruption generator, and later the ablation runner
 ├── docs/                     # TDD, implementation plan, evaluation protocol, ADRs
 └── docker-compose.yml
 ```

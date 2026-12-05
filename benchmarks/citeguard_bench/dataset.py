@@ -19,7 +19,13 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from citeguard_bench.schema import DEFAULT_LABEL, ClaimRecord, PaperRecord
+from citeguard_bench.schema import (
+    CORRUPTION_TARGETS,
+    DEFAULT_LABEL,
+    ClaimRecord,
+    FailureMode,
+    PaperRecord,
+)
 
 PAPERS = "papers.csv"
 REFERENCES = "references.bib"
@@ -44,6 +50,8 @@ class Targets:
     per_paper: tuple[int, int] = (4, 6)
     in_table: int = 15
     graph_conflicts: int = 10
+    # "Corruptions": one twin per ground-truth claim, split over the failure modes.
+    corruptions: dict[FailureMode, int] = field(default_factory=lambda: dict(CORRUPTION_TARGETS))
 
 
 @dataclass
@@ -138,6 +146,51 @@ def _number_in(value: str, text: str) -> bool:
     return re.search(rf"(?<![\d.]){re.escape(value)}(?![\d])", text) is not None
 
 
+def _number_token(value: str) -> str:
+    """`value` as a whole number: not part of a longer number such as 81.45 or 1,024."""
+    return rf"(?<![\d.,]){re.escape(value)}(?![\d]|[.,]\d)"
+
+
+def occurrences(value: str, text: str) -> int:
+    """How often `value` occurs in `text` as a whole number."""
+    return len(re.findall(_number_token(value), text))
+
+
+def replace_value(text: str, old: str, new: str) -> str:
+    """The text with the first whole-number occurrence of `old` replaced by `new`."""
+    return re.sub(_number_token(old), new, text, count=1)
+
+
+def swap_key(text: str, old: str, new: str) -> str:
+    """The line with its citation of `old` replaced by `new`, the rest unchanged."""
+
+    def replace(match: re.Match[str]) -> str:
+        keys = [new if key.strip() == old else key for key in match.group(1).split(",")]
+        start, end = match.start(1) - match.start(0), match.end(1) - match.start(0)
+        return match.group(0)[:start] + ",".join(keys) + match.group(0)[end:]
+
+    return CITE.sub(replace, text)
+
+
+def check_twin(twin: ClaimRecord, base: ClaimRecord) -> list[str]:
+    """What a scripted twin must keep from its ground-truth claim: a swap only
+    changes the key, a numeric drift only the number."""
+    problems: list[str] = []
+    if twin.failure_mode == "citation_key_swap":
+        if twin.gold_cite_key != base.cite_key:
+            problems.append(f"gold_cite_key must be {base.cite_key}, the claim's own paper")
+        if swap_key(base.claim_text, base.cite_key, twin.cite_key) != twin.claim_text:
+            problems.append("a citation-key swap changes only the cite key")
+    elif twin.failure_mode == "numeric_drift" and base.gold_value_claim and twin.gold_value_claim:
+        if replace_value(base.claim_text, base.gold_value_claim, twin.gold_value_claim) != (
+            twin.claim_text
+        ):
+            problems.append("a numeric drift changes only the number")
+    if twin.failure_mode != "citation_key_swap" and twin.cite_key != base.cite_key:
+        problems.append("only a citation-key swap cites another paper")
+    return problems
+
+
 def check_claims(directory: Path, report: Report, papers: list[PaperRecord]) -> None:
     keys = {p.cite_key for p in papers}
     chapters: dict[str, list[str]] = {}
@@ -203,12 +256,17 @@ def check_claims(directory: Path, report: Report, papers: list[PaperRecord]) -> 
                 f"{DEFAULT_LABEL[claim.failure_mode]}; make sure the reviewer decided this"
             )
 
-    clean = {c.pair_id for c in report.claims if c.is_clean}
+    clean = {c.pair_id: c for c in report.claims if c.is_clean}
     for claim in report.claims:
-        if not claim.is_clean and claim.pair_id not in clean:
+        if claim.is_clean:
+            continue
+        base = clean.get(claim.pair_id)
+        if base is None:
             report.errors.append(
                 f"{claim.claim_id}: its ground-truth twin {claim.pair_id}a is missing"
             )
+        else:
+            report.errors += [f"{claim.claim_id}: {p}" for p in check_twin(claim, base)]
 
 
 def check_references(directory: Path, report: Report, papers: list[PaperRecord]) -> None:
@@ -262,6 +320,19 @@ def check_targets(report: Report, targets: Targets, final: bool) -> None:
             not outside,
         ),
     ]
+    twins = [c for c in report.claims if not c.is_clean]
+    modes = Counter(c.failure_mode for c in twins)
+    split = ", ".join(f"{mode} {modes[mode]}/{n}" for mode, n in targets.corruptions.items())
+    reviewed = sum(1 for c in twins if c.verifier)
+    rows.append(
+        (
+            f"corrupted twins: {len(twins)} of {sum(targets.corruptions.values())}, "
+            f"{reviewed} reviewed ({split})",
+            all(modes[mode] == n for mode, n in targets.corruptions.items())
+            and len(twins) == sum(targets.corruptions.values())
+            and reviewed == len(twins),
+        )
+    )
     for paper, sections in _sections(clean).items():
         if per_paper[paper] > 1 and len(sections) == 1:
             report.warnings.append(f"{paper}: all claims come from section {sections.pop()}")

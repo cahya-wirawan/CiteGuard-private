@@ -7,6 +7,8 @@ uv run python -m citeguard_bench validate              # check the data; prints 
 uv run python -m citeguard_bench validate --final      # also require every target (W2-14, before freezing)
 uv run python -m citeguard_bench fetch                 # download the PDFs into data/pdfs/ and check their hashes
 uv run python -m citeguard_bench fetch --record-hashes # also download new papers and write their sha256
+uv run python -m citeguard_bench corrupt plan          # assign failure modes; write the drifts and swaps
+uv run python -m citeguard_bench corrupt apply         # write chapter_corrupted.tex and the corrupted records
 ```
 
 Run `validate` before every commit to `data/`. CI runs it as part of the tests (`benchmarks/tests/`).
@@ -65,11 +67,55 @@ Field by field:
 | `graph_conflict_expected`, `graph_conflict` | For a contradiction probe: another corpus paper reports a different value for the same dataset and metric. Set the flag and record `{"cite_key": …, "quote": …, "page": …}` for that other paper. The label stays `SUPPORTED`. At least 10 are needed. |
 | `annotator`, `verifier` | The track letter (`A` to `D`) of who wrote the claim, and of the second member who checked it against the paper. Leave `verifier` out until it is checked; it must be someone else. |
 
-Corrupted claims (`chapter_corrupted.tex`, `failure_mode`, `gold_cite_key` for citation-key swaps) arrive with the generator in W2-14. The schema already accepts them.
+Never write corrupted claims (`…b`) into `claims.jsonl` or `chapter_corrupted.tex` by hand: they are generated. See [Corrupting the claims](#corrupting-the-claims-w2-14).
 
 ## Targets
 
 `validate` prints progress against the selection rules: 15 to 20 papers, 90 ground-truth claims (all verified), at least 45 numeric, at least 15 with evidence in a table, at least 10 contradiction probes, 4 to 6 claims per paper. The corpus also needs at least 5 pairs of papers reporting on the same dataset and metric; `validate` does not check that, so keep it in mind when choosing papers. With `--final` an unmet target is an error.
+
+## Corrupting the claims (W2-14)
+
+Every ground-truth claim gets one corrupted twin (EVALUATION.md, "Corruptions"):
+
+| Failure mode | Count | Written by |
+| :--- | ---: | :--- |
+| Numeric drift | 25 | The script |
+| Citation-key swap | 20 | The script |
+| Polarity inversion | 10 | A person |
+| Scope inflation | 15 | A person |
+| Fabricated metric | 20 | A person |
+
+The work file is `data/corruptions.jsonl`, with one line per pair.
+
+1. **`corrupt plan [--seed 1]`** assigns a failure mode to every ground-truth claim that has no line yet. It works towards the split above, scaled to the number of claims, and is exact at 90.
+   - **Numeric drift:** the script writes the new value, 2% to 15% from the claim's number, in the same precision and format. A percentage stays at or below 100 and a score between 0 and 1 stays at or below 1.
+   - **Citation-key swap:** the script picks another corpus paper. It never picks the paper of a contradiction probe's conflict.
+   - **The other three modes:** the line is left for you to write.
+   - **Re-running:** lines already in the file are never changed, so run it again after adding claims.
+2. **Write the hand-made corruptions.** For each line without a `claim_text`, write the whole corrupted line:
+   - one sentence, citing the same paper;
+   - `drafted_by` is your track letter.
+
+   The rules for each mode:
+   - **Polarity inversion:** reverse the finding.
+   - **Scope inflation:** widen or drop a condition the claim states. If the claim states none, change the line's `failure_mode` to another hand-written mode, and give another claim with a condition the scope inflation.
+   - **Fabricated metric:** add a result the paper never reports.
+
+   For a numeric claim whose number changes, set `gold_value_claim`. The protocol allows a model *draft*, if a person reviews and edits it. Then `drafted_by` is `model:<name>`, and `note` holds the prompt.
+3. **Review every twin against the paper.** This covers the scripted ones too. The reviewer is a member who did not write the ground-truth claim.
+   - Set `reviewer` to your letter.
+   - **Swap target speaks to the claim:** change `swap_to` instead of the label.
+   - **Drift lands on another value the paper reports:** change `value`.
+   - **The default label does not fit:** set `label`. EVALUATION.md's labelling rules decide.
+4. **`corrupt apply`** checks every line, then writes `chapter_corrupted.tex` and the `…b` records of `claims.jsonl`.
+   - The checks: a drift is 2% to 15% in the same format, a swap names another corpus paper, and a hand-written twin differs from its claim and cites the same paper.
+   - If one line fails, nothing is written.
+   - A twin has the line number of its ground-truth claim. A line still to be written stays blank.
+   - The ground-truth records are left exactly as they are.
+
+   Commit `corruptions.jsonl` together with the files it writes.
+
+`validate` checks that a swap changes only the key and a drift only the number. It prints the twins' progress per mode. With `--final`, the exact split and a reviewer on every twin are required.
 
 ## The injection suite (`inject-v1`)
 
