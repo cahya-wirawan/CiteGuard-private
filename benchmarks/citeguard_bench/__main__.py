@@ -1,5 +1,6 @@
 """uv run python -m citeguard_bench validate [--final] [--data DIR]
 uv run python -m citeguard_bench fetch [--record-hashes] [--data DIR]
+uv run python -m citeguard_bench corrupt plan [--seed 1] | apply [--data DIR]
 uv run python -m citeguard_bench injection build | check
 uv run python -m citeguard_bench injection defences [--parser lines|docling] [--write]
 uv run python -m citeguard_bench injection run --profile full --profile unsanitized
@@ -92,6 +93,17 @@ def main(argv: list[str] | None = None) -> int:
     dev_fetch = dev_steps.add_parser("fetch", help="download the cited papers' PDFs")
     dev_fetch.add_argument("--record-hashes", action="store_true")
     dev_steps.add_parser("check", help="check the development set's files")
+    corrupt = commands.add_parser(
+        "corrupt", help="the corrupted twins of the ground-truth claims (W2-14)"
+    )
+    corrupt_steps = corrupt.add_subparsers(dest="step", required=True)
+    planner = corrupt_steps.add_parser(
+        "plan", help="assign failure modes to new claims; write drifts and swaps"
+    )
+    planner.add_argument("--seed", type=int, default=1, help="seed of the assignment")
+    corrupt_steps.add_parser(
+        "apply", help="check corruptions.jsonl; write chapter_corrupted.tex and the …b records"
+    )
     memory = commands.add_parser(
         "memory", help="cold and warm audits after a 15%% chapter edit (W4-04)"
     )
@@ -115,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         return dev_main(args)
     if args.command == "memory":
         return memory_main(args)
+    if args.command == "corrupt":
+        return corrupt_main(args)
 
     if args.command == "validate":
         report = validate(args.data, final=args.final)
@@ -134,6 +148,35 @@ def main(argv: list[str] | None = None) -> int:
     for line in result.errors:
         print(f"  {line}", file=sys.stderr)
     return 1 if result.errors else 0
+
+
+def corrupt_main(args: argparse.Namespace) -> int:
+    from citeguard_bench.corrupt import CorruptionError, apply, plan
+
+    try:
+        if args.step == "plan":
+            planned = plan(args.data, args.seed)
+            print(f"{len(planned.added)} pairs assigned, {planned.kept} kept as they were")
+            print("  " + ", ".join(f"{mode} {n}" for mode, n in sorted(planned.counts.items())))
+            to_write = sum(1 for entry in planned.added if not entry.written)
+            if to_write:
+                print(f"{to_write} new corruptions to write by hand in corruptions.jsonl")
+            if planned.unassigned:
+                print(f"no mode fits: {', '.join(planned.unassigned)}", file=sys.stderr)
+            return 0
+        applied = apply(args.data)
+    except CorruptionError as error:
+        print(error, file=sys.stderr)
+        return 1
+    for line in applied.errors:
+        print(f"  {line}", file=sys.stderr)
+    if applied.errors:
+        print("nothing written: fix corruptions.jsonl first", file=sys.stderr)
+        return 1
+    print(f"{len(applied.twins)} twins written to chapter_corrupted.tex and claims.jsonl")
+    if applied.unwritten:
+        print(f"still to write: {', '.join(applied.unwritten)}")
+    return 0
 
 
 def dev_main(args: argparse.Namespace) -> int:
