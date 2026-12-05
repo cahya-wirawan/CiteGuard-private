@@ -19,7 +19,7 @@ serve `projects_root` as its `PROJECTS_ROOT`. Calls the real models.
 
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +59,7 @@ from citeguard_bench.memory.protocol import (
     sha256_text,
 )
 from citeguard_bench.provenance import git_commit, prompt_hashes, version
+from citeguard_bench.schema import PaperRecord
 
 BENCH_USER: Final = "memory-protocol@citeguard.invalid"
 CHAPTER_FILE: Final = "chapter.tex"
@@ -150,11 +151,12 @@ def project_title(arxiv_id: str) -> str:
     return f"memory protocol dev {arxiv_id}"
 
 
-async def _owner(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+async def _owner(sessions: async_sessionmaker[AsyncSession], email: str) -> uuid.UUID:
     async with sessions() as session, session.begin():
-        user = await session.scalar(select(User).where(User.email == BENCH_USER))
+        user = await session.scalar(select(User).where(User.email == email))
         if user is None:
-            user = User(email=BENCH_USER, display_name="memory protocol", auth_provider="dev_local")
+            name = email.split("@", 1)[0].replace("-", " ")
+            user = User(email=email, display_name=name, auth_provider="dev_local")
             session.add(user)
             await session.flush()
         return user.id
@@ -165,14 +167,16 @@ async def prepare_project(
     ingest: IngestService,
     projects_root: Path,
     title: str,
-    papers: list[DevPaperRecord],
+    papers: Sequence[PaperRecord],
     pdf_dir: Path,
     bibliography: str,
+    owner_email: str = BENCH_USER,
 ) -> BenchProject:
-    """Finds or creates the project, ingests every paper not yet indexed in it
-    (each PDF checked against its sha256 in papers.csv) and writes the
-    bibliography into `projects_root/<id>/`."""
-    owner = await _owner(sessions)
+    """Finds or creates the project, owned by `owner_email`, ingests every paper
+    not yet indexed in it (each PDF checked against its sha256 in papers.csv)
+    and writes the bibliography into `projects_root/<id>/`. The ablation runner
+    (`citeguard_bench.ablation.runner`) prepares its projects with it too."""
+    owner = await _owner(sessions, owner_email)
     async with sessions() as session, session.begin():
         project = await session.scalar(
             select(Project).where(Project.owner_id == owner, Project.title == title)
