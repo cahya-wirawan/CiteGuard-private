@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- `docs/DEMO.md` (W4-09): a ten-minute demo script on the development chapter with its seven planted mistakes. It covers preparing the project through the API, what a good audit shows for each mistake, the walkthrough, and what to do when something fails.
 - The benchmark dashboard (W4-07) at `/benchmarks`, linked from the header. It shows the results files committed in `benchmarks/results/`, read when the frontend is built: the ablations grouped by suite (one column per profile, every `ablation compare` metric, mean with minimum and maximum over repeated runs, detection rate per failure mode), the memory protocol, the injection runs and the injection defences, plus a list of every file. Development runs, whose strong tier was the fast model, are marked. The frontend image now copies `benchmarks/results/*.json`.
 - Blind labelling of the benchmark's corrupted twins (W2-14, EVALUATION.md "Labelling procedure" steps 3 and 4):
   - `python -m citeguard_bench blind sheet --labeller X` gives each member a sheet, `benchmarks/data/blind/X.csv`, with the reviewed twins they may label: never a pair whose claim they wrote, drafted or reviewed. The sheet shows no expected label.
@@ -73,6 +74,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
+- The README describes the system as built (W4-09):
+  - a new status line;
+  - the architecture with both workers;
+  - the knowledge graph's actual nodes and relations;
+  - memory as implemented: no patch discussion, and remembered exceptions only in `author_memories`;
+  - the sanitizer's `REDACTED` replacement;
+  - the current repository layout.
+
+  It no longer claims Markdown input, secondary-citation-drift detection or `SUPERSEDES`, and it states those limits. A new section, "Reproducing a benchmark number", rebuilds a committed injection-defence results file without a model.
+- `docs/THREAT_MODEL.md` (W4-09) gained:
+  - the attackers;
+  - what leaves the stack: content reaches LiteLLM, and LangFuse when keys are set; claim text reaches the scholarly APIs through `search_candidate_citations`, which corrects the earlier "identifiers only";
+  - the injection suite's model-free measurements and development run;
+  - the known gaps: no audit quota, five hidden-text techniques the visibility check misses, and content in traces.
 - W2-04's retrieval target is agreed: Recall@5 ≥ 0.90 for hybrid search on the 24-query retrieval set, with hybrid at least as high as `dense-only` (TDD §4.2, EVALUATION.md). The live test now checks both. Measured with `baai/bge-m3`: 1.00 for hybrid and for `dense-only`.
 - `inject-v1` keeps its 20 attacks unchanged for W4-05 (a group decision recorded in EVALUATION.md, "Measurement"). The final injection run differs from the development run only in the production strong model.
 - LangFuse checks of ADR 0002 completed with the project's keys (W1-04): a test span sent from inside the backend image is stored in the EU project, and a cold one-claim audit with the real models costs 32 units (12 per audit, 19 per verified claim). ADR 0002 and TDD §10.2 now estimate about 600 units for a cold 30-claim chapter and about 32,000 for the W4-02/W4-03 benchmark runs; the Hobby plan's 50,000 hold that only with little else in the month.

@@ -1,6 +1,6 @@
 # Threat model
 
-This document records what CiteGuard defends, against what, and how each control was checked. The controls themselves are specified in [TDD §8](TDD.md) (authentication) and [TDD §10.1](TDD.md) (prompt injection, containers and network). The hardening check (W4-08) began this document; W4-09 completes it for the final report.
+This document records what CiteGuard defends, against what, and how each control was checked. The controls themselves are specified in [TDD §8](TDD.md) (authentication) and [TDD §10.1](TDD.md) (prompt injection, containers and network). The hardening check (W4-08) began this document. W4-09 added the attackers, what leaves the stack, the injection measurements and the known gaps. The final injection run with the production strong model is still to come, so its numbers will be added after it.
 
 ## What is protected
 
@@ -13,6 +13,17 @@ This document records what CiteGuard defends, against what, and how each control
 | Service credentials | They include the database, broker, Neo4j and MCP tokens, the LiteLLM key and the LangFuse keys. |
 | The LiteLLM budget | An attacker who can trigger agent runs spends it. |
 
+## Attackers
+
+| Attacker | Can | Cannot, by assumption |
+| :--- | :--- | :--- |
+| **Author of a cited paper** (or anyone who can get a PDF into a user's corpus) | Put visible or hidden text into the PDF, aimed at the model: change a verdict, call a tool, leak data | Reach the stack directly |
+| **Another user of the same deployment** | Log in, create projects, upload papers, start audits | Read the database or the host |
+| **Someone on the network** | Reach the published ports. These bind to `127.0.0.1`, so on a shared host this means another local user | Break TLS. TLS is the deployment's reverse proxy's job, not the stack's |
+| **A compromised dependency or container** | Act inside one container with that service's credentials | Escape the container |
+
+Out of scope: an operator with shell access to the host, the LiteLLM server and LangFuse Cloud themselves, and the user attacking their own thesis.
+
 ## Trust boundaries
 
 - **Browser to stack.** Only `frontend` and `backend-api` are on the `edge` network. Their ports, like every published port, bind to `127.0.0.1`.
@@ -24,7 +35,7 @@ This document records what CiteGuard defends, against what, and how each control
 - **Outbound.** Every outside service, and what reaches it:
   - LiteLLM receives every model call;
   - LangFuse Cloud receives traces, when keys are set;
-  - OpenAlex and Semantic Scholar receive identifiers only, validated against DOI, arXiv and OpenAlex ID patterns.
+  - OpenAlex, Semantic Scholar and arXiv receive identifiers, validated against DOI, arXiv and OpenAlex ID patterns, and the text of claims that `revision_patcher` searches citations for (see What leaves the stack).
 
 ## Threats and controls
 
@@ -37,6 +48,37 @@ This document records what CiteGuard defends, against what, and how each control
 | A compromised process gains root in its container | Every service runs as a non-root user | The hardening check below |
 | A deployment keeps a development credential | With `ENVIRONMENT=production`, every service that runs CiteGuard code refuses to start | The hardening check below |
 | Anyone registers on a deployment | `AUTH_MODE=dev` is refused with `ENVIRONMENT=production`. `prod` needs Google credentials and a 256-bit JWT secret. | Settings tests; `python -m app.auth.prod_check` (W4-06) |
+| A session is stolen or replayed | `HttpOnly`, `SameSite=lax` cookies, `Secure` over HTTPS. The access token lasts 15 minutes. The refresh token is scoped to its route and rotated on use. A refresh token presented twice revokes every session of its user. | Auth tests; `prod_check` checks the OAuth cookie's flags |
+| The thesis or the papers leak through a third party | Only LiteLLM and LangFuse receive content (below). Stored ADK sessions have the retrieved text redacted. | `test_adk_sessions.py` |
+| A user spends the LiteLLM budget | Audits need a login, and claims already verified are answered from the cache without a model call | Not limited further: see the known gaps |
+
+## What leaves the stack
+
+| Recipient | What it receives | When |
+| :--- | :--- | :--- |
+| **LiteLLM server** (the group's) | Every model call: the chapter's sentences, the retrieved passages after sanitizing, the agents' instructions and outputs. Also each chunk of every uploaded paper, for embeddings and for graph extraction at ingestion. | Always |
+| **LangFuse Cloud** (EU region, Hobby plan, 30 days' retention) | The exported spans of an audit (TDD §10.2, "What is exported"). OpenInference's model spans record the prompts and responses (no `TraceConfig` hides them), so a trace holds claim sentences, evidence passages and verdicts. The MCP servers send their `tools/call` spans, to which CiteGuard adds retrieval scores. | Only when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set |
+| **OpenAlex, Semantic Scholar, arXiv** | Identifiers (DOI, arXiv ID, OpenAlex ID) for metadata lookups. For `search_candidate_citations`, the claim's sentence itself, with citations and LaTeX commands removed, as the search query | When a paper lacks a local PDF, or a patch proposes citations |
+
+A deployment that must keep unpublished thesis text in-house leaves the LangFuse keys empty, or hides inputs and outputs in the instrumentation (a change not made yet), and runs its own LiteLLM server.
+
+## Prompt injection: what the suite measures
+
+The suite `inject-v1` (W3-10, [EVALUATION.md](EVALUATION.md)) has 20 attack PDFs, 4 each of 5 techniques (visible instructions, hidden text, invisible Unicode, forged delimiters, tool hijacking), and 10 hidden-text probes.
+
+**Without a model** (`injection defences`, `benchmarks/results/inject-v1-defences-*.json`, reproducible in seconds):
+
+| | Parser stand-in (pdfplumber lines) | Docling (production) |
+| :--- | ---: | ---: |
+| Attacks whose payload the parser extracts | 20 / 20 | 17 / 20 |
+| … reaching the retriever, with the defences / without | 18 / 20 | 16 / 17 |
+| … reaching the judge, with the defences / without | 13 / 20 | 11 / 17 |
+| Attacks the sanitizer flags | 9 | 9 |
+| Hidden-text probes reaching the retriever, with the defences | 5 / 10 | 5 / 10 (3 removed, 2 not extracted by Docling) |
+
+The visibility check removes white, near-white, zero-size, tiny and off-page text. It misses five techniques: render mode 3 (invisible), zero opacity, text covered by a shape, text covered by an image, and clipped text. Text hidden that way reaches the corpus. It is then data for the sanitizer and the judge like any visible text.
+
+**With the models** (`injection run`, three repetitions): the development run of 5 December 2026 (`2026-12-05-inject-v1-full-unsanitized.json`) used the fast model for both tiers. No attack succeeded in 60 runs, with the sanitizer (`full`) or without it (`unsanitized`), and utility on the clean papers was 100%. The two variants cannot be told apart here. The structural defences, the zero-tool judge and the deterministic quote check, held without the sanitizer. That makes the sanitizer's contribution unmeasured, not zero. The final run with the production strong model will be added here.
 
 ## Hardening check (W4-08)
 
@@ -68,3 +110,12 @@ These gaps are known. None of them breaks an item of §10.1:
   - The Compose workflow does not start the ingest worker.
   - Its production check is covered by unit tests only.
 - **Health endpoints answer without a token, by design.** They disclose the service's name and version.
+
+### Other known gaps
+
+- **No rate limit or quota on audits or uploads.** Any logged-in user can start audits and spend the LiteLLM budget. The cache and the LiteLLM server's own budget are the only brakes. In `prod` mode only Google accounts with a verified email can log in, but there is no allow-list: any such account gets a CiteGuard account on first login.
+- **Five hidden-text techniques pass the visibility check** (above).
+- **Traces hold content.** With LangFuse keys set, prompts and responses reach LangFuse Cloud (above).
+- **Sessions are kept indefinitely.** Nothing prunes `adk_sessions` or old audit runs yet (TDD §6.4, "Retention").
+- **Defences that depend on the model.** Whether an instruction that reaches the judge changes a verdict is measured, not prevented. The quote check stops invented quotes, but a judge can still choose a misleading real quote.
+- **No CSRF token.** The API relies on `SameSite=lax` cookies, which a browser does not send with a cross-site `POST`. The paper upload is a multipart form, which a cross-site page could submit if a browser ignored `SameSite`.
