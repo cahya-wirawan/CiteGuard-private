@@ -106,7 +106,11 @@ These are load-bearing for the security model and the benchmark ablations. Do no
 - **UUID v7 everywhere.** Primary keys use PostgreSQL 18 `uuidv7()` as server default and `uuid_utils.uuid7()` in Python, through `UUIDv7TimestampMixin` (TDD §6.2).
 - **Schema separation.** App tables in `public`, ADK session tables in `adk_sessions`, LightRAG tables in `lightrag`, so Alembic autogenerate does not drift. LightRAG reuses the existing Postgres and Neo4j (no extra vector store), with `workspace=project_id` for tenant isolation.
 - **Auth strategy by `AUTH_MODE`.** `dev` mounts email/password routes, `prod` mounts Google OAuth (PKCE) routes. The other mode's routes are never registered. Startup fails closed if `AUTH_MODE=dev` with `ENVIRONMENT=production`. Every project-scoped route goes through `require_project_owner`.
-- **Network boundary.** MCP servers sit on the internal Docker network only and validate a service token. Services run as non-root.
+- **Network boundary.** MCP servers sit on the internal Docker network only and validate a service token. Services run as non-root (Neo4j through `user: "7474:7474"`).
+- **No development credential in production.**
+  - With `ENVIRONMENT=production`, every process that runs CiteGuard code refuses the compose file's development credentials, alone or inside a URL. Compose passes `ENVIRONMENT` to each of them.
+  - The list is `citeguard_contracts.deployment.DEV_SECRETS`. A new secret fallback in `docker-compose.yml` goes into it, or `tests/test_compose_hardening.py` fails.
+  - The hardening record is `docs/THREAT_MODEL.md`.
 - **One trace per audit.** W3C `traceparent` is propagated through AMQP message properties so FastAPI, worker, ADK and MCP spans share a trace ID exported to LangFuse.
 
 ## Models

@@ -90,6 +90,31 @@ def test_production_needs_an_explicit_neo4j_password(clean_env: pytest.MonkeyPat
         Settings()
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        # What docker-compose.yml passes when POSTGRES_PASSWORD, RABBITMQ_PASS,
+        # NEO4J_PASSWORD or JWT_SECRET_KEY are unset: set, but development values.
+        ("DATABASE_URL", "postgresql+asyncpg://citeguard:citeguard_dev@postgres:5432/citeguard"),
+        ("RABBITMQ_URL", "amqp://citeguard:citeguard_mq_dev@rabbitmq:5672/"),
+        ("NEO4J_PASSWORD", "citeguard_neo4j_dev"),
+        ("JWT_SECRET_KEY", "dev_jwt_secret_replace_in_prod"),
+    ],
+)
+def test_production_refuses_the_compose_files_fallbacks(
+    clean_env: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    clean_env.setenv("ENVIRONMENT", "production")
+    clean_env.setenv("DATABASE_URL", PRODUCTION_DB)
+    clean_env.setenv("RABBITMQ_URL", PRODUCTION_MQ)
+    clean_env.setenv("NEO4J_PASSWORD", "neo4j-secret")
+    google(clean_env)
+    Settings()
+    clean_env.setenv(name, value)
+    with pytest.raises(ValidationError, match=f"{name} set explicitly"):
+        Settings()
+
+
 @pytest.mark.parametrize("value", ["0", "501", "big"])
 def test_the_paper_size_limit_is_bounded(clean_env: pytest.MonkeyPatch, value: str) -> None:
     clean_env.setenv("PAPER_MAX_MB", value)

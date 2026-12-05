@@ -1,6 +1,8 @@
 """Schemas shared by the backend, the workers and the MCP servers (TDD §3.3, §4, §7.2),
 the audit report and the knowledge-graph views the API returns (§7.1),
 the ablation profiles (§12) and the quote normalisation (docs/EVALUATION.md).
+`citeguard_contracts.deployment` lists the development credentials that every
+process refuses in production (§10.1).
 
 Changing a field here changes a contract between tracks: see CONTRIBUTING.md,
 "Changes that need more than one reviewer".

@@ -8,6 +8,7 @@ rejected when the settings are loaded, so the API never starts with it
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+from citeguard_contracts.deployment import production_problems
 from pydantic import BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -99,14 +100,17 @@ class Settings(BaseSettings):
                 problems.append(
                     f"JWT_SECRET_KEY must be at least {MIN_JWT_SECRET_BYTES} bytes (256 bits)"
                 )
-        if self.environment == "production" and self.database_url == DEFAULT_DATABASE_URL:
-            problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
-        if self.environment == "production" and self.rabbitmq_url == DEFAULT_RABBITMQ_URL:
-            problems.append("ENVIRONMENT=production needs RABBITMQ_URL set explicitly")
-        if self.environment == "production" and (
-            self.neo4j_password.get_secret_value() == DEV_NEO4J_PASSWORD
-        ):
-            problems.append("ENVIRONMENT=production needs NEO4J_PASSWORD set explicitly")
+        # The defaults and the compose file's fallbacks are development
+        # credentials, also inside a URL that is set (docs/THREAT_MODEL.md).
+        problems += production_problems(
+            self.environment,
+            {
+                "DATABASE_URL": self.database_url,
+                "RABBITMQ_URL": self.rabbitmq_url,
+                "NEO4J_PASSWORD": self.neo4j_password.get_secret_value(),
+                "JWT_SECRET_KEY": self.jwt_secret_value,
+            },
+        )
         if "*" in self.cors_origins:
             problems.append(
                 "CORS_ORIGINS must list origins explicitly: browsers reject '*' "

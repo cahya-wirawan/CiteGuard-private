@@ -87,6 +87,12 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The API image lacked `python-multipart`, which the paper upload's form fields need, so the API in the image failed at start; in development it only came in through the MCP servers' dependencies. It is now a backend dependency.
 - Technical Design Document: corrected the ADK import path to `google.adk.workflow`, the LightRAG configuration (required `embedding_func`, `llm_model_func`, `initialize_storages()` and the `POSTGRES_*` / `NEO4J_USERNAME` environment variables), the backend Dockerfile (the virtualenv was built at a different path than it ran from) and the retry limit on RabbitMQ queues (quorum queues with `x-delivery-limit`).
 
+### Security
+
+- With `ENVIRONMENT=production`, no service starts while a development credential of `docker-compose.yml` is still in use (W4-08). Before, the MCP servers and the workers never received `ENVIRONMENT`. The API and the workers accepted a `DATABASE_URL` or `RABBITMQ_URL` that Compose had built from its development passwords, because the URL counted as set. The migration accepted the development LightRAG password that Compose passes. The MCP servers accepted their development tokens. The list of development credentials is `citeguard_contracts.deployment.DEV_SECRETS`, and a test fails when the compose file gains a secret fallback that is missing from it.
+- Neo4j runs as its own user (UID 7474) from its first process on, instead of keeping its init process and entrypoint as root. Every process of the stack is now non-root, which the Compose workflow checks along with the published ports and the production refusal.
+- `docs/THREAT_MODEL.md` records the hardening check against TDD §10.1 and what it does not cover.
+
 ## [0.1.0] - 2026-11-27
 
 Design baseline. No runnable code yet.

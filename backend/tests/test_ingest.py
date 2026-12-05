@@ -391,6 +391,24 @@ def test_settings_need_litellm_and_explicit_production_urls(clean_env: pytest.Mo
     clean_env.setenv("ENVIRONMENT", "production")
     with pytest.raises(ValueError, match="needs DATABASE_URL .* needs RABBITMQ_URL"):
         IngestSettings(database_url=DEFAULT_DATABASE_URL, rabbitmq_url=DEFAULT_RABBITMQ_URL)
+    # What the compose file passes when its secrets are unset.
+    compose = {
+        "DATABASE_URL": "postgresql+asyncpg://citeguard:citeguard_dev@postgres:5432/citeguard",
+        "RABBITMQ_URL": "amqp://citeguard:citeguard_mq_dev@rabbitmq:5672/",
+        "POSTGRES_PASSWORD": "citeguard_lightrag_dev",
+        "NEO4J_PASSWORD": "citeguard_neo4j_dev",
+    }
+    for name, value in compose.items():
+        clean_env.setenv(name, value)
+    with pytest.raises(ValueError) as error:
+        IngestSettings()
+    for name in compose:
+        assert f"needs {name} set explicitly" in str(error.value)
+    clean_env.setenv("DATABASE_URL", "postgresql+asyncpg://citeguard:pg@db/citeguard")
+    clean_env.setenv("RABBITMQ_URL", "amqp://citeguard:mq@mq:5672/")
+    clean_env.setenv("POSTGRES_PASSWORD", "lightrag-secret")
+    clean_env.setenv("NEO4J_PASSWORD", "neo4j-secret")
+    assert IngestSettings().environment == "production"
 
 
 # ---------------------------------------------------------------- the service

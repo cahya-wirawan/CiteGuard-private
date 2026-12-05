@@ -2,11 +2,29 @@
 W1-11 (unauthenticated calls rejected, authenticated tools/list succeeds). Building
 it needs neither the database nor LiteLLM: both are reached on the first call."""
 
+import pytest
+from citeguard_mcp import refuse_development_credentials
 from corpus_rag_mcp import __version__
-from corpus_rag_mcp.server import NAME, build_server
+from corpus_rag_mcp.server import NAME, build_server, connection_secrets
 from fastmcp.utilities.tests import asgi_server
 
 TOKEN = "test-service-token"
+SECRETS = ("DATABASE_URL", "POSTGRES_PASSWORD", "NEO4J_PASSWORD")
+
+
+@pytest.mark.parametrize("unset", SECRETS)
+def test_production_refuses_the_development_connections(
+    monkeypatch: pytest.MonkeyPatch, unset: str
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://citeguard:pg-secret@postgres:5432/citeguard")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "lightrag-secret")
+    monkeypatch.setenv("NEO4J_PASSWORD", "neo4j-secret")
+    refuse_development_credentials(connection_secrets())
+    # An unset variable falls back to the development default, which is refused.
+    monkeypatch.delenv(unset)
+    with pytest.raises(SystemExit, match=f"{unset} set explicitly"):
+        refuse_development_credentials(connection_secrets())
 
 
 async def test_unauthenticated_call_is_rejected() -> None:

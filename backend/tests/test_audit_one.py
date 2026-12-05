@@ -552,6 +552,19 @@ def test_settings_fail_closed_in_production(clean_environment: pytest.MonkeyPatc
         assert name in message
     assert "CORPUS_MCP_TOKEN" not in message
 
+    # The compose file's URLs are set, but carry the development passwords.
+    clean_environment.setenv(
+        "DATABASE_URL", "postgresql+asyncpg://citeguard:citeguard_dev@postgres:5432/citeguard"
+    )
+    clean_environment.setenv("RABBITMQ_URL", "amqp://citeguard:citeguard_mq_dev@rabbitmq:5672/")
+    clean_environment.setenv("LATEX_MCP_TOKEN", "latex-secret")
+    clean_environment.setenv("ACADEMIC_MCP_TOKEN", "academic-secret")
+    with pytest.raises(ValueError, match="needs DATABASE_URL .* needs RABBITMQ_URL"):
+        AuditSettings()
+    clean_environment.setenv("DATABASE_URL", "postgresql+asyncpg://citeguard:pg@db/citeguard")
+    clean_environment.setenv("RABBITMQ_URL", "amqp://citeguard:mq@mq:5672/")
+    assert AuditSettings().environment == "production"
+
 
 def test_main_reports_a_configuration_error(
     clean_environment: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

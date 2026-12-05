@@ -4,6 +4,7 @@ description = "Shared template for the CiteGuard MCP servers: FastMCP over Strea
 requires-python = ">=3.12,<3.13"
 dynamic = ["version"]
 dependencies = [
+    "citeguard-contracts",
     "fastmcp>=4.2.6",
     "langfuse==5.3.0",
 ]
@@ -16,6 +17,9 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 path = "../../VERSION"
 pattern = "^(?P<version>\\S+)"
+
+[tool.uv.sources]
+citeguard-contracts = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["citeguard_mcp"]

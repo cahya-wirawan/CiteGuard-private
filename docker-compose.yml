@@ -10,13 +10,20 @@
 # lists projects and shows past audits; a started audit stays queued until an
 # audit worker runs.
 #
-# The ":-" fallbacks are development credentials for local use only. Every
+# The ":-" fallbacks are development credentials for local use only, and every
+# service refuses them when ENVIRONMENT=production. Every
 # published port binds to 127.0.0.1, so it is reachable from this machine only;
 # the MCP servers publish none. The thesis projects are the host directory
 # PROJECTS_DIR (default ./projects), one subdirectory per project ID, mounted
 # read-only into latex-mcp and backend-api.
 
 name: citeguard
+
+# Every service that runs CiteGuard code gets it: with "production" each refuses
+# to start while one of the development fallbacks below is still in use
+# (citeguard_contracts.deployment, docs/THREAT_MODEL.md).
+x-environment: &environment
+  ENVIRONMENT: ${ENVIRONMENT:-development}
 
 x-langfuse: &langfuse
   LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
@@ -74,6 +81,9 @@ services:
 
   neo4j:
     image: neo4j:5.26-community
+    # The image's own neo4j user from the first process on; without it the
+    # entrypoint and tini stay root and only the server drops privileges.
+    user: "7474:7474"
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-citeguard_neo4j_dev}
       # Downloaded on first start, so the first start needs internet access.
@@ -118,8 +128,8 @@ services:
     image: citeguard-backend:dev
     command: ["alembic", "upgrade", "head"]
     environment:
+      <<: *environment
       DATABASE_URL: *database-url
-      ENVIRONMENT: ${ENVIRONMENT:-development}
       LIGHTRAG_DB_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
     depends_on:
       postgres: { condition: service_healthy }
@@ -134,7 +144,7 @@ services:
       dockerfile: mcp-servers/latex-mcp/Dockerfile
     image: citeguard-latex-mcp:dev
     environment:
-      <<: *langfuse
+      <<: [*environment, *langfuse]
       MCP_SERVICE_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
       PROJECTS_ROOT: /data/projects
     volumes:
@@ -147,7 +157,7 @@ services:
       dockerfile: mcp-servers/corpus-rag-mcp/Dockerfile
     image: citeguard-corpus-rag-mcp:dev
     environment:
-      <<: [*langfuse, *lightrag, *models]
+      <<: [*environment, *langfuse, *lightrag, *models]
       MCP_SERVICE_TOKEN: ${CORPUS_MCP_TOKEN:-dev_corpus_token}
       DATABASE_URL: *database-url
     depends_on:
@@ -162,7 +172,7 @@ services:
       dockerfile: mcp-servers/academic-search-mcp/Dockerfile
     image: citeguard-academic-search-mcp:dev
     environment:
-      <<: *langfuse
+      <<: [*environment, *langfuse]
       MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
@@ -175,8 +185,7 @@ services:
       # For the API docs (/api/v1/docs) and curl; the browser goes through the frontend.
       - "127.0.0.1:${API_HOST_PORT:-18000}:8000"
     environment:
-      <<: *langfuse
-      ENVIRONMENT: ${ENVIRONMENT:-development}
+      <<: [*environment, *langfuse]
       AUTH_MODE: ${AUTH_MODE:-dev}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
@@ -217,7 +226,7 @@ services:
     image: citeguard-backend:dev
     command: ["python", "-m", "app.workers.audit_worker"]
     environment:
-      <<: [*langfuse, *models]
+      <<: [*environment, *langfuse, *models]
       DATABASE_URL: *database-url
       RABBITMQ_URL: *rabbitmq-url
       LATEX_MCP_URL: http://latex-mcp:8001/mcp
@@ -247,7 +256,7 @@ services:
     image: citeguard-ingest:dev
     command: ["python", "-m", "app.workers.ingest_worker"]
     environment:
-      <<: [*langfuse, *lightrag, *models]
+      <<: [*environment, *langfuse, *lightrag, *models]
       DATABASE_URL: *database-url
       RABBITMQ_URL: *rabbitmq-url
       HIDDEN_TEXT_FILTER: ${HIDDEN_TEXT_FILTER:-true} # false only for the unsanitized ablation corpus

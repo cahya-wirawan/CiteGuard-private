@@ -171,7 +171,7 @@ Reference PDFs and external abstracts are treated as untrusted input, since a pa
 1. **Sanitization.** Zero-width characters and hidden PDF text layers are removed, instruction-like strings are flagged, and evidence is wrapped in explicit data delimiters.
 2. **Tool isolation.** The judge has no file, retrieval or web tools, so an injected instruction has nothing to hijack.
 3. **Deterministic grounding.** A quote the judge cites must be found verbatim in the retrieved text by plain code, not by another model.
-4. **Container hardening.** Services run as non-root, thesis files are mounted read-only, and MCP servers are reachable only on the internal Docker network.
+4. **Container hardening.** Services run as non-root, thesis files are mounted read-only, and MCP servers are reachable only on the internal Docker network. With `ENVIRONMENT=production` no service starts with a development credential. The hardening check and what it leaves open are in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 **Authentication** is selected by `AUTH_MODE`:
 
@@ -327,7 +327,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | :--- | :--- |
 | `LITELLM_BASE_URL`, `LITELLM_API_KEY` | The LiteLLM server that serves all models (required) |
 | `MODEL_FAST`, `MODEL_STRONG`, `MODEL_EMBEDDING` | Model identifiers per tier (optional; defaults are `openai/gpt-6-luna`, `openai/gpt-6.1-terra` and `baai/bge-m3`, as named on the server) |
-| `AUTH_MODE`, `ENVIRONMENT` | Selecting dev or prod authentication |
+| `AUTH_MODE`, `ENVIRONMENT` | Selecting dev or prod authentication. With `ENVIRONMENT=production`, every service that runs CiteGuard code refuses to start while one of the compose file's development credentials is still in use (`docs/THREAT_MODEL.md`) |
 | `JWT_SECRET_KEY` | Signing session tokens (at least 32 bytes when `AUTH_MODE=prod`) |
 | `CORS_ORIGINS` | Browser origins allowed to call the API, comma-separated (optional; default `http://localhost:5173`) |
 | `FRONTEND_URL` | Where the browser is sent after Google login (optional; default `http://localhost:5173`) |

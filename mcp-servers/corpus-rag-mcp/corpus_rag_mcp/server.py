@@ -28,7 +28,7 @@ from typing import Annotated, Literal
 from citeguard_contracts import ChunkHit, GraphContext, IndexStatus, PageText
 from citeguard_contracts.ablation import PROFILE_HEADER as PROFILE_HEADER_NAME
 from citeguard_contracts.ablation import AblationProfile, Switches, switches
-from citeguard_mcp import create_server, load_token, serve
+from citeguard_mcp import create_server, load_token, refuse_development_credentials, serve
 from citeguard_mcp.tracing import annotate
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -341,5 +341,24 @@ def build_server(
     return server
 
 
+def connection_secrets() -> dict[str, str]:
+    """The connection secrets the server will use, defaults filled in, for the
+    production check: the compose file passes its development fallbacks when the
+    variables are unset."""
+
+    def effective(name: str, default: str) -> str:
+        return os.environ.get(name, "").strip() or default
+
+    return {
+        "DATABASE_URL": effective("DATABASE_URL", DEFAULT_DATABASE_URL),
+        "POSTGRES_PASSWORD": effective(
+            "POSTGRES_PASSWORD", LIGHTRAG_ENV_DEFAULTS["POSTGRES_PASSWORD"]
+        ),
+        "NEO4J_PASSWORD": effective("NEO4J_PASSWORD", LIGHTRAG_ENV_DEFAULTS["NEO4J_PASSWORD"]),
+    }
+
+
 def main() -> None:
-    serve(build_server(load_token()), PORT)
+    token = load_token()
+    refuse_development_credentials(connection_secrets())
+    serve(build_server(token), PORT)

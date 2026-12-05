@@ -15,6 +15,7 @@ production, stops the process before any agent is built.
 
 from typing import Literal
 
+from citeguard_contracts.deployment import production_problems
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -67,14 +68,14 @@ class AuditSettings(BaseSettings):
         for name in DEV_MCP_TOKENS:
             if not getattr(self, name).get_secret_value().strip():
                 problems.append(f"{name.upper()} must not be empty")
-        if self.environment == "production":
-            if self.database_url == DEFAULT_DATABASE_URL:
-                problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
-            if self.rabbitmq_url == DEFAULT_RABBITMQ_URL:
-                problems.append("ENVIRONMENT=production needs RABBITMQ_URL set explicitly")
-            for name, dev in DEV_MCP_TOKENS.items():
-                if getattr(self, name).get_secret_value() == dev:
-                    problems.append(f"ENVIRONMENT=production needs {name.upper()} set explicitly")
+        problems += production_problems(
+            self.environment,
+            {
+                "DATABASE_URL": self.database_url,
+                "RABBITMQ_URL": self.rabbitmq_url,
+                **{name.upper(): getattr(self, name).get_secret_value() for name in DEV_MCP_TOKENS},
+            },
+        )
         if problems:
             raise ValueError("; ".join(problems))
         return self

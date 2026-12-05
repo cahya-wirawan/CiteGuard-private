@@ -49,6 +49,41 @@ jobs:
         run: |
           curl -fsS http://127.0.0.1:5173/api/v1/health
           curl -fsS http://127.0.0.1:5173/projects | grep -q '<title>CiteGuard</title>'
+      - name: Hardening (docs/THREAT_MODEL.md)
+        run: |
+          # No process of the running stack is root (TDD §10.1).
+          for id in $(docker compose ps -q); do
+            name=$(docker inspect -f '{{.Name}}' "$id")
+            # docker top needs the PID column; the UIDs are the second.
+            uids=$(docker top "$id" -eo pid,uid | awk 'NR > 1 { print $2 }' | sort -u | tr '\n' ' ')
+            echo "$name: uid $uids"
+            if [ -z "$uids" ]; then
+              echo "::error::no processes listed for $name"; exit 1
+            fi
+            if echo " $uids" | grep -q ' 0 '; then
+              echo "::error::$name runs a process as root"; exit 1
+            fi
+          done
+          # The MCP servers publish no port; every published port is on loopback.
+          docker compose ps --format '{{.Service}} {{.Ports}}' | tee ports.txt
+          if grep -E '^(latex|corpus-rag|academic-search)-mcp .*->' ports.txt; then
+            echo "::error::an MCP server publishes a port"; exit 1
+          fi
+          if grep -oE '[0-9a-f.:\[\]]+:[0-9]+->' ports.txt | grep -v '^127\.0\.0\.1:'; then
+            echo "::error::a port is published beyond 127.0.0.1"; exit 1
+          fi
+          # With ENVIRONMENT=production and only the compose file's development
+          # fallbacks, every service that runs CiteGuard code refuses to start.
+          for service in latex-mcp corpus-rag-mcp academic-search-mcp backend-api migrate adk-worker; do
+            status=0
+            ENVIRONMENT=production docker compose --profile workers run --rm --no-deps -T \
+              "$service" > refusal.txt 2>&1 || status=$?
+            if [ "$status" -eq 0 ] || ! grep -q 'not the development credential' refusal.txt; then
+              cat refusal.txt
+              echo "::error::$service started in production with a development credential"; exit 1
+            fi
+            echo "$service refused (exit $status)"
+          done
       - name: Audit worker image
         run: |
           docker compose --profile workers run --rm --no-deps adk-worker \
