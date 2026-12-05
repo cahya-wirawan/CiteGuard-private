@@ -109,7 +109,12 @@ For each corrupted claim, decide its label from the paper alone, **without looki
 
 Agreement between the blind labels and the expected labels is reported as Cohen's kappa. A third member settles each disagreement, and the decision is noted.
 
-There is no tool for this step yet. Until there is, record the blind labels in a separate sheet keyed by claim ID (`C017b → CONTRADICTED`), and keep it away from the expected labels while labelling. Claude can add a command that hides the expected labels and computes kappa if the group wants one.
+The tool for this step is `blind`. Full instructions are in README, ["Labelling the twins blind"](README.md#labelling-the-twins-blind-w2-14).
+
+1. **Get your sheet:** `uv run python -m citeguard_bench blind sheet --labeller C`. This writes `data/blind/C.csv` with the reviewed twins you may label: not the pairs whose claim you wrote, drafted or reviewed, and not twins already in someone else's sheet. Each row shows the claim, its paper and its line, but never its label or failure mode. Members run it in turn, so that each twin goes to exactly one sheet.
+2. **Fill in `label` for each row,** from the paper alone. Don't open `claims.jsonl` or `corruptions.jsonl` while labelling: they hold the expected labels.
+3. **Commit the sheet, then run `blind score`.** It records the expected label next to each labelled row, once, and prints the agreement, Cohen's kappa and the disagreements.
+4. **A third member resolves each disagreement** in the sheet's `resolved_by` and `resolution` columns. The third member is neither the labeller nor the twin's reviewer. If the resolution differs from the expected label, the reviewer sets `label` in `corruptions.jsonl` to match and runs `corrupt apply`. The kappa doesn't change, because it was measured against the label recorded before the resolution.
 
 ### 6. Freeze
 
@@ -119,7 +124,7 @@ When everything is in:
 uv run python -m citeguard_bench validate --final
 ```
 
-It must pass with every target met, a verifier on every claim and a reviewer on every twin. Then the data directory is tagged `bench-v1` and its checksum is recorded in EVALUATION.md's version table. After the freeze, any change to a claim, label or paper creates `bench-v2`, and every reported number is run again.
+It must pass with every target met: a verifier on every claim, a reviewer on every twin, and every twin labelled blind and scored, with each disagreement resolved. Then the data directory is tagged `bench-v1` and its checksum is recorded in EVALUATION.md's version table. After the freeze, any change to a claim, label or paper creates `bench-v2`, and every reported number is run again.
 
 ## Who does what
 
@@ -142,7 +147,7 @@ A rough estimate, not a measurement: 10 to 15 minutes per written claim includin
 - fill in `papers.csv` and `references.bib`, and fetch the PDFs;
 - run `corrupt plan` and `corrupt apply`;
 - run `validate` as claims come in, and say which targets are still missing;
-- add tooling, such as a blind-labelling command.
+- run `blind sheet` and `blind score`, and add more tooling where it saves the group time.
 
 **Cannot do:** write claims, gold quotes or labels, or check them with CiteGuard or any model holding the paper.
 

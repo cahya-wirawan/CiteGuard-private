@@ -1,6 +1,7 @@
 """uv run python -m citeguard_bench validate [--final] [--data DIR]
 uv run python -m citeguard_bench fetch [--record-hashes] [--data DIR]
 uv run python -m citeguard_bench corrupt plan [--seed 1] | apply [--data DIR]
+uv run python -m citeguard_bench blind sheet --labeller C | score [--data DIR]
 uv run python -m citeguard_bench injection build | check
 uv run python -m citeguard_bench injection defences [--parser lines|docling] [--write]
 uv run python -m citeguard_bench injection run --profile full --profile unsanitized
@@ -109,6 +110,17 @@ def main(argv: list[str] | None = None) -> int:
     corrupt_steps.add_parser(
         "apply", help="check corruptions.jsonl; write chapter_corrupted.tex and the …b records"
     )
+    blind = commands.add_parser(
+        "blind", help="blind labels of the corrupted twins and Cohen's kappa (W2-14)"
+    )
+    blind_steps = blind.add_subparsers(dest="step", required=True)
+    sheet = blind_steps.add_parser(
+        "sheet", help="add the twins a member may label to data/blind/<letter>.csv"
+    )
+    sheet.add_argument("--labeller", required=True, choices=["A", "B", "C", "D"])
+    blind_steps.add_parser(
+        "score", help="record the expected labels of labelled rows; print agreement and kappa"
+    )
     memory = commands.add_parser(
         "memory", help="cold and warm audits after a 15%% chapter edit (W4-04)"
     )
@@ -150,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
         return memory_main(args)
     if args.command == "corrupt":
         return corrupt_main(args)
+    if args.command == "blind":
+        return blind_main(args)
     if args.command == "ablation":
         return ablation_main(args)
 
@@ -200,6 +214,49 @@ def corrupt_main(args: argparse.Namespace) -> int:
     if applied.unwritten:
         print(f"still to write: {', '.join(applied.unwritten)}")
     return 0
+
+
+def blind_main(args: argparse.Namespace) -> int:
+    from citeguard_bench.blind import LABELS, BlindError, make_sheet, score
+
+    try:
+        if args.step == "sheet":
+            added = make_sheet(args.data, args.labeller)
+            print(f"{len(added.added)} twins added to {added.sheet} ({added.total} in the sheet)")
+            if added.unreviewed:
+                print(f"{added.unreviewed} twins wait for their review before they can be labelled")
+            if added.not_allowed:
+                print(f"{added.not_allowed} twins left for others: {args.labeller} wrote, drafted"
+                      " or reviewed their pair")  # fmt: skip
+            print("Label from the paper alone. Do not open claims.jsonl or corruptions.jsonl.")
+            return 0
+        scored = score(args.data)
+    except BlindError as error:
+        print(error, file=sys.stderr)
+        return 1
+    agreement = scored.agreement
+    print(f"{scored.labelled} of {scored.twins} twins labelled blind, {agreement.scored} scored"
+          f" ({scored.recorded} newly recorded)")  # fmt: skip
+    if agreement.scored:
+        kappa = "undefined" if agreement.kappa is None else f"{agreement.kappa:.3f}"
+        print(f"agreement {agreement.agreed}/{agreement.scored} ({agreement.observed:.1%}),"
+              f" Cohen's kappa {kappa}")  # fmt: skip
+        width = max(len(label) for label in LABELS)
+        header = "  ".join(f"{label[:12]:>12}" for label in LABELS)
+        print(f"  {'blind / expected':<{width}}  {header}")
+        for blind_label in LABELS:
+            counts = agreement.confusion[blind_label]
+            cells = "  ".join(f"{counts[label]:>12}" for label in LABELS)
+            print(f"  {blind_label:<{width}}  {cells}")
+    open_rows = [(who, claim_id, row) for who, claim_id, row in scored.disagreements
+                 if row.resolution is None]  # fmt: skip
+    if open_rows:
+        print(f"{len(open_rows)} disagreements for a third member to resolve:")
+        for who, claim_id, row in open_rows:
+            print(f"  {claim_id} ({who}.csv): blind {row.label}, expected {row.expected}")
+    for line in scored.problems:
+        print(f"  {line}", file=sys.stderr)
+    return 1 if scored.problems else 0
 
 
 def dev_main(args: argparse.Namespace) -> int:

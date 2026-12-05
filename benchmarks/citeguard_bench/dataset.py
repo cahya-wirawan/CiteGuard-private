@@ -52,6 +52,8 @@ class Targets:
     graph_conflicts: int = 10
     # "Corruptions": one twin per ground-truth claim, split over the failure modes.
     corruptions: dict[FailureMode, int] = field(default_factory=lambda: dict(CORRUPTION_TARGETS))
+    # "Labelling procedure", steps 3 and 4: every twin labelled blind, disagreements resolved.
+    blind_labels: bool = True
 
 
 @dataclass
@@ -355,5 +357,14 @@ def validate(directory: Path, final: bool = False, targets: Targets | None = Non
     report.claims = read_claims(directory, report)
     check_references(directory, report, report.papers)
     check_claims(directory, report, report.papers)
-    check_targets(report, targets or Targets(), final)
+    targets = targets or Targets()
+    check_targets(report, targets, final)
+    # Imported here: blind imports corrupt, which imports this module.
+    from citeguard_bench.blind import check_blind
+
+    line, complete, errors = check_blind(directory, report.claims)
+    report.errors += errors
+    report.progress.append(f"[{'x' if complete else ' '}] {line}")
+    if final and targets.blind_labels and not complete:
+        report.errors.append(f"target not met: {line}")
     return report
