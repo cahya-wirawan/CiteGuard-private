@@ -31,7 +31,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TextIO
 
-from citeguard_contracts import AblationProfile, ExtractedClaim, RevisionPatch, switches
+from citeguard_contracts import AblationProfile, ExtractedClaim, RevisionPatch
 from pydantic import ValidationError
 
 from app.agents.claim_extractor import ExtractionError, ExtractionRequest
@@ -87,8 +87,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     options = parser.parse_args(argv)
     if options.line < 1:
         parser.error("--line counts from 1")
-    if not switches(options.profile).multi_agent:
-        parser.error(f"the {options.profile.value!r} profile's single agent is not assembled yet")
     return options
 
 

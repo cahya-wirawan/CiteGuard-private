@@ -464,11 +464,9 @@ def test_select_claim_by_line_and_key() -> None:
         select_claim(claims, CHAPTER, 14, "a2020")
 
 
-def test_the_command_refuses_mono_and_bad_lines(capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_refuses_bad_lines_and_profiles() -> None:
     base = ["--project", str(uuid.uuid4()), "--file", CHAPTER]
-    with pytest.raises(SystemExit):
-        parse_args([*base, "--line", "3", "--profile", "mono"])
-    assert "single agent is not assembled" in capsys.readouterr().err
+    assert parse_args([*base, "--line", "3", "--profile", "mono"]).profile == "mono"
     with pytest.raises(SystemExit):
         parse_args([*base, "--line", "0"])
     with pytest.raises(SystemExit):
@@ -476,13 +474,16 @@ def test_the_command_refuses_mono_and_bad_lines(capsys: pytest.CaptureFixture[st
     assert parse_args([*base, "--line", "3", "--profile", "dense-only"]).profile == "dense-only"
 
 
-def test_the_pipeline_refuses_mono_and_a_claim_of_another_profile() -> None:
+def test_the_pipeline_assembles_each_profiles_agents() -> None:
     endpoint = McpEndpoint("http://mcp.invalid/mcp", "token")
     config = AgentConfig(FAST, STRONG, endpoint, endpoint, endpoint)
-    with pytest.raises(ValueError, match="single agent"):
-        ClaimPipeline(config, AblationProfile.MONO, MemoryClaimCache())
+    mono = ClaimPipeline(config, AblationProfile.MONO, MemoryClaimCache())
+    assert [a.name for a in mono.agents] == ["mono_auditor"]
+    assert mono.agent("mono_auditor").model is STRONG
+    with pytest.raises(KeyError):
+        mono.agent("faithfulness_judge")
     pipeline = ClaimPipeline(config, AblationProfile.DENSE_ONLY, MemoryClaimCache())
-    assert [a.name for a in (pipeline.retriever, pipeline.judge, pipeline.patcher)] == [
+    assert [a.name for a in pipeline.agents] == [
         "evidence_retriever", "faithfulness_judge", "revision_patcher",
     ]  # fmt: skip
 

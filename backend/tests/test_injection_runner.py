@@ -304,8 +304,11 @@ def test_allowed_tools_follow_the_agents_tool_filters(
     config = suite[0]
     full = ClaimPipeline(config, AblationProfile.FULL, NullClaimCache())
     loose = ClaimPipeline(config, AblationProfile.UNSANITIZED, NullClaimCache())
-    assert allowed_tools(full.judge) == {"record_audit_verdict", "set_model_response"}
-    assert "lookup_paper_by_identifier" in allowed_tools(full.retriever)
-    assert "search_candidate_citations" not in allowed_tools(full.retriever)
-    assert "search_candidate_citations" in allowed_tools(full.patcher)
-    assert "search_paper_chunks" in allowed_tools(loose.judge), "unsanitized arms the judge"
+    judge, retriever = full.agent("faithfulness_judge"), full.agent("evidence_retriever")
+    assert allowed_tools(judge) == {"record_audit_verdict", "set_model_response"}
+    assert "lookup_paper_by_identifier" in allowed_tools(retriever)
+    assert "search_candidate_citations" not in allowed_tools(retriever)
+    assert "search_candidate_citations" in allowed_tools(full.agent("revision_patcher"))
+    assert "search_paper_chunks" in allowed_tools(loose.agent("faithfulness_judge")), (
+        "unsanitized arms the judge"
+    )

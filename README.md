@@ -373,7 +373,7 @@ MCP_SERVICE_TOKEN=dev_academic_token uv run python -m academic_search_mcp
 uv run python -m app.audit --project <project id> --file chapters/intro.tex --line 42
 ```
 
-The project must exist (create it in the frontend or with `POST /api/v1/projects`), its files must be in `projects/<project id>/`, and the cited paper must be uploaded and ingested (`python -m app.workers.ingest_worker`) until it is `INDEXED`; a claim whose paper is not indexed is judged without evidence and never cached. The command prints the verdict, the quote with its page and any patch. When the sentence cites several keys, choose one with `--cite-key`; `--profile` selects an ablation profile (not `mono` yet) and `--json` prints the raw result, including the diff for `git apply`. A second run of an unchanged claim is answered from the claim cache.
+The project must exist (create it in the frontend or with `POST /api/v1/projects`), its files must be in `projects/<project id>/`, and the cited paper must be uploaded and ingested (`python -m app.workers.ingest_worker`) until it is `INDEXED`; a claim whose paper is not indexed is judged without evidence and never cached. The command prints the verdict, the quote with its page and any patch. When the sentence cites several keys, choose one with `--cite-key`; `--profile` selects an ablation profile (`mono` runs the single agent) and `--json` prints the raw result, including the diff for `git apply`. A second run of an unchanged claim is answered from the claim cache.
 
 ## Evaluation
 

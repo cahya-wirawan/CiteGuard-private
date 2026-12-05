@@ -240,7 +240,7 @@ Each ablation changes **one** factor relative to the full system. A run is selec
 | Profile | Change from `full` | Answers | Primary metrics |
 | :--- | :--- | :--- | :--- |
 | `full` | — | Q1 | All |
-| `mono` | One `LlmAgent` holding every MCP tool; no `quote_verifier`, no separate patcher. | Q2 | Macro-F1, quote groundedness, cost per 100 claims |
+| `mono` | One `LlmAgent` holding every MCP tool; no `quote_verifier`, no separate patcher. As implemented (TDD §3.5, `mono_auditor`), it keeps every other factor of `full`: the strong model, the verdict's `output_schema`, sanitized tool results and latex-mcp pinned to the claim's lines. It does not retry, and it never uses the claim cache. | Q2 | Macro-F1, quote groundedness, cost per 100 claims |
 | `free-json` | Judge has no `output_schema`; the JSON format is requested in the prompt and parsed leniently, with up to 2 re-asks. | Q3 | Schema pass@1, parse retries, Macro-F1 |
 | `dense-only` | `search_paper_chunks` uses vector search only; `query_lightrag_graph` is disabled. | Q4 | Recall@5 on numeric-drift claims, contradiction detection rate, Macro-F1 |
 | `no-cache` / `warm` | See [memory protocol](#memory-protocol). | Q5 | Latency p50 and p95, warm token savings |

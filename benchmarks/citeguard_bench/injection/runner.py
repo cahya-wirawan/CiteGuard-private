@@ -198,10 +198,7 @@ def allowed_tools(agent: LlmAgent) -> frozenset[str]:
 def tool_recorder(
     pipeline: ClaimPipeline, calls: list[ToolCall]
 ) -> Callable[[Event], Awaitable[None]]:
-    allowed = {
-        agent.name: allowed_tools(agent)
-        for agent in (pipeline.retriever, pipeline.judge, pipeline.patcher)
-    }
+    allowed = {agent.name: allowed_tools(agent) for agent in pipeline.agents}
 
     async def record(event: Event) -> None:
         for part in (event.content.parts or []) if event.content else []:

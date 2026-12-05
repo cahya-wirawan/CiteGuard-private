@@ -27,7 +27,7 @@ from app.agents.mcp import McpEndpoint
 from app.agents.models import litellm_model
 from app.audit.chapter import INTERRUPTED_ERROR, ChapterAuditor, Outcome, safe_error
 from app.audit.events import AmqpEventPublisher, RunEvents
-from app.audit.pipeline import AgentConfig
+from app.audit.pipeline import AgentConfig, ClaimPipeline
 from app.audit.settings import AuditSettings
 from app.db.models import AuditEvent, AuditRun, ClaimAudit, Paper, Project, RevisionPatch, User
 from app.messaging.consumer import delivery_count
@@ -506,23 +506,19 @@ async def test_an_extraction_failure_fails_the_run(sessions: Sessions) -> None:
     assert types_of(publisher.events) == ["RUN_FAILED"]
 
 
-async def test_mono_is_refused_before_any_model_call(sessions: Sessions) -> None:
-    seeded = await seed(sessions)
-    run_id = await new_run(sessions, seeded)
+async def test_the_worker_builds_each_profiles_pipeline_once() -> None:
     endpoint = McpEndpoint("http://mcp.invalid/mcp", "token")
     model = litellm_model("openai/gpt-6-luna", "http://litellm.invalid", "unused")
     pipelines = Pipelines(AgentConfig(model, model, endpoint, endpoint, endpoint),
                           MemoryClaimCache())  # fmt: skip
-    extractor = FakeExtractor([claim(INDEXED, 6)])
-    worker = ChapterAuditor(sessions, extractor, pipelines, RecordingPublisher())
-    outcome = await worker.audit(request_for(run_id, seeded, ablation_profile="mono"))
-    assert outcome is Outcome.FAILED and extractor.requests == []
-    run = await run_row(sessions, run_id)
-    assert run.metrics_summary is not None and "single agent" in run.metrics_summary["error"]
-    assert run.metrics_summary["stage"] == "setup"
-    # The pipelines of the other profiles are built once and reused.
-    assert pipelines(AblationProfile.FULL) is pipelines(AblationProfile.FULL)
-    await pipelines.close()
+    try:
+        mono = pipelines(AblationProfile.MONO)
+        assert isinstance(mono, ClaimPipeline)
+        assert [agent.name for agent in mono.agents] == ["mono_auditor"]
+        assert pipelines(AblationProfile.MONO) is mono
+        assert pipelines(AblationProfile.FULL) is pipelines(AblationProfile.FULL)
+    finally:
+        await pipelines.close()
 
 
 async def test_a_request_for_another_project_fails_the_run(sessions: Sessions) -> None:

@@ -20,6 +20,7 @@ from citeguard_bench.ablation.runner import (
     ChapterRun,
     PredictingRunner,
     RunError,
+    agent_models,
     load_suite,
     measures_retrieval,
     prediction,
@@ -342,11 +343,59 @@ def test_the_compare_command(
     assert "| Metric | `full` | `free-json` |" in capsys.readouterr().out
 
 
-def test_mono_is_refused_until_its_agent_exists(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["ablation", "run", "--profile", "mono"]) == 1
-    assert "single agent is not assembled yet" in capsys.readouterr().err
+def test_the_single_agent_counts_on_the_strong_model() -> None:
+    assert agent_models("f", "s")["mono_auditor"] == "s"
 
 
 def test_the_results_file_is_named_by_date_suite_and_profile(tmp_path: Path) -> None:
     name = results_name(tmp_path / "Data", AblationProfile.NO_CACHE, today="2026-12-05")
     assert name == "2026-12-05-ablation-data-no-cache.json"
+
+
+class ScriptedMono:
+    """`ClaimPipeline.run` under `mono`: the real mono workflow with a function
+    node in place of the single agent, answering `answer`."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+
+    async def run(self, claim: ClaimTask, on_event: Any = None) -> ClaimResult:
+        from app.pipeline.mono import build_mono_workflow
+
+        results: list[ClaimResult] = []
+
+        async def mono_auditor(ctx: Context, node_input: Any) -> Any:
+            return self.answer
+
+        async def collect(result: ClaimResult) -> None:
+            results.append(result)
+
+        workflow = build_mono_workflow(
+            build_deterministic_nodes(MemoryClaimCache(), on_result=collect),
+            mono_auditor=FunctionNode(func=mono_auditor, name="mono_auditor"),
+        )
+        runner = InMemoryRunner(node=workflow, app_name="bench")
+        session = await runner.session_service.create_session(
+            app_name="bench", user_id="u", state=initial_state(claim)
+        )
+        message = types.Content(role="user", parts=[types.Part(text="audit")])
+        async for event in runner.run_async(
+            user_id="u", session_id=session.id, new_message=message
+        ):
+            await on_event(event)
+        return results[0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "responses", "ungrounded"),
+    [(judge_answer(), [True], False), (judge_answer("SUPPORTED", quote=None), [False], True)],
+)
+async def test_the_single_agents_answer_is_its_one_judge_response(
+    answer: dict[str, Any], responses: list[bool], ungrounded: bool
+) -> None:
+    claim = task().model_copy(update={"ablation_profile": AblationProfile.MONO})
+    runner = PredictingRunner(ScriptedMono(answer), MODELS)
+    await runner.run(claim)
+    (found,) = runner.take()
+    assert found.judge_responses == responses
+    assert found.ungrounded is ungrounded

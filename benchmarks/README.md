@@ -211,6 +211,6 @@ Results go to `results/<date>-ablation-<suite>-<profile>.json` and contain:
 
 Two files are comparable when their `suite_sha256` is equal; `compare` refuses files of different suites and notes different models.
 
-Two parts are not in the run yet:
-- **Extraction tokens** are left out of tokens and cost per claim. Extraction is the same under every profile.
-- **`mono`** is refused until its single agent exists.
+**Extraction tokens** are left out of tokens and cost per claim. Extraction is the same under every profile.
+
+Under `mono`, the single agent's answer is its one judge response (checked by `mono_finisher`), and its tokens count on the strong model.
