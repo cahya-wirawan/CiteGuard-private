@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { AuthConfig, Paper, Project, User } from "@/lib/api";
+import type { AuthConfig, Paper, Project, User, Workers } from "@/lib/api";
 
 /** A fake of the backend's /api/v1 routes, installed as `fetch`. It answers with
  * the same status codes and problem documents as the real API (TDD §7.1, §8). */
@@ -41,6 +41,8 @@ export interface FakeApi {
   config: AuthConfig;
   /** Each project's papers, by project ID; uploads add to it as PENDING. */
   papers: Record<string, Paper[]>;
+  /** GET /workers: both running unless a test stops one. */
+  workers: Workers;
   /** Moves a paper on, as the ingest worker would. */
   ingest: (citeKey: string, change: Partial<Paper>) => void;
   /** Overrides one route, as "METHOD /path". */
@@ -56,6 +58,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     refreshWorks: true,
     config: { auth_mode: "dev", login_url: "/api/v1/auth/dev/login" },
     papers: {},
+    workers: { ingest: { running: true }, audit: { running: true } },
     ingest: (citeKey, change) => {
       for (const papers of Object.values(api.papers)) {
         const index = papers.findIndex((paper) => paper.cite_key === citeKey);
@@ -139,6 +142,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
       api.session = "none";
       return new Response(null, { status: 204 });
     },
+    "GET /api/v1/workers": () => authenticated(() => json(200, api.workers)),
     "GET /api/v1/projects": () => authenticated(() => json(200, { items: api.projects })),
     "POST /api/v1/projects": (body) =>
       authenticated(() => {

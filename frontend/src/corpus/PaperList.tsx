@@ -57,9 +57,25 @@ function formatElapsed(seconds: number): string {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** "under a minute", "31 min", "2 h 5 min": for how long a paper has waited. */
+function formatWait(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return "under a minute";
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function PaperRow({ paper, inBibliography }: { paper: Paper; inBibliography?: boolean }) {
+function PaperRow({
+  paper,
+  inBibliography,
+  waiting,
+}: {
+  paper: Paper;
+  inBibliography?: boolean;
+  waiting?: boolean;
+}) {
   const pending = paper.ingest_status === "PENDING";
   const elapsed = useElapsed(paper.created_at, pending);
   return (
@@ -78,7 +94,12 @@ function PaperRow({ paper, inBibliography }: { paper: Paper; inBibliography?: bo
           <IngestBadge status={paper.ingest_status} />
         </span>
       </div>
-      {pending && (
+      {pending && waiting && (
+        <p className="text-xs text-muted-foreground">
+          Waiting for the ingest worker · queued {formatWait(elapsed)} ago
+        </p>
+      )}
+      {pending && !waiting && (
         <div className="grid gap-1.5">
           <div
             role="progressbar"
@@ -90,7 +111,7 @@ function PaperRow({ paper, inBibliography }: { paper: Paper; inBibliography?: bo
           </div>
           <p className="text-xs text-muted-foreground">
             Parsing, chunking and building the graph · {formatElapsed(elapsed)} so far · usually
-            about a minute
+            a few minutes
           </p>
         </div>
       )}
@@ -112,7 +133,16 @@ function PaperRow({ paper, inBibliography }: { paper: Paper; inBibliography?: bo
   );
 }
 
-export function PaperList({ papers, bibKeys }: { papers: Paper[]; bibKeys?: Set<string> }) {
+export function PaperList({
+  papers,
+  bibKeys,
+  waiting,
+}: {
+  papers: Paper[];
+  bibKeys?: Set<string>;
+  /** No ingest worker is running, so pending papers are queued, not in progress. */
+  waiting?: boolean;
+}) {
   return (
     <ul className="divide-y overflow-hidden rounded-xl border bg-card">
       {papers.map((paper) => (
@@ -120,6 +150,7 @@ export function PaperList({ papers, bibKeys }: { papers: Paper[]; bibKeys?: Set<
           key={paper.id}
           paper={paper}
           inBibliography={bibKeys ? bibKeys.has(paper.cite_key) : undefined}
+          waiting={waiting}
         />
       ))}
     </ul>

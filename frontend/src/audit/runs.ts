@@ -11,7 +11,7 @@ export const filesKey = (projectId: string) => ["project-files", projectId] as c
 
 export const RUNS_POLL_MS = 5000;
 
-const active = (run: AuditRunListItem) => run.status === "QUEUED" || run.status === "RUNNING";
+export const active = (run: AuditRunListItem) => run.status === "QUEUED" || run.status === "RUNNING";
 
 export function useAudits(projectId: string, pollMs = RUNS_POLL_MS) {
   return useQuery({

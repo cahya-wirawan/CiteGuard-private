@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Paper, type PaperUpload } from "@/lib/api";
 
 /** How often the list is fetched again while a paper is being ingested. Ingestion
- * takes about a minute per paper (TDD §5.0), and the ingest worker publishes no
+ * takes a few minutes per paper on a CPU (TDD §5.0), and the ingest worker publishes no
  * progress events, so the view polls the list instead of listening (W3-07). */
 export const POLL_INTERVAL_MS = 3000;
 

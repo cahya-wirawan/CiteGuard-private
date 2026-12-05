@@ -72,6 +72,12 @@ export interface Project {
 export type IngestStatus = "PENDING" | "INDEXED" | "FAILED";
 
 /** A reference paper as GET /projects/{id}/papers lists it. */
+/** GET /workers: whether a worker consumes each command queue. */
+export interface Workers {
+  ingest: { running: boolean };
+  audit: { running: boolean };
+}
+
 export interface Paper {
   id: string;
   cite_key: string;
@@ -267,6 +273,9 @@ export const api = {
     request<FileSource>(
       `/projects/${encodeURIComponent(projectId)}/files/source?${new URLSearchParams({ path }).toString()}`,
     ),
+
+  /** Whether the ingest and audit workers are running (503 broker_unavailable without RabbitMQ). */
+  workers: () => request<Workers>("/workers"),
 
   listAudits: async (projectId: string): Promise<AuditRunListItem[]> =>
     (await request<{ items: AuditRunListItem[] }>(`/projects/${encodeURIComponent(projectId)}/audits`))

@@ -21,6 +21,7 @@ import { Workbench } from "@/audit/Workbench";
 import { AppShell, PageTitle } from "@/components/AppShell";
 import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { api, ApiError, describeError } from "@/lib/api";
+import { useWaitingForWorker } from "@/lib/workers";
 
 export const fileSourceKey = (projectId: string, path: string) =>
   ["file-source", projectId, path] as const;
@@ -53,6 +54,10 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
     retry: (failures, error) => !(error instanceof ApiError) && failures < 2,
   });
   const stream = useAuditStream(runId, { enabled: report.isSuccess });
+  const waiting = useWaitingForWorker(
+    "audit",
+    report.data?.status === "QUEUED" || report.data?.status === "RUNNING",
+  );
   const review = usePatchReview(runId);
   const loadLineage = useCallback((claimId: string) => api.claimLineage(runId, claimId), [runId]);
 
@@ -111,6 +116,11 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
             <ArrowLeft className="size-3" aria-hidden />
             Project
           </Link>
+          {waiting && (
+            <span role="status" className="text-xs text-status-partial" data-testid="waiting-for-audit-worker">
+              No audit worker is running: this audit starts as soon as one does.
+            </span>
+          )}
           {source.isError && (
             <span role="alert" className="text-xs text-status-partial">
               The chapter's text is not available: {describeError(source.error)}

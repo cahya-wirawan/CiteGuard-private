@@ -9,14 +9,16 @@ import { CircleAlert, CircleCheck, FileSearch, Loader2, Play } from "lucide-reac
 import { type FormEvent, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
+import { active, useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { WorkerNotice } from "@/components/WorkerNotice";
 import { ApiError, type AuditRunListItem, describeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useWaitingForWorker } from "@/lib/workers";
 import { FormError } from "@/pages/LoginPage";
 
 const isChapter = (path: string) => /\.(tex|md)$/i.test(path);
@@ -200,6 +202,8 @@ const when = (iso: string) =>
 
 export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?: number }) {
   const runs = useAudits(projectId, pollMs);
+  // A run left RUNNING by a worker that stopped is redelivered to the next one.
+  const waiting = useWaitingForWorker("audit", runs.data?.some(active) ?? false);
   return (
     <section aria-labelledby="audits-heading" className="mt-8">
       <h2 id="audits-heading" className="text-sm font-medium tracking-wide text-muted-foreground uppercase">
@@ -214,6 +218,7 @@ export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?
           Start one above.
         </EmptyState>
       )}
+      {waiting && <WorkerNotice worker="audit" className="mt-3" />}
       {runs.data && runs.data.length > 0 && (
         <ul className="mt-3 divide-y rounded-xl border bg-card">
           {runs.data.map((run) => (
