@@ -293,6 +293,14 @@ export const api = {
     });
   },
 
+  /** Deletes one uploaded file (a path under uploads/); 409 file_in_use while a
+   * queued or running audit reads it. */
+  deleteThesisFile: (projectId: string, path: string) =>
+    request<void>(
+      `/projects/${encodeURIComponent(projectId)}/files?${new URLSearchParams({ path }).toString()}`,
+      { method: "DELETE" },
+    ),
+
   /** A chapter's text, for the thesis viewer. */
   fileSource: (projectId: string, path: string) =>
     request<FileSource>(

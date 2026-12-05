@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { createQueryClient } from "@/App";
 import type { AuditRunListItem } from "@/lib/api";
@@ -258,4 +258,60 @@ test("a server that keeps no uploads says so", async () => {
   await user.upload(within(panel).getByLabelText("Chapter (.tex)"), new File(["x"], "c.tex"));
   await user.click(within(panel).getByRole("button", { name: "Add the chapter" }));
   expect(await within(panel).findByText(/does not accept uploaded chapters/)).toBeInTheDocument();
+});
+
+test("an uploaded chapter is deleted after a confirmation, and a file in use is kept", async () => {
+  const older = { path: "uploads/20261205-100000/chapter.tex", size: 10 };
+  const newer = { path: "uploads/20261205-183012/related-work.tex", size: 30 };
+  const bib = { path: "uploads/20261205-183012/references.bib", size: 20 };
+  let items = [newer, bib, older, { path: "chapters/intro.tex", size: 10 }];
+  const deleted: string[] = [];
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items, truncated: false }));
+    fake.on(`DELETE /api/v1/projects/${PROJECT.id}/files`, () => {
+      const url = new URL(String(vi.mocked(fetch).mock.calls.at(-1)![0]), "http://localhost");
+      deleted.push(url.searchParams.get("path") ?? "");
+      return deleted.length === 1
+        ? problem(409, "file_in_use", `An audit that is queued or running reads ${newer.path}.`)
+        : ((items = items.filter((file) => file.path !== newer.path)), new Response(null, { status: 204 }));
+    });
+  });
+
+  const chapter = await screen.findByLabelText("Chapter");
+  await waitFor(() => expect(chapter).toHaveValue(newer.path));
+  expect(screen.getByLabelText("Bibliography")).toHaveValue(bib.path);
+  // One delete button for the chosen chapter and one for the chosen .bib.
+  expect(screen.getAllByRole("button", { name: "Delete this upload" })).toHaveLength(2);
+
+  await user.click(screen.getAllByRole("button", { name: "Delete this upload" })[0]!);
+  const confirm = screen.getByRole("group", { name: `Delete ${newer.path}` });
+  await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+  expect(await within(confirm).findByText(/queued or running reads/)).toBeInTheDocument();
+  expect(chapter).toHaveValue(newer.path);
+
+  await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(chapter).toHaveValue(older.path));
+  expect(screen.queryByRole("group", { name: `Delete ${newer.path}` })).toBeNull();
+  expect(within(chapter).getAllByRole("option").map((o) => o.textContent)).toEqual([
+    older.path,
+    "chapters/intro.tex",
+  ]);
+
+  expect(deleted).toEqual([newer.path, newer.path]);
+  // A file of the project directory has no delete button.
+  await user.selectOptions(chapter, "chapters/intro.tex");
+  expect(screen.getAllByRole("button", { name: "Delete this upload" })).toHaveLength(1);
+});
+
+test("deleting can be cancelled", async () => {
+  const { user, fake } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, { items: [{ path: "uploads/20261205-100000/chapter.tex", size: 10 }], truncated: false }),
+    );
+  });
+  await waitFor(() => expect(screen.getByLabelText("Chapter")).toHaveValue("uploads/20261205-100000/chapter.tex"));
+  await user.click(screen.getByRole("button", { name: "Delete this upload" }));
+  await user.click(screen.getByRole("button", { name: "Keep it" }));
+  expect(screen.getByRole("button", { name: "Delete this upload" })).toBeInTheDocument();
+  expect(fake.calls.some((call) => call.startsWith("DELETE"))).toBe(false);
 });

@@ -2,12 +2,13 @@
    into the project directory on the server. The chapter (.tex) and optionally its
    .bib are sent to POST /projects/{id}/files, as files chosen here or as the text
    pasted into the two boxes; the API keeps each upload as a new version under
-   `uploads/`, and the audit form then selects the new paths. */
+   `uploads/`, and the audit form then selects the new paths. `DeleteUpload`
+   deletes one uploaded file again. */
 
-import { Loader2, Upload } from "lucide-react";
+import { Loader2, Trash2, Upload } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import { useUploadThesisFiles } from "@/audit/runs";
+import { useDeleteThesisFile, useUploadThesisFiles } from "@/audit/runs";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ApiError, describeError, type UploadedFiles } from "@/lib/api";
@@ -171,5 +172,78 @@ export function ChapterUpload({
         Add the chapter
       </Button>
     </form>
+  );
+}
+
+export const isUploaded = (path: string) => path.startsWith("uploads/");
+
+function deleteError(error: unknown): string {
+  if (error instanceof ApiError && (error.code === "file_in_use" || error.code === "file_not_found")) {
+    return error.detail ?? describeError(error);
+  }
+  return describeError(error);
+}
+
+/** Deletes an uploaded chapter or .bib after an inline confirmation. Files in the
+ * project directory are never offered: the API refuses them. */
+export function DeleteUpload({
+  projectId,
+  path,
+  onDeleted,
+}: {
+  projectId: string;
+  path: string;
+  onDeleted: () => void;
+}) {
+  const remove = useDeleteThesisFile(projectId);
+  const [confirming, setConfirming] = useState(false);
+
+  if (!confirming) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => {
+          remove.reset();
+          setConfirming(true);
+        }}
+        className="justify-self-start text-muted-foreground"
+      >
+        <Trash2 aria-hidden />
+        Delete this upload
+      </Button>
+    );
+  }
+  return (
+    <div role="group" aria-label={`Delete ${path}`} className="grid gap-2 rounded-md border bg-muted/30 p-3 text-sm">
+      <p>
+        Delete <span className="font-mono text-xs break-all">{path}</span>? Earlier audits of it keep their
+        results, but their workbench no longer shows its text.
+      </p>
+      {remove.isError && <FormError message={deleteError(remove.error)} />}
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={remove.isPending}
+          onClick={() =>
+            remove.mutate(path, {
+              onSuccess: () => {
+                setConfirming(false);
+                onDeleted();
+              },
+            })
+          }
+        >
+          {remove.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
+          Delete
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(false)}>
+          Keep it
+        </Button>
+      </div>
+    </div>
   );
 }

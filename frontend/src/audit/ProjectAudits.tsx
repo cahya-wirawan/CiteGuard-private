@@ -11,7 +11,7 @@ import { CircleAlert, CircleCheck, FilePlus2, FileSearch, Loader2, Play } from "
 import { type FormEvent, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { ChapterUpload } from "@/audit/ChapterUpload";
+import { ChapterUpload, DeleteUpload, isUploaded } from "@/audit/ChapterUpload";
 import { active, useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -135,6 +135,18 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
                 ))}
               </select>
             )}
+            {!typed && isUploaded(chosenChapter) && (
+              <DeleteUpload
+                key={chosenChapter}
+                projectId={projectId}
+                path={chosenChapter}
+                onDeleted={() => {
+                  setChapter("");
+                  // Open the upload panel again if no chapter is left.
+                  setAdding(null);
+                }}
+              />
+            )}
             {typed && (
               <p className="text-xs text-muted-foreground">
                 {files.isError
@@ -168,6 +180,14 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
                   </option>
                 ))}
               </select>
+            )}
+            {!typed && isUploaded(chosenBib) && (
+              <DeleteUpload
+                key={chosenBib}
+                projectId={projectId}
+                path={chosenBib}
+                onDeleted={() => setBib(null)}
+              />
             )}
           </div>
           <div className="grid gap-2 sm:col-span-2">

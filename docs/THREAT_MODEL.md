@@ -119,6 +119,6 @@ These gaps are known. None of them breaks an item of §10.1:
 - **Five hidden-text techniques pass the visibility check** (above).
 - **Traces hold content.** With LangFuse keys set, prompts and responses reach LangFuse Cloud (above).
 - **Sessions are kept indefinitely.** Nothing prunes `adk_sessions` or old audit runs yet (TDD §6.4, "Retention").
-- **Uploaded chapters are kept indefinitely.** There is no route to delete an upload or a project yet. An operator removes `<THESIS_UPLOADS_ROOT>/<project_id>/` on the `thesis_uploads` volume. A deployment that must not keep drafts on the server leaves `THESIS_UPLOADS_ROOT` unset, which turns uploads off.
+- **Uploaded chapters stay until their owner deletes them.** **Delete this upload** on the project page removes one uploaded file. Nothing removes uploads automatically, and there is no route to delete a project yet. An operator removes `<THESIS_UPLOADS_ROOT>/<project_id>/` on the `thesis_uploads` volume. A deployment that must not keep drafts on the server leaves `THESIS_UPLOADS_ROOT` unset, which turns uploads off.
 - **Defences that depend on the model.** Whether an instruction that reaches the judge changes a verdict is measured, not prevented. The quote check stops invented quotes, but a judge can still choose a misleading real quote.
 - **No CSRF token.** The API relies on `SameSite=lax` cookies, which a browser does not send with a cross-site `POST`. The paper and chapter uploads are multipart forms, which a cross-site page could submit if a browser ignored `SameSite`.

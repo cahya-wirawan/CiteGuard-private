@@ -27,13 +27,15 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, Final
 
 from citeguard_contracts.thesis import UPLOADS_DIR
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, File, Query, Response, UploadFile
 from pydantic import BaseModel
+from sqlalchemy import or_, select
 
-from app.api.deps import SettingsDep
+from app.api.deps import SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, project_relative
 from app.auth.deps import OwnedProject
+from app.db.models import AuditRun
 from app.settings import Settings
 from app.thesis.uploads import ThesisUploads, UploadedFile, UploadRejected, checked, safe_name
 
@@ -235,6 +237,45 @@ def _source_path(value: str) -> str:
         return project_relative(value, SUFFIXES)
     except ValueError as error:
         raise ApiError(422, "invalid_path", str(error)) from None
+
+
+@router.delete(
+    "/projects/{project_id}/files",
+    status_code=204,
+    responses={
+        404: {"description": "No such uploaded file in the project"},
+        409: {"description": "A queued or running audit reads the file"},
+        422: {"description": "The path is not an uploaded file's (uploads/…)"},
+        503: {"description": "THESIS_UPLOADS_ROOT is not configured"},
+    },
+)
+async def delete_thesis_file(
+    project: OwnedProject,
+    settings: SettingsDep,
+    db: SessionDep,
+    path: Annotated[str, Query(max_length=MAX_PATH_LENGTH, description="e.g. uploads/…/x.tex")],
+) -> Response:
+    """Deletes one uploaded file. Files in the project directory are never
+    touched. Audits made on the file keep their results; their workbench then
+    shows the claims without the chapter's text."""
+    if settings.thesis_uploads_root is None:
+        raise ApiError(503, "uploads_unavailable", "This server does not accept thesis uploads.")
+    relative = _source_path(path)
+    if not is_uploaded(relative):
+        raise ApiError(422, "not_uploaded", "Only uploaded files can be deleted.")
+    in_use = await db.scalar(
+        select(AuditRun.id).where(
+            AuditRun.project_id == project.id,
+            AuditRun.status.in_(("QUEUED", "RUNNING")),
+            or_(AuditRun.file_path == relative, AuditRun.bib_path == relative),
+        ).limit(1)
+    )  # fmt: skip
+    if in_use is not None:
+        raise ApiError(409, "file_in_use", f"An audit that is queued or running reads {relative}.")
+    uploads = ThesisUploads(settings.thesis_uploads_root)
+    if not await asyncio.to_thread(uploads.delete, project.id, relative):
+        raise ApiError(404, "file_not_found", f"No such file in the project: {relative}")
+    return Response(status_code=204)
 
 
 @router.get(

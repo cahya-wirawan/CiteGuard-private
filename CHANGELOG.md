@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- Delete an uploaded chapter or `.bib` (W4-01). When the chapter or bibliography chosen under **Audit a chapter** is an upload, **Delete this upload** removes it after an inline confirmation (`DELETE /projects/{id}/files?path=`). Files in the project directory can't be deleted, and a file a queued or running audit reads is kept (`409 file_in_use`). Earlier audits of a deleted chapter keep their results but no longer show its text.
 - Upload or paste a chapter (W4-01). On the project page, **Upload or paste a chapter** sends a `.tex` chapter and optionally its `.bib`, as files or as pasted text, to the new `POST /projects/{id}/files`. An author no longer needs access to the server's project directory to audit a chapter. Each upload is kept as a new version under `uploads/` on the new `thesis_uploads` volume (`THESIS_UPLOADS_ROOT`), which `latex-mcp` mounts read-only. The file list shows uploads first. Rebuild the API image (`docker compose up -d --build`) so the volume is writable by the API.
 - `GRAPH_LLM_CONCURRENCY` (W4-01, default 4) sets how many model calls the ingest worker's graph step makes at a time, in LightRAG's entity extraction and in the result extraction. The graph step is about 90% of a paper's ingestion time and waits on the LiteLLM server. One development paper (14 pages) took 386 s at 4, 234 s at 8 and 163 s at 16.
 - A Troubleshooting section in the README (W4-09). It covers:
