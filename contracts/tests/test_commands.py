@@ -40,11 +40,21 @@ def test_round_trip_through_json() -> None:
         {"doc_sha256": "A" * 64},
         {"requested_at": datetime(2026, 12, 3)},  # naive
         {"unexpected": True},
+        {"doc_sha256": None},  # neither a hash nor a source
+        {"source_url": "https://arxiv.org/pdf/2105.01234"},  # both
+        {"doc_sha256": None, "source_url": "http://arxiv.org/pdf/2105.01234"},
     ],
 )
 def test_invalid_commands_are_refused(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         IngestPaperRequested(**fields(**overrides))
+
+
+def test_a_download_carries_its_source_instead_of_a_hash() -> None:
+    command = IngestPaperRequested(
+        **fields(doc_sha256=None, source_url="https://arxiv.org/pdf/2105.01234")
+    )
+    assert IngestPaperRequested.model_validate_json(command.model_dump_json()) == command
 
 
 RUN = uuid.UUID("0190d6f2-0000-7000-8000-000000000003")

@@ -84,7 +84,10 @@ export interface Paper {
   title: string | null;
   pub_year: number | null;
   doi: string | null;
-  doc_sha256: string;
+  /** Null until the ingest worker has downloaded a paper added from the bibliography. */
+  doc_sha256: string | null;
+  /** Where such a paper is downloaded from; null for an uploaded PDF. */
+  source_url: string | null;
   ingest_status: IngestStatus;
   /** The PDF's pages, once INDEXED. */
   page_count: number | null;

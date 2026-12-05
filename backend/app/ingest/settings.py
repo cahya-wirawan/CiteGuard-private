@@ -33,6 +33,11 @@ class IngestSettings(BaseSettings):
     rabbitmq_url: str = DEFAULT_RABBITMQ_URL
     # The paper_storage volume, mounted read-only.
     paper_storage_dir: Path = Path("/data/papers")
+    # The paper_downloads volume, where the worker downloads the PDFs the author
+    # approved from a chapter's bibliography (W4-01); only this worker writes it.
+    paper_download_dir: Path = Path("/data/downloads")
+    # The largest PDF downloaded, as for uploads (PAPER_MAX_MB).
+    paper_max_mb: int = Field(default=50, ge=1, le=500)
 
     litellm_base_url: OptionalStr = None
     litellm_api_key: OptionalSecret = None

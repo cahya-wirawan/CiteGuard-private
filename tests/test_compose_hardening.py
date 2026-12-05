@@ -105,6 +105,18 @@ def test_thesis_projects_and_stored_papers_are_mounted_read_only() -> None:
             assert volume.endswith(":ro"), f"{name} mounts {volume} writable"
 
 
+def test_only_the_ingest_worker_holds_the_downloaded_papers() -> None:
+    """It writes them (W4-01); the uploads' paper storage stays read-only for it."""
+    mounts = {
+        name: volume
+        for name, service in SERVICES.items()
+        for volume in service.get("volumes", [])
+        if volume.startswith("paper_downloads:")
+    }
+    assert mounts == {"ingest-worker": "paper_downloads:/data/downloads"}
+    assert "paper_storage:/data/papers:ro" in SERVICES["ingest-worker"]["volumes"]
+
+
 @pytest.mark.parametrize("name", RUNS_OUR_CODE)
 def test_every_service_running_our_code_knows_the_environment(name: str) -> None:
     assert SERVICES[name]["environment"]["ENVIRONMENT"] == "${ENVIRONMENT:-development}"

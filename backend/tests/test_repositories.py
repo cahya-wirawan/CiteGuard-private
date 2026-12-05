@@ -144,6 +144,8 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             project_id=g.project.id,
             cite_key="doe2021",
             doc_sha256="b" * 64,
+            # Only a downloaded paper has one (W4-01).
+            source_url="https://arxiv.org/pdf/2105.01234",
             title="A Paper",
             pub_year=2021,
             doi="10.1000/xyz",
