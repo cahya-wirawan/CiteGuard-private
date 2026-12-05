@@ -12,7 +12,7 @@ Check progress at any time:
 uv run python -m citeguard_bench validate
 ```
 
-On 2026-12-05 there were no papers, claims or corruptions yet.
+On 2026-12-05 the corpus was chosen (step 1): 18 papers on dense passage retrieval, in `data/papers.csv`. There were no claims or corruptions yet.
 
 ## What the 180 claims are
 
@@ -57,6 +57,8 @@ Across the corpus:
 Record each paper as described in README, ["Adding a paper"](README.md#adding-a-paper): a row in `data/papers.csv` (arXiv ID with its version, licence), a BibTeX entry in `data/references.bib` with the same key, then `fetch --record-hashes`. The PDFs go to the git-ignored `data/pdfs/`.
 
 Choosing papers is not covered by the no-model rule, so Claude can propose candidates for the group to choose from.
+
+**The chosen corpus (2026-12-05).** 18 papers on dense passage retrieval (2020 to 2022): DPR and its replication study, ColBERT and ColBERTv2, ANCE, RocketQA and RocketQAv2, TAS-B, COIL, STAR/ADORE, Condenser and coCondenser, Contriever, GTR, BEIR, SimLM, E5 and Spider. Most of them report results on MS MARCO (MRR@10) or Natural Questions (Top-20 accuracy), and they keep re-reporting the same baselines (BM25, DPR). That is where contradiction probes are likely: the same method on the same dataset and metric, with a different value in another paper. The replication study re-runs DPR's experiments, which makes it the obvious place to look first. Annotators confirm each conflict from the papers themselves. Reserves, should a paper prove unsuitable: ME-BERT (2005.00181), Promptagator (2209.11755) and HyDE (2212.10496).
 
 ### 2. Write the 90 ground-truth claims (each member about 23)
 

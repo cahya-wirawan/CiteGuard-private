@@ -1,1 +1,19 @@
 cite_key,arxiv_id,title,year,licence,sha256
+karpukhin2020,2004.04906v3,Dense Passage Retrieval for Open-Domain Question Answering,2020,arXiv-nonexclusive-1.0,3e67fc1a9977715acf722d85f0b7d124b03715e975f6310a4d6c12094190912f
+khattab2020,2004.12832v2,ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT,2020,arXiv-nonexclusive-1.0,2e487d9b96e3c2e5e286d843e98a066adc0442faa3a6e8ddbd1771221bf9ae14
+xiong2020,2007.00808v2,Approximate Nearest Neighbor Negative Contrastive Learning for Dense Text Retrieval,2020,arXiv-nonexclusive-1.0,3ffc05cd484c56e33fc8806b17df9607043b336dd5c6c6ede83cd87955d23f1f
+qu2020,2010.08191v2,RocketQA: An Optimized Training Approach to Dense Passage Retrieval for Open-Domain Question Answering,2020,arXiv-nonexclusive-1.0,df8feee3c22dd392cc17130235b3ccb73f2c7fd4c2ce51a5c5ed36445baa7ca5
+ma2021,2104.05740v1,A Replication Study of Dense Passage Retriever,2021,CC-BY-4.0,c0df75753c08da2213fdef8ad77285a89495e12740b9fd15d1b2a40d5aa72229
+hofstatter2021,2104.06967v2,Efficiently Teaching an Effective Dense Retriever with Balanced Topic Aware Sampling,2021,arXiv-nonexclusive-1.0,73e35a0ebfa6cbaf7f4d2a4d6b65b810467b74ec1b54f88d53d45638854068bf
+gao2021a,2104.07186v1,COIL: Revisit Exact Lexical Match in Information Retrieval with Contextualized Inverted List,2021,arXiv-nonexclusive-1.0,8fb9cdd8aa651c26bbc193d1f7aebc444fe6c4cd358d0f6ad61224e5365f75ec
+zhan2021,2104.08051v1,Optimizing Dense Retrieval Model Training with Hard Negatives,2021,arXiv-nonexclusive-1.0,32c2565073c8a4eb80737812733224708e998aeb37f1bd9f7fbbf24fea31949b
+gao2021b,2104.08253v2,Condenser: a Pre-training Architecture for Dense Retrieval,2021,arXiv-nonexclusive-1.0,93415419fc2180f5008fdfd99a05997199e4a7410784b0299f1fa261bbc75f5b
+thakur2021,2104.08663v4,BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models,2021,CC-BY-SA-4.0,1925755aeb627123d1a63c66f02e5aa2432f7e92751a02bea7c8c3b6bbb6ec33
+gao2021c,2108.05540v1,Unsupervised Corpus Aware Language Model Pre-training for Dense Passage Retrieval,2021,arXiv-nonexclusive-1.0,e8e96763e57b4b045f6e3aeb556c23cbf5815a97e30d0c6299b4422a0633a36a
+ren2021,2110.07367v2,RocketQAv2: A Joint Training Method for Dense Passage Retrieval and Passage Re-ranking,2021,arXiv-nonexclusive-1.0,76302f58fbb1d0748bb2d3a56d9f398d468fb4e4e3f58874271be7275506a11d
+santhanam2021,2112.01488v3,ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction,2021,CC-BY-4.0,46e0a2712eabf9e0b9486120356a2110f65516fa7e0d75c35e9ee3eef9ea78c0
+ram2021,2112.07708v2,Learning to Retrieve Passages without Supervision,2021,CC0-1.0,0e947bd7e2f205e60eebb07ca437220188e0259e21501437cfa7febaf4336545
+ni2021,2112.07899v1,Large Dual Encoders Are Generalizable Retrievers,2021,arXiv-nonexclusive-1.0,4e45cb8d02a6ecd93014c9be68aba6f0919897500eb3809106b981265e9b72c5
+izacard2021,2112.09118v4,Unsupervised Dense Information Retrieval with Contrastive Learning,2021,CC-BY-4.0,7407131fd633561d8eab8701e43ca81061960b6642ae180eb86a3f367b2b8408
+wang2022a,2207.02578v2,SimLM: Pre-training with Representation Bottleneck for Dense Passage Retrieval,2022,arXiv-nonexclusive-1.0,d5c5733b140714bd1e62d3cb21f7835b6574b505bac04877907ec3706ed54395
+wang2022b,2212.03533v2,Text Embeddings by Weakly-Supervised Contrastive Pre-training,2022,CC-BY-4.0,2963a8af050d983f287edef210a525a69b7071847978451399ccaa3ac584be70
