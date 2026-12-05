@@ -1,14 +1,17 @@
 /* The project page's audits (W3-03): start an audit of a chapter, and the
    project's runs, newest first, each opening the live workbench.
 
-   The chapter is chosen from the project directory's files when the API can
-   read it (GET /projects/{id}/files); otherwise its path is typed. Every audit
-   started here runs the full system (the API allows no other profile). */
+   The chapter is chosen from the project's files when the API can list them
+   (GET /projects/{id}/files): the project directory's and the uploaded ones.
+   "Upload or paste a chapter" adds one (src/audit/ChapterUpload.tsx) and selects
+   it; without a listing the path is typed. Every audit started here runs the
+   full system (the API allows no other profile). */
 
-import { CircleAlert, CircleCheck, FileSearch, Loader2, Play } from "lucide-react";
+import { CircleAlert, CircleCheck, FilePlus2, FileSearch, Loader2, Play } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
+import { ChapterUpload } from "@/audit/ChapterUpload";
 import { active, useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -53,6 +56,9 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
   const [chapter, setChapter] = useState("");
   const [bib, setBib] = useState<string | null>(null);
   const [section, setSection] = useState("");
+  // Open by default when there is no chapter to choose yet; null until toggled.
+  const [adding, setAdding] = useState<boolean | null>(null);
+  const showUpload = adding ?? (files.isSuccess && chapters.length === 0);
   const chosenChapter = typed ? chapter : chapter || (chapters[0]?.path ?? "");
   const defaultBib = bibs.find((file) => file.path.endsWith("references.bib")) ?? bibs[0];
   const chosenBib = bib ?? (typed ? "" : (defaultBib?.path ?? ""));
@@ -79,7 +85,28 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
           by claim.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="grid gap-4">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={showUpload}
+          onClick={() => setAdding(!showUpload)}
+          className="justify-self-start"
+        >
+          <FilePlus2 aria-hidden />
+          Upload or paste a chapter
+        </Button>
+        {showUpload && (
+          <ChapterUpload
+            projectId={projectId}
+            onUploaded={(uploaded) => {
+              setChapter(uploaded.chapter.path);
+              if (uploaded.bibliography) setBib(uploaded.bibliography.path);
+              setAdding(false);
+            }}
+          />
+        )}
         <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-2">
             <Label htmlFor={`${id}-chapter`}>Chapter</Label>
@@ -112,7 +139,7 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
               <p className="text-xs text-muted-foreground">
                 {files.isError
                   ? "The project's files cannot be listed here; type the chapter's path in the project directory."
-                  : "No .tex or .md file was found in the project directory yet; type the chapter's path."}
+                  : "The project has no chapter yet: upload or paste one above, or type its path in the project directory."}
               </p>
             )}
           </div>

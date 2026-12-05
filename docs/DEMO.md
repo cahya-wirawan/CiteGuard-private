@@ -26,7 +26,7 @@ uv run python -m citeguard_bench dev fetch   # the 18 cited PDFs into benchmarks
 
 ### 3. A project with the thesis and the corpus
 
-Log in, create the project, put the thesis into its directory and upload the papers. The commands below do this through the API. The same steps work by hand in the browser: **New project**, then one PDF at a time on the **Corpus** page.
+Log in, create the project, put the thesis into its directory and upload the papers. The commands below do this through the API. The same steps work by hand in the browser: **New project**, the chapter (`benchmarks/dev/build/chapter_seeded.tex`) and `references.bib` with **Upload or paste a chapter** on the project page, then one PDF at a time on the **Corpus** page.
 
 ```bash
 API=http://localhost:5173/api/v1

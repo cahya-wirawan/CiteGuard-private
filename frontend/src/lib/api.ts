@@ -122,10 +122,23 @@ export interface AuditStart {
   bibPath?: string;
 }
 
-/** A .tex, .md or .bib file in the project directory (GET /projects/{id}/files). */
+/** A .tex, .md or .bib file of the project (GET /projects/{id}/files): in the
+ * project directory, or uploaded, with a path under `uploads/`. */
 export interface ProjectFile {
   path: string;
   size: number;
+}
+
+/** A chapter and optionally its .bib, as files chosen or text pasted. */
+export interface ThesisUpload {
+  chapter: File;
+  bibliography?: File;
+}
+
+/** The stored upload (POST /projects/{id}/files): the paths to audit. */
+export interface UploadedFiles {
+  chapter: ProjectFile;
+  bibliography: ProjectFile | null;
 }
 
 /** A file's text exactly as stored (GET /projects/{id}/files/source). */
@@ -267,6 +280,18 @@ export const api = {
    * cannot read the project directory. */
   listFiles: async (projectId: string): Promise<{ items: ProjectFile[]; truncated: boolean }> =>
     request(`/projects/${encodeURIComponent(projectId)}/files`),
+
+  /** Stores a chapter, and optionally its .bib, as a new upload (multipart form);
+   * 503 uploads_unavailable when the server keeps no uploads. */
+  uploadThesisFiles: (projectId: string, upload: ThesisUpload) => {
+    const form = new FormData();
+    form.set("chapter", upload.chapter, upload.chapter.name);
+    if (upload.bibliography) form.set("bibliography", upload.bibliography, upload.bibliography.name);
+    return request<UploadedFiles>(`/projects/${encodeURIComponent(projectId)}/files`, {
+      method: "POST",
+      body: form,
+    });
+  },
 
   /** A chapter's text, for the thesis viewer. */
   fileSource: (projectId: string, path: string) =>

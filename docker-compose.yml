@@ -147,8 +147,11 @@ services:
       <<: [*environment, *langfuse]
       MCP_SERVICE_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
       PROJECTS_ROOT: /data/projects
+      # Chapters uploaded through the API (paths under uploads/), read-only here.
+      THESIS_UPLOADS_ROOT: /data/uploads
     volumes:
       - ${PROJECTS_DIR:-./projects}:/data/projects:ro
+      - thesis_uploads:/data/uploads:ro
     networks: [internal]
 
   corpus-rag-mcp:
@@ -199,6 +202,8 @@ services:
       PAPER_MAX_MB: ${PAPER_MAX_MB:-50}
       # The chapter's text for the workbench (GET /projects/{id}/files/source).
       PROJECTS_ROOT: /data/projects
+      # Chapters and .bib files uploaded or pasted in the browser (POST /projects/{id}/files).
+      THESIS_UPLOADS_ROOT: /data/uploads
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -207,6 +212,7 @@ services:
     volumes:
       - ${PROJECTS_DIR:-./projects}:/data/projects:ro
       - paper_storage:/data/papers # uploaded reference PDFs, read by ingest-worker
+      - thesis_uploads:/data/uploads # uploaded chapters and .bib files, read by latex-mcp
     healthcheck:
       # The slim image has no curl, so Python asks.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
@@ -294,6 +300,7 @@ volumes:
   neo4j_data:
   rabbitmq_data:
   paper_storage:
+  thesis_uploads:
 
 networks:
   # Service-to-service traffic. Every backend service joins it.

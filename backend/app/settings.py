@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     # the workbench and to list a project's files (W3-03), mounted read-only in
     # Compose. Unset, those two routes answer 503 and audits are not pre-checked.
     projects_root: OptionalPath = None
+    # Thesis files uploaded through the API (POST /projects/{id}/files, W4-01),
+    # as <thesis_uploads_root>/<project_id>/uploads/<version>/<name>; latex-mcp
+    # reads the same directory (the thesis_uploads volume in Compose). Unset,
+    # uploads answer 503 and only the project directory is listed.
+    thesis_uploads_root: OptionalPath = None
     # The knowledge graph (TDD §5.2), read by the lineage and graph views
     # (W3-08). The API only reads it; the ingest worker writes it.
     neo4j_uri: str = DEFAULT_NEO4J_URI

@@ -1,16 +1,23 @@
-"""A project's thesis files, read-only (TDD §7.1, W3-03).
+"""A project's thesis files (TDD §7.1, W3-03, W4-01).
 
-The thesis lives in the project directory `<PROJECTS_ROOT>/<project_id>/`, which
-latex-mcp reads for the audit and Compose mounts read-only into the API as well.
+The thesis comes from two places, which latex-mcp reads for the audit:
+
+- the project directory `<PROJECTS_ROOT>/<project_id>/`, a checkout that Compose
+  mounts read-only into the API as well;
+- the files uploaded through `POST /projects/{id}/files`, stored by
+  `app.thesis.uploads` under `<THESIS_UPLOADS_ROOT>/<project_id>/`, whose paths
+  start with `uploads/` (`citeguard_contracts.thesis`).
+
 The API never parses a chapter (latex-mcp stays the one parser the audit trusts);
-it only lists the files an audit can start from and returns a chapter's text,
-byte for byte, for the workbench's thesis viewer, whose claim lines are lines of
-that text.
+it lists the files an audit can start from, returns a chapter's text, byte for
+byte, for the workbench's thesis viewer, whose claim lines are lines of that
+text, and stores uploads without changing a byte.
 
 A path is accepted under the rules latex-mcp applies to its tool arguments
 (`latex_mcp.paths`): relative, no `..`, a `.tex`, `.md` or `.bib` file, and once
-every symlink is followed still inside the project directory. Without
-`PROJECTS_ROOT` both routes answer `503 projects_unavailable`.
+every symlink is followed still inside the directory it is looked up in. Without
+either root the routes answer `503 projects_unavailable`; without
+`THESIS_UPLOADS_ROOT` an upload answers `503 uploads_unavailable`.
 """
 
 import asyncio
@@ -19,7 +26,8 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Query
+from citeguard_contracts.thesis import UPLOADS_DIR
+from fastapi import APIRouter, File, Query, UploadFile
 from pydantic import BaseModel
 
 from app.api.deps import SettingsDep
@@ -27,6 +35,7 @@ from app.api.errors import ApiError
 from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, project_relative
 from app.auth.deps import OwnedProject
 from app.settings import Settings
+from app.thesis.uploads import ThesisUploads, UploadedFile, UploadRejected, checked, safe_name
 
 router = APIRouter(tags=["files"])
 
@@ -52,22 +61,51 @@ class FileSource(BaseModel):
     sha256: str
 
 
+class UploadedFiles(BaseModel):
+    chapter: ProjectFile
+    bibliography: ProjectFile | None
+
+
+UNAVAILABLE: Final = "The API is not configured to read thesis files."
+
+
+def is_uploaded(relative: str) -> bool:
+    return PurePosixPath(relative).parts[:1] == (UPLOADS_DIR,)
+
+
 def project_dir(settings: Settings, project_id: str) -> Path:
     if settings.projects_root is None:
-        raise ApiError(
-            503, "projects_unavailable", "The API is not configured to read thesis files."
-        )
+        raise ApiError(503, "projects_unavailable", UNAVAILABLE)
     return settings.projects_root / project_id
 
 
-def _listing(directory: Path) -> ProjectFiles:
-    root = directory.resolve() if directory.is_dir() else None
+def file_directory(settings: Settings, project_id: str, relative: str) -> Path | None:
+    """The directory `relative` is looked up in, as latex-mcp does: the uploads
+    directory for a path under `uploads/` when uploads are configured, else the
+    project directory. None when that root is not configured."""
+    if settings.thesis_uploads_root is not None and is_uploaded(relative):
+        return settings.thesis_uploads_root / project_id
+    if settings.projects_root is None:
+        return None
+    return settings.projects_root / project_id
+
+
+def _listing(
+    directory: Path | None, limit: int, *, skip: frozenset[str] = frozenset(), newest: bool = False
+) -> ProjectFiles:
+    """The listable files under `directory`, at most `limit`. `skip` names
+    top-level directories left out; `newest` lists directories in reverse order,
+    so the latest upload comes first."""
+    root = directory.resolve() if directory is not None and directory.is_dir() else None
     items: list[ProjectFile] = []
     if root is None:
         return ProjectFiles(items=[], truncated=False)
     for current, dirs, files in os.walk(root):
         # Hidden directories (.git, .venv) hold no chapters, and walking them is slow.
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        top = Path(current) == root
+        dirs[:] = sorted(
+            (d for d in dirs if not d.startswith(".") and not (top and d in skip)), reverse=newest
+        )
         for name in sorted(files):
             if name.startswith(".") or PurePosixPath(name).suffix.lower() not in SUFFIXES:
                 continue
@@ -78,7 +116,7 @@ def _listing(directory: Path) -> ProjectFiles:
                 continue
             if not resolved.is_relative_to(root) or not resolved.is_file():
                 continue
-            if len(items) == MAX_LISTED:
+            if len(items) == limit:
                 return ProjectFiles(items=items, truncated=True)
             relative = path.relative_to(root).as_posix()
             items.append(ProjectFile(path=relative, size=resolved.stat().st_size))
@@ -87,13 +125,84 @@ def _listing(directory: Path) -> ProjectFiles:
 
 @router.get(
     "/projects/{project_id}/files",
-    responses={503: {"description": "PROJECTS_ROOT is not configured"}},
+    responses={503: {"description": "Neither PROJECTS_ROOT nor THESIS_UPLOADS_ROOT is configured"}},
 )
 async def list_project_files(project: OwnedProject, settings: SettingsDep) -> ProjectFiles:
-    """The project's `.tex`, `.md` and `.bib` files, by path; empty while the
-    project directory does not exist."""
-    directory = project_dir(settings, str(project.id))
-    return await asyncio.to_thread(_listing, directory)
+    """The project's `.tex`, `.md` and `.bib` files, by path: the uploaded ones
+    first, newest upload first, then the project directory's; empty while
+    neither exists."""
+    if settings.projects_root is None and settings.thesis_uploads_root is None:
+        raise ApiError(503, "projects_unavailable", UNAVAILABLE)
+    project_id = str(project.id)
+
+    def listing() -> ProjectFiles:
+        uploads_root = settings.thesis_uploads_root
+        uploaded = _listing(
+            uploads_root / project_id / UPLOADS_DIR if uploads_root else None, MAX_LISTED,
+            newest=True,
+        )  # fmt: skip
+        for item in uploaded.items:
+            item.path = f"{UPLOADS_DIR}/{item.path}"
+        if uploaded.truncated or settings.projects_root is None:
+            return uploaded
+        checkout = _listing(
+            settings.projects_root / project_id,
+            MAX_LISTED - len(uploaded.items),
+            # latex-mcp looks `uploads/…` up in the uploads root, so a checkout's
+            # own uploads/ directory cannot be audited and is not listed.
+            skip=frozenset({UPLOADS_DIR}) if uploads_root else frozenset(),
+        )
+        return ProjectFiles(items=uploaded.items + checkout.items, truncated=checkout.truncated)
+
+    return await asyncio.to_thread(listing)
+
+
+def _upload_error(error: UploadRejected) -> ApiError:
+    return ApiError(error.status, error.code, str(error))
+
+
+async def _read_upload(file: UploadFile, default: str, suffix: str, what: str) -> UploadedFile:
+    try:
+        name = safe_name(file.filename, default, suffix)
+        data = await file.read(MAX_FILE_BYTES + 1)
+        return checked(name, data, what)
+    except UploadRejected as error:
+        raise _upload_error(error) from None
+
+
+@router.post(
+    "/projects/{project_id}/files",
+    status_code=201,
+    responses={
+        409: {"description": "The project has as many uploads as it may keep"},
+        413: {"description": "A file is larger than latex-mcp reads (5 MB)"},
+        503: {"description": "THESIS_UPLOADS_ROOT is not configured"},
+    },
+)
+async def upload_thesis_files(
+    project: OwnedProject,
+    settings: SettingsDep,
+    chapter: Annotated[UploadFile, File(description="The chapter, a UTF-8 .tex file")],
+    bibliography: Annotated[
+        UploadFile | None, File(description="Its bibliography, a UTF-8 .bib file")
+    ] = None,
+) -> UploadedFiles:
+    """Stores a chapter, and optionally its `.bib`, as a new upload. Pasted text
+    is sent the same way, as files. The paths returned are the ones to audit."""
+    if settings.thesis_uploads_root is None:
+        raise ApiError(503, "uploads_unavailable", "This server does not accept thesis uploads.")
+    files = [await _read_upload(chapter, "chapter.tex", ".tex", "chapter")]
+    if bibliography is not None:
+        files.append(await _read_upload(bibliography, "references.bib", ".bib", "bibliography"))
+    uploads = ThesisUploads(settings.thesis_uploads_root)
+    try:
+        paths = await asyncio.to_thread(uploads.store, project.id, files)
+    except UploadRejected as error:
+        raise _upload_error(error) from None
+    stored = [
+        ProjectFile(path=path, size=len(file.data)) for path, file in zip(paths, files, strict=True)
+    ]
+    return UploadedFiles(chapter=stored[0], bibliography=stored[1] if len(stored) > 1 else None)
 
 
 def resolve_file(directory: Path, relative: str) -> Path:
@@ -133,7 +242,7 @@ def _source_path(value: str) -> str:
     responses={
         404: {"description": "No such file in the project"},
         413: {"description": "The file is larger than latex-mcp reads"},
-        503: {"description": "PROJECTS_ROOT is not configured"},
+        503: {"description": "The root the path belongs to is not configured"},
     },
 )
 async def get_file_source(
@@ -143,16 +252,18 @@ async def get_file_source(
 ) -> FileSource:
     """The file's text exactly as stored (line endings untouched), with its SHA-256."""
     relative = _source_path(path)
-    directory = project_dir(settings, str(project.id))
+    directory = file_directory(settings, str(project.id), relative)
+    if directory is None:
+        raise ApiError(503, "projects_unavailable", UNAVAILABLE)
     return await asyncio.to_thread(_read, directory, relative)
 
 
 async def chapter_exists(settings: Settings, project_id: str, relative: str) -> bool | None:
-    """Whether the chapter is in the project directory; None when the API cannot
-    tell (no `PROJECTS_ROOT`)."""
-    if settings.projects_root is None:
+    """Whether the chapter is in the project (its directory or its uploads); None
+    when the API cannot tell (the root the path belongs to is not configured)."""
+    directory = file_directory(settings, project_id, relative)
+    if directory is None:
         return None
-    directory = settings.projects_root / project_id
 
     def check() -> bool:
         try:

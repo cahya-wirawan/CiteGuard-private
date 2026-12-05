@@ -1,14 +1,20 @@
-"""A project's thesis files, read-only (W3-03): the list an audit starts from and
-the chapter text the workbench shows, against a real PostgreSQL."""
+"""A project's thesis files (W3-03, W4-01): the list an audit starts from, the
+chapter text the workbench shows, and uploaded chapters, against a real PostgreSQL."""
 
 import hashlib
 import os
+import re
+import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
+from app.api.files import chapter_exists
 from app.factory import create_app
 from app.settings import Settings
+from app.thesis.uploads import MAX_VERSIONS, ThesisUploads, UploadedFile, UploadRejected
 from fastapi.testclient import TestClient
 from httpx2 import Cookies
 from pydantic import SecretStr
@@ -20,11 +26,14 @@ SECRET = "s" * 40
 SAMPLE = Path(__file__).resolve().parents[2] / "mcp-servers/latex-mcp/tests/fixtures/sample"
 
 
-def build(database: URL, projects_root: Path | None) -> TestClient:
+def build(
+    database: URL, projects_root: Path | None, uploads_root: Path | None = None
+) -> TestClient:
     settings = Settings(
         database_url=database.render_as_string(hide_password=False),
         jwt_secret_key=SecretStr(SECRET),
         projects_root=projects_root,
+        thesis_uploads_root=uploads_root,
     )
     return TestClient(create_app(settings))
 
@@ -194,3 +203,189 @@ def test_the_files_need_a_login(api: TestClient) -> None:
     api.cookies.clear()
     response = api.get(f"/api/v1/projects/{'0' * 8}-0000-7000-8000-{'0' * 12}/files")
     assert response.status_code == 401
+
+
+# --- uploads (POST /projects/{id}/files) -------------------------------------
+
+CHAPTER = (SAMPLE / "chapters/related-work.tex").read_bytes()
+BIB = (SAMPLE / "references.bib").read_bytes()
+
+
+@pytest.fixture
+def uploads_api(migrated_database: URL, tmp_path: Path) -> Iterator[TestClient]:
+    with build(migrated_database, tmp_path / "projects", tmp_path / "uploads") as client:
+        yield client
+
+
+def new_project(api: TestClient) -> str:
+    response = api.post("/api/v1/projects", json={"title": "Thesis"})
+    assert response.status_code == 201, response.text
+    project_id: str = response.json()["id"]
+    return project_id
+
+
+def upload(api: TestClient, project_id: str, **files: tuple[str, bytes]) -> Any:
+    return api.post(
+        f"/api/v1/projects/{project_id}/files",
+        files={field: (name, data, "text/plain") for field, (name, data) in files.items()},
+    )
+
+
+def test_an_uploaded_chapter_and_bib_can_be_listed_and_read(
+    uploads_api: TestClient, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+
+    response = upload(
+        uploads_api, project_id,
+        chapter=("Related Work (v2).tex", CHAPTER), bibliography=("refs.bib", BIB),
+    )  # fmt: skip
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    chapter, bib = body["chapter"]["path"], body["bibliography"]["path"]
+    assert re.fullmatch(r"uploads/\d{8}-\d{6}/Related-Work-v2\.tex", chapter)
+    assert bib == chapter.rsplit("/", 1)[0] + "/refs.bib"
+    assert body["chapter"]["size"] == len(CHAPTER)
+    stored = tmp_path / "uploads" / project_id / chapter
+    assert stored.read_bytes() == CHAPTER
+    listing = uploads_api.get(f"/api/v1/projects/{project_id}/files").json()
+    assert [item["path"] for item in listing["items"]] == [chapter, bib]
+    source = uploads_api.get(
+        f"/api/v1/projects/{project_id}/files/source", params={"path": chapter}
+    ).json()
+    assert source["content"].encode() == CHAPTER
+    assert source["sha256"] == hashlib.sha256(CHAPTER).hexdigest()
+
+
+def test_each_upload_is_a_new_version_listed_first(uploads_api: TestClient, tmp_path: Path) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    # The project directory is listed after the uploads, without its own uploads/.
+    checkout = tmp_path / "projects" / project_id
+    (checkout / "uploads").mkdir(parents=True)
+    (checkout / "uploads" / "shadowed.tex").write_bytes(CHAPTER)
+    (checkout / "main.tex").write_bytes(CHAPTER)
+
+    first = upload(uploads_api, project_id, chapter=("chapter.tex", CHAPTER)).json()
+    second = upload(uploads_api, project_id, chapter=("chapter.tex", b"Edited.\n")).json()
+
+    assert first["bibliography"] is None
+    assert first["chapter"]["path"] != second["chapter"]["path"]
+    listing = uploads_api.get(f"/api/v1/projects/{project_id}/files").json()
+    assert [item["path"] for item in listing["items"]] == [
+        second["chapter"]["path"],
+        first["chapter"]["path"],
+        "main.tex",
+    ]
+    old = uploads_api.get(
+        f"/api/v1/projects/{project_id}/files/source", params={"path": first["chapter"]["path"]}
+    ).json()
+    assert old["content"].encode() == CHAPTER
+
+
+@pytest.mark.parametrize(
+    ("files", "status", "code"),
+    [
+        ({"chapter": ("notes.txt", b"text")}, 422, "invalid_file_type"),
+        ({"chapter": ("chapter.md", b"# text")}, 422, "invalid_file_type"),
+        (
+            {"chapter": ("chapter.tex", b"x"), "bibliography": ("r.tex", b"x")},
+            422,
+            "invalid_file_type",
+        ),
+        ({"chapter": ("chapter.tex", b"  \n")}, 422, "empty_file"),
+        ({"chapter": ("chapter.tex", "Grüße".encode("latin-1"))}, 422, "not_utf8"),
+        ({"chapter": ("chapter.tex", b"x" * (5 * 1024 * 1024 + 1))}, 413, "file_too_large"),
+    ],
+)
+def test_bad_uploads_are_refused_and_nothing_is_stored(
+    uploads_api: TestClient,
+    tmp_path: Path,
+    files: dict[str, tuple[str, bytes]],
+    status: int,
+    code: str,
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    response = upload(uploads_api, project_id, **files)
+    assert (response.status_code, response.json()["code"]) == (status, code), response.text
+    assert not (tmp_path / "uploads" / project_id).exists()
+
+
+def test_a_path_in_the_name_is_dropped(uploads_api: TestClient, tmp_path: Path) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    response = upload(uploads_api, project_id, chapter=("../../etc/x.tex", CHAPTER))
+    path = response.json()["chapter"]["path"]
+    assert path.endswith("/x.tex") and ".." not in path
+    assert (tmp_path / "uploads" / project_id / path).is_file()
+
+
+def test_uploads_belong_to_their_project(uploads_api: TestClient) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    path = upload(uploads_api, project_id, chapter=("c.tex", CHAPTER)).json()["chapter"]["path"]
+    login(uploads_api, "bob@example.org")
+    theirs = upload(uploads_api, project_id, chapter=("c.tex", CHAPTER))
+    source = uploads_api.get(f"/api/v1/projects/{project_id}/files/source", params={"path": path})
+    assert (theirs.status_code, theirs.json()["code"]) == (404, "project_not_found")
+    assert (source.status_code, source.json()["code"]) == (404, "project_not_found")
+    uploads_api.cookies.clear()
+    assert upload(uploads_api, project_id, chapter=("c.tex", CHAPTER)).status_code == 401
+
+
+def test_without_an_uploads_root_uploads_are_unavailable(api: TestClient, root: Path) -> None:
+    login(api, "alice@example.org")
+    project_id, _ = thesis(api, root)
+    response = upload(api, project_id, chapter=("c.tex", CHAPTER))
+    assert (response.status_code, response.json()["code"]) == (503, "uploads_unavailable")
+    # Without uploads, uploads/ in the project directory is an ordinary directory.
+    (root / project_id / "uploads").mkdir()
+    (root / project_id / "uploads" / "x.tex").write_bytes(CHAPTER)
+    paths = [
+        item["path"] for item in api.get(f"/api/v1/projects/{project_id}/files").json()["items"]
+    ]
+    assert "uploads/x.tex" in paths
+
+
+def test_with_only_uploads_the_files_are_listed(migrated_database: URL, tmp_path: Path) -> None:
+    with build(migrated_database, None, tmp_path / "uploads") as api:
+        login(api, "alice@example.org")
+        project_id = new_project(api)
+        assert api.get(f"/api/v1/projects/{project_id}/files").json()["items"] == []
+        path = upload(api, project_id, chapter=("c.tex", CHAPTER)).json()["chapter"]["path"]
+        listing = api.get(f"/api/v1/projects/{project_id}/files").json()
+        checkout = api.get(
+            f"/api/v1/projects/{project_id}/files/source", params={"path": "chapters/x.tex"}
+        )
+    assert [item["path"] for item in listing["items"]] == [path]
+    assert (checkout.status_code, checkout.json()["code"]) == (503, "projects_unavailable")
+
+
+async def test_an_uploaded_chapter_counts_as_present_for_an_audit(tmp_path: Path) -> None:
+    settings = Settings(
+        jwt_secret_key=SecretStr(SECRET), projects_root=None, thesis_uploads_root=tmp_path
+    )
+    project_id = "0190a5f1-0000-7000-8000-000000000001"
+    paths = ThesisUploads(tmp_path).store(uuid.UUID(project_id), [UploadedFile("c.tex", CHAPTER)])
+    assert await chapter_exists(settings, project_id, paths[0]) is True
+    assert await chapter_exists(settings, project_id, "uploads/19990101-000000/c.tex") is False
+    # The project directory is not configured, so a checkout path cannot be checked.
+    assert await chapter_exists(settings, project_id, "chapters/c.tex") is None
+
+
+def test_the_number_of_versions_is_bounded(tmp_path: Path) -> None:
+    uploads = ThesisUploads(tmp_path)
+    project = uuid.UUID("0190a5f1-0000-7000-8000-000000000001")
+    for n in range(MAX_VERSIONS):
+        (tmp_path / str(project) / "uploads" / f"v{n}").mkdir(parents=True)
+    with pytest.raises(UploadRejected, match="already has"):
+        uploads.store(project, [UploadedFile("c.tex", CHAPTER)])
+    same_second = ThesisUploads(tmp_path / "other")
+    now = datetime(2026, 12, 5, 18, 30, 12, tzinfo=UTC)
+    first = same_second.store(project, [UploadedFile("c.tex", CHAPTER)], now)
+    second = same_second.store(project, [UploadedFile("c.tex", CHAPTER)], now)
+    assert first == ["uploads/20261205-183012/c.tex"]
+    assert second == ["uploads/20261205-183012-2/c.tex"]
