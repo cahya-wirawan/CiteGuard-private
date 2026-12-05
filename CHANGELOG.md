@@ -66,6 +66,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
+- W2-04's retrieval target is agreed: Recall@5 ≥ 0.90 for hybrid search on the 24-query retrieval set, with hybrid at least as high as `dense-only` (TDD §4.2, EVALUATION.md). The live test now checks both. Measured with `baai/bge-m3`: 1.00 for hybrid and for `dense-only`.
 - `inject-v1` keeps its 20 attacks unchanged for W4-05 (a group decision recorded in EVALUATION.md, "Measurement"). The final injection run differs from the development run only in the production strong model.
 - LangFuse checks of ADR 0002 completed with the project's keys (W1-04): a test span sent from inside the backend image is stored in the EU project, and a cold one-claim audit with the real models costs 32 units (12 per audit, 19 per verified claim). ADR 0002 and TDD §10.2 now estimate about 600 units for a cold 30-claim chapter and about 32,000 for the W4-02/W4-03 benchmark runs; the Hobby plan's 50,000 hold that only with little else in the month.
 

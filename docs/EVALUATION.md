@@ -219,7 +219,7 @@ Measured at the tool, not through the agent, so the result does not depend on ho
 | Contradiction detection rate | Share of the contradiction probes with `graph_conflict_detected = true`. |
 | Contradiction false-positive rate | Share of the remaining ground-truth claims with `graph_conflict_detected = true`. |
 
-The `dense-only` profile reaches `corpus-rag-mcp` as the request header `X-CiteGuard-Ablation-Profile: dense-only` (TDD §4.2). Before the benchmark exists, `search_paper_chunks` is checked on a fictional development set of 24 exact-number queries (`mcp-servers/corpus-rag-mcp/tests/fixtures/retrieval_set.json`). The **proposed** target for W2-04, to be confirmed by the group, is Recall@5 ≥ 0.90 with hybrid search on that set; it is a development check, not a benchmark result, and the benchmark's Recall@5 is reported as measured.
+The `dense-only` profile reaches `corpus-rag-mcp` as the request header `X-CiteGuard-Ablation-Profile: dense-only` (TDD §4.2). Before the benchmark exists, `search_paper_chunks` is checked on a fictional development set of 24 exact-number queries (`mcp-servers/corpus-rag-mcp/tests/fixtures/retrieval_set.json`). The target for W2-04, agreed by the group on 2026-12-05, is Recall@5 ≥ 0.90 with hybrid search on that set (at most 2 of the 24 queries missed), and hybrid at least as high as `dense-only`. With `baai/bge-m3`, hybrid and `dense-only` both reached 1.00 on 2026-12-05. It is a development check, not a benchmark result: the benchmark's Recall@5 is reported as measured, with no target, for both profiles.
 
 ### Efficiency
 
