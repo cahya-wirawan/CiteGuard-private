@@ -2,6 +2,8 @@
 
 This directory holds the CiteGuard benchmark: the corpus manifest, the chapter files and the labelled claims. The rules are in [`docs/EVALUATION.md`](../docs/EVALUATION.md); this page says how to add to the data. Task IDs refer to the [implementation plan](../docs/IMPLEMENTATION_PLAN.md).
 
+New to the benchmark? Start with [Building the benchmark](BUILDING_THE_BENCHMARK.md), the group's step-by-step walkthrough of W2-14: what the 180 claims are, who writes what, and in what order.
+
 ```bash
 uv run python -m citeguard_bench validate              # check the data; prints progress
 uv run python -m citeguard_bench validate --final      # also require every target (W2-14, before freezing)
