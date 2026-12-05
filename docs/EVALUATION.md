@@ -166,6 +166,15 @@ These apply to every metric below.
 - An `UNGROUNDED` result (TDD §3.1) is scored as its reported status, `NOT_FOUND`. The ungrounded rate is reported separately.
 - Extra verdicts on lines that are not benchmark claims are counted and reported, but do not enter the metrics.
 
+The scorer is `benchmarks/citeguard_bench/ablation/scoring.py` (W3-09). Where the definitions below leave a detail open, it decides as follows:
+
+- **Undefined precision or F1.** When no prediction has a class, its precision and F1 are 0.
+- **`ERROR` in the binary error-detection view.** It counts against the system both ways: on a corrupted claim it is a miss, and on a clean claim a false alarm.
+- **Evidence page accuracy** leaves out claims whose correct label is `NOT_FOUND`, which have no evidence to point at.
+- **Numeric delta accuracy** counts the numeric-drift claims that the *system* labelled `CONTRADICTED`.
+- **Recall@5** is measured on the claims whose cited paper holds their evidence, which excludes citation-key swaps and fabricated metrics. A retrieved chunk *overlaps* the gold quote when, after quote normalisation, it contains the whole quote or a run of 8 of its words (the whole quote when it is shorter).
+- **Citation recovery** matches a candidate to `gold_cite_key` by arXiv ID, ignoring the version, or by title, ignoring case and punctuation.
+
 ### Accuracy
 
 | Metric | Definition |
