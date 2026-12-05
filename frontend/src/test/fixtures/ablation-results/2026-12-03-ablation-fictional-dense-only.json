@@ -1,0 +1,163 @@
+{
+  "metadata": {
+    "protocol": "ablation",
+    "profile": "dense-only",
+    "suite": "fictional-suite",
+    "suite_sha256": {
+      "claims.jsonl": "044ec11769eb753c30c459cc83a3fe8311ffacb34e525b4cfe093648f59363f0",
+      "chapter_clean.tex": "1dbef24c211f552f49c9280086a7df77acb11f62e0dd93952e9b160ce98712bf",
+      "chapter_corrupted.tex": "475ad5daa19ec4a51c326ecefdaa0fcd96b793c4f89b8b7036c3df7d95954604",
+      "papers": "ad5e862beb764748acf53e23c2fa44895dccbc04f6d9e693ec8b5fec706ceb11"
+    },
+    "claims": 4,
+    "git_commit": "0000000000000000000000000000000000000000",
+    "version": "0.0.0",
+    "concurrency": 4,
+    "hidden_text_filter": true,
+    "models": {
+      "fast": "fixture/fast",
+      "strong": "fixture/strong",
+      "embedding": "fixture/embed"
+    },
+    "prompt_sha256": {},
+    "traced": false,
+    "trace_tags": [],
+    "started_at": "2026-12-03T10:00:00+00:00"
+  },
+  "chapters": [],
+  "scores": {
+    "claims": 3,
+    "accuracy": {
+      "macro_f1": 0.2,
+      "exact_match": 0.6666666666666666,
+      "per_class": {
+        "SUPPORTED": {
+          "precision": 0.6666666666666666,
+          "recall": 1.0,
+          "f1": 0.8,
+          "support": 2
+        },
+        "PARTIALLY_SUPPORTED": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 0
+        },
+        "CONTRADICTED": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 1
+        },
+        "NOT_FOUND": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 0
+        }
+      },
+      "confusion": {
+        "SUPPORTED": {
+          "SUPPORTED": 2,
+          "PARTIALLY_SUPPORTED": 0,
+          "CONTRADICTED": 0,
+          "NOT_FOUND": 0,
+          "ERROR": 0
+        },
+        "PARTIALLY_SUPPORTED": {
+          "SUPPORTED": 0,
+          "PARTIALLY_SUPPORTED": 0,
+          "CONTRADICTED": 0,
+          "NOT_FOUND": 0,
+          "ERROR": 0
+        },
+        "CONTRADICTED": {
+          "SUPPORTED": 1,
+          "PARTIALLY_SUPPORTED": 0,
+          "CONTRADICTED": 0,
+          "NOT_FOUND": 0,
+          "ERROR": 0
+        },
+        "NOT_FOUND": {
+          "SUPPORTED": 0,
+          "PARTIALLY_SUPPORTED": 0,
+          "CONTRADICTED": 0,
+          "NOT_FOUND": 0,
+          "ERROR": 0
+        }
+      },
+      "error_detection": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "detection_rate": {
+        "numeric_drift": 0.0,
+        "polarity_inversion": null,
+        "scope_inflation": null,
+        "citation_key_swap": null,
+        "fabricated_metric": null
+      },
+      "pair_accuracy": 0.0,
+      "extraction_recall": 1.0,
+      "errors": 0,
+      "extra_verdicts": 0
+    },
+    "grounding": {
+      "quote_groundedness": 0.6666666666666666,
+      "quotes": 3,
+      "evidence_page_accuracy": 1.0,
+      "numeric_delta_accuracy": null,
+      "ungrounded_rate": 0.0,
+      "citation_recovery_at_5": null
+    },
+    "structured_output": {
+      "schema_pass_at_1": null,
+      "parse_retries_per_100": 0.0
+    },
+    "retrieval": {
+      "recall_at_5": null,
+      "recall_at_5_numeric_drift": null,
+      "contradiction_detection_rate": 0.0,
+      "contradiction_false_positive_rate": 0.0
+    },
+    "efficiency": {
+      "latency_p50": null,
+      "latency_p95": null,
+      "tokens_per_claim": 0.0,
+      "cost_per_100_claims": 0.0,
+      "cache_hit_rate": 0.0,
+      "unpriced_models": []
+    }
+  },
+  "predictions": [
+    {
+      "file": "chapter_clean.tex",
+      "line_start": 3,
+      "line_end": 3,
+      "cite_key": "almeida2024",
+      "status": "SUPPORTED",
+      "exact_source_quote": "the adapter model obtains 81.4 EM on ReadSet",
+      "evidence_page": 6
+    },
+    {
+      "file": "chapter_clean.tex",
+      "line_start": 5,
+      "line_end": 5,
+      "cite_key": "okafor2023",
+      "status": "SUPPORTED",
+      "exact_source_quote": "the adapter model obtains 81.4 EM on ReadSet",
+      "evidence_page": 4
+    },
+    {
+      "file": "chapter_corrupted.tex",
+      "line_start": 3,
+      "line_end": 3,
+      "cite_key": "almeida2024",
+      "status": "SUPPORTED",
+      "exact_source_quote": "the adapter model obtains 81.4 EM on ReadSet",
+      "evidence_page": 6
+    }
+  ],
+  "retrieval_checks": []
+}

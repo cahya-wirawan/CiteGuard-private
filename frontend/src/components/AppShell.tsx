@@ -63,6 +63,12 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
             CiteGuard
           </Link>
           <div className="flex items-center gap-3 text-sm">
+            <Link
+              to="/benchmarks"
+              className="rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              Benchmarks
+            </Link>
             {user && (
               <span className="hidden text-muted-foreground sm:inline">
                 {user.display_name ?? user.email}

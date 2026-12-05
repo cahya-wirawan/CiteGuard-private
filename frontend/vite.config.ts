@@ -6,6 +6,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+import { benchmarkResults } from "./vite/benchmarkResults";
+
 // The single source of the version is the VERSION file at the repository root.
 function appVersion(): string {
   const file = fileURLToPath(new URL("../VERSION", import.meta.url));
@@ -13,7 +15,12 @@ function appVersion(): string {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // The benchmark dashboard reads the committed results files at build time (W4-07).
+  plugins: [
+    react(),
+    tailwindcss(),
+    benchmarkResults(fileURLToPath(new URL("../benchmarks/results", import.meta.url))),
+  ],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

@@ -37,6 +37,9 @@ const ProjectGraphPage = lazy(() =>
   import("@/pages/ProjectGraphPage").then((module) => ({ default: module.ProjectGraphPage })),
 );
 
+// The benchmark dashboard (W4-07), with the results summaries read at build time.
+const BenchmarksPage = lazy(() => import("@/pages/BenchmarksPage"));
+
 const pageFallback = <LoadingState className="p-6" />;
 
 // The workbench over recorded data, in the development server only (and in tests).
@@ -94,6 +97,16 @@ export function AppRoutes() {
           <RequireAuth>
             <Suspense fallback={pageFallback}>
               <ProjectGraphPage />
+            </Suspense>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/benchmarks"
+        element={
+          <RequireAuth>
+            <Suspense fallback={pageFallback}>
+              <BenchmarksPage />
             </Suspense>
           </RequireAuth>
         }
