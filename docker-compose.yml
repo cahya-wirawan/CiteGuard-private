@@ -262,6 +262,7 @@ services:
       HIDDEN_TEXT_FILTER: ${HIDDEN_TEXT_FILTER:-true} # false only for the unsanitized ablation corpus
       HIDDEN_TEXT_MIN_FONT_PT: ${HIDDEN_TEXT_MIN_FONT_PT:-2.0}
       HIDDEN_TEXT_COLOR_TOLERANCE: ${HIDDEN_TEXT_COLOR_TOLERANCE:-0.1}
+      GRAPH_LLM_CONCURRENCY: ${GRAPH_LLM_CONCURRENCY:-4}
     volumes:
       - paper_storage:/data/papers:ro
     depends_on:

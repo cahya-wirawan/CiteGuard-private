@@ -53,6 +53,11 @@ class IngestSettings(BaseSettings):
     neo4j_uri: str = DEFAULT_NEO4J_URI
     neo4j_username: str = "neo4j"
     neo4j_password: SecretStr = SecretStr(DEV_NEO4J_PASSWORD)
+    # How many model calls the graph step makes at a time, both in LightRAG's
+    # entity extraction and in the result extraction (W4-01). The graph step is
+    # almost all of a paper's ingestion time and waits on the LiteLLM server, so
+    # this is bounded by that server's rate limits, not by this machine.
+    graph_llm_concurrency: int = Field(default=4, ge=1, le=64)
     # LightRAG keeps a small state file here; it need not persist.
     lightrag_working_dir: Path = Path("/tmp/citeguard-lightrag")
 

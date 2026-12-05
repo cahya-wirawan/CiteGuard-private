@@ -137,8 +137,10 @@ async def ingest_service(
             embedder=embedder,
             embedding_model=settings.model_embedding,
             working_dir=settings.lightrag_working_dir,
+            llm_max_async=settings.graph_llm_concurrency,
         )
         logger.info("result extraction prompt sha256 %s", PROMPT_SHA256[:12])
+        logger.info("graph step: %d concurrent model calls", settings.graph_llm_concurrency)
         if parser is None:
             logger.info("loading Docling")
             parser = await asyncio.to_thread(docling_parser)
@@ -150,7 +152,12 @@ async def ingest_service(
             parser,
             embedder,
             settings.visibility_rules if settings.hidden_text_filter else None,
-            graph=KnowledgeGraphIndexer(sessions, lightrag, MetricExtractor(chat), store),
+            graph=KnowledgeGraphIndexer(
+                sessions,
+                lightrag,
+                MetricExtractor(chat, concurrency=settings.graph_llm_concurrency),
+                store,
+            ),
         )
     finally:
         if lightrag is not None:

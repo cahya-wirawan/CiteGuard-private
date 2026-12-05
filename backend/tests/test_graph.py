@@ -8,6 +8,7 @@ PostgreSQL (a throwaway database) and Neo4j (throwaway workspaces). The papers a
 fictional. `test_live_graph_models` checks the real models and is run by hand.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -33,7 +34,9 @@ from app.graph.citations import (
 )
 from app.graph.indexer import GraphResult, KnowledgeGraphIndexer
 from app.graph.lightrag_index import (
+    DEFAULT_LLM_MAX_ASYNC,
     LightRagIndex,
+    build_lightrag,
     byte_tokenizer,
     model_function,
     paper_doc_id,
@@ -312,6 +315,54 @@ async def test_an_answer_outside_the_schema_yields_no_results() -> None:
             return '{"results": [{"method": "x"}]}'
 
     assert await MetricExtractor(Broken()).extract([(0, FIRST[1][1])]) == []
+
+
+async def test_result_extraction_keeps_to_its_concurrency() -> None:
+    class Counting(FakeChat):
+        def __init__(self) -> None:
+            super().__init__()
+            self.running = self.most = 0
+
+        async def complete(self, *args: Any, **kwargs: Any) -> str:
+            self.running += 1
+            self.most = max(self.most, self.running)
+            await asyncio.sleep(0.01)
+            self.running -= 1
+            return '{"results": []}'
+
+    chat = Counting()
+    chunks = [(i, f"FixtureNet reaches 9{i}.5 on ToySet.") for i in range(8)]
+    await MetricExtractor(chat, concurrency=3).extract(chunks)
+    assert chat.most == 3
+
+
+def test_the_graph_step_concurrency_is_a_setting(
+    clean_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    clean_env.setenv("LITELLM_BASE_URL", "http://llm")
+    clean_env.setenv("LITELLM_API_KEY", "key")
+    clean_env.delenv("GRAPH_LLM_CONCURRENCY", raising=False)
+    assert IngestSettings().graph_llm_concurrency == DEFAULT_LLM_MAX_ASYNC == 4
+    clean_env.setenv("GRAPH_LLM_CONCURRENCY", "16")
+    assert IngestSettings().graph_llm_concurrency == 16
+    clean_env.setenv("GRAPH_LLM_CONCURRENCY", "0")
+    with pytest.raises(ValueError, match="graph_llm_concurrency"):
+        IngestSettings()
+
+    # LightRAG checks that its connection variables exist; nothing is connected.
+    for name in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE", "NEO4J_URI"):
+        clean_env.setenv(name, "unused")
+    for name in ("NEO4J_USERNAME", "NEO4J_PASSWORD"):
+        clean_env.setenv(name, "unused")
+    common: dict[str, Any] = {
+        "chat": FakeChat(),
+        "embedder": FakeEmbedder(),
+        "embedding_model": "test/embedding",
+        "working_dir": tmp_path,
+        "tokenizer": byte_tokenizer(),
+    }
+    assert build_lightrag("pabc", **common).llm_model_max_async == 4
+    assert build_lightrag("pabc", llm_max_async=12, **common).llm_model_max_async == 12
 
 
 def test_settings_need_explicit_graph_passwords_in_production(

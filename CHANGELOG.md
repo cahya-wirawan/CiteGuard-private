@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- `GRAPH_LLM_CONCURRENCY` (W4-01, default 4) sets how many model calls the ingest worker's graph step makes at a time, in LightRAG's entity extraction and in the result extraction. The graph step is about 90% of a paper's ingestion time and waits on the LiteLLM server. One development paper (14 pages) took 386 s at 4, 234 s at 8 and 163 s at 16.
 - A Troubleshooting section in the README (W4-09). It covers:
   - the Docker Compose versions that attach the recreated `backend-api` container to only one network, which breaks login: seen with Ubuntu's Compose 2.24.6 on Engine 29.1, with the check and the workaround;
   - workers that are not running;

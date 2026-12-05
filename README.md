@@ -360,6 +360,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `PAPER_STORAGE_DIR` | Where the API stores uploaded reference PDFs (optional; default `/data/papers`, the `paper_storage` volume in Compose) |
 | `PAPER_MAX_MB` | The largest reference PDF accepted, in megabytes (optional; default 50) |
 | `HIDDEN_TEXT_FILTER` | The ingest worker removes PDF text a reader cannot see (optional; default `true`; `false` only for the `unsanitized` ablation corpus) |
+| `GRAPH_LLM_CONCURRENCY` | How many model calls the ingest worker's graph step makes at a time, in LightRAG's entity extraction and in the result extraction (optional; default 4, 1 to 64). The graph step is most of a paper's ingestion time, so a higher value makes ingestion faster, within the LiteLLM server's rate limits |
 | `HIDDEN_TEXT_MIN_FONT_PT`, `HIDDEN_TEXT_COLOR_TOLERANCE` | Thresholds of that check: smallest visible font size in points, and how close (per RGB channel, 0 to 1) a text colour may be to its background before it counts as hidden (optional; defaults 2.0 and 0.1) |
 | `DATABASE_URL` | The database that the migrations, the database tests and `corpus-rag-mcp` (read-only) connect to (optional on the host; defaults to the development database on `127.0.0.1:15432`) |
 | `LATEX_MCP_TOKEN`, `CORPUS_MCP_TOKEN`, `ACADEMIC_MCP_TOKEN` | Service-to-service auth (the agents' defaults are the Compose development tokens; required when `ENVIRONMENT=production`) |
