@@ -13,6 +13,11 @@ The route checks the upload (content type, `%PDF-` header, size), creates the
 `ingest.paper.requested` before committing. If publishing fails, nothing is kept
 and the client gets 503. If the commit fails after publishing, the ingest worker
 finds no row for the message and drops it.
+
+`POST /projects/{project_id}/papers/import` adds papers the author approved from a
+chapter's bibliography (W4-01) without a PDF: each row is `PENDING` with its
+`source_url`, and the ingest worker downloads the PDF (`app.ingest.download`)
+before ingesting it. The batch is all or nothing, published the same way.
 """
 
 import asyncio
@@ -20,10 +25,11 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, cast
+from urllib.parse import urlsplit
 
 from citeguard_contracts import IngestPaperRequested
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import PublisherDep, SessionDep, SettingsDep
@@ -54,7 +60,11 @@ class PaperOut(BaseModel):
     title: str | None
     pub_year: int | None
     doi: str | None
-    doc_sha256: str
+    # None until the ingest worker has downloaded a paper approved from the
+    # chapter's bibliography (W4-01).
+    doc_sha256: str | None
+    # Where such a paper is downloaded from; None for an uploaded PDF.
+    source_url: str | None
     ingest_status: IngestStatus
     # The PDF's pages, once INDEXED.
     page_count: int | None
@@ -72,6 +82,7 @@ class PaperOut(BaseModel):
             pub_year=paper.pub_year,
             doi=paper.doi,
             doc_sha256=paper.doc_sha256,
+            source_url=paper.source_url,
             ingest_status=cast(IngestStatus, paper.ingest_status),
             page_count=paper.page_count,
             chunk_count=chunk_count,
@@ -185,3 +196,100 @@ async def _create_row(
     except IntegrityError:
         # Another upload with the same key won the race.
         raise duplicate from None
+
+
+MAX_IMPORT: int = 200
+
+
+def _download_url(value: str) -> str:
+    value = value.strip()
+    parts = urlsplit(value)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("must be an https address without credentials")
+    return value
+
+
+class PaperImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cite_key: Annotated[str, Field(pattern=CITE_KEY_PATTERN, max_length=200)]
+    pdf_url: Annotated[str, Field(max_length=2000), AfterValidator(_download_url)]
+    title: Annotated[str | None, Field(default=None, max_length=1000)]
+    year: Annotated[int | None, Field(default=None, ge=1000, le=9999)]
+    doi: Annotated[str | None, Field(default=None, max_length=255)]
+
+
+class PaperImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    papers: Annotated[list[PaperImport], Field(min_length=1, max_length=MAX_IMPORT)]
+
+
+@router.post(
+    "/{project_id}/papers/import",
+    status_code=201,
+    responses={
+        409: {"description": "The project already has a paper with one of the cite keys"},
+        422: {"description": "A cite key appears twice, or an address is not https"},
+        503: {"description": "RabbitMQ is unavailable; nothing was stored"},
+    },
+)
+async def import_papers(
+    project: OwnedProject, db: SessionDep, publisher: PublisherDep, body: PaperImportRequest
+) -> PaperList:
+    """Adds papers whose PDF the ingest worker downloads from `pdf_url`, the
+    address the author approved after looking each one up (`/papers/lookup`)."""
+    keys = [item.cite_key for item in body.papers]
+    repeated = sorted({key for key in keys if keys.count(key) > 1})
+    if repeated:
+        raise ApiError(422, "duplicate_cite_key", f"Cite key {repeated[0]!r} appears twice.")
+    papers = PaperRepository(db)
+    for key in keys:
+        if await papers.get_by_cite_key(project.id, key) is not None:
+            raise ApiError(
+                409, "duplicate_cite_key", f"The project already has a paper with cite key {key!r}."
+            )
+    rows = [
+        Paper(
+            id=generate_uuidv7(),
+            project_id=project.id,
+            cite_key=item.cite_key,
+            doc_sha256=None,
+            source_url=item.pdf_url,
+            title=_blank_to_none(item.title),
+            pub_year=item.year,
+            doi=_blank_to_none(item.doi),
+            ingest_status="PENDING",
+        )
+        for item in body.papers
+    ]
+    try:
+        await papers.add_all(rows)
+    except IntegrityError:
+        await db.rollback()
+        raise ApiError(
+            409, "duplicate_cite_key", "Another request added one of these cite keys first."
+        ) from None
+    requested_at = datetime.now(UTC)
+    try:
+        for paper in rows:
+            await publisher.publish(
+                IngestPaperRequested(
+                    paper_id=paper.id,
+                    project_id=project.id,
+                    lightrag_workspace=project.lightrag_workspace,
+                    cite_key=paper.cite_key,
+                    pdf_path=relative_path(project.id, paper.id),
+                    source_url=paper.source_url,
+                    requested_at=requested_at,
+                ),
+                message_id=str(paper.id),
+            )
+    except BrokerUnavailable:
+        # The messages already published find no row and are dropped.
+        await db.rollback()
+        raise ApiError(
+            503, "broker_unavailable", "The papers could not be queued; try again later."
+        ) from None
+    await db.commit()
+    return PaperList(items=[PaperOut.of(paper) for paper in rows])

@@ -10,7 +10,7 @@ backend (`app.messaging.topology`). The body is the model's JSON:
 import uuid
 from typing import ClassVar
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from citeguard_contracts.ablation import AblationProfile
 
@@ -24,6 +24,11 @@ class IngestPaperRequested(BaseModel):
     `ingest_status`. The upload publishes before its transaction commits, so the
     worker waits up to 10 s for the `papers` row; if none appears (the upload's
     transaction failed after publishing), it drops the message.
+
+    A paper the author approved from a chapter's bibliography (W4-01) has no PDF
+    yet: the message carries `source_url` instead of `doc_sha256`, and the worker
+    downloads the PDF into its own download storage at `pdf_path`, hashes it and
+    records the hash on the row before ingesting it. Exactly one of the two is set.
     """
 
     ROUTING_KEY: ClassVar[str] = "ingest.paper.requested"
@@ -39,8 +44,15 @@ class IngestPaperRequested(BaseModel):
         pattern=r"^[0-9a-f-]{36}/[0-9a-f-]{36}\.pdf$",
         description="Relative to the paper storage root: <project_id>/<paper_id>.pdf",
     )
-    doc_sha256: str = Field(..., pattern=r"^[0-9a-f]{64}$")
+    doc_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    source_url: str | None = Field(default=None, max_length=2000, pattern=r"^https://")
     requested_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "IngestPaperRequested":
+        if (self.doc_sha256 is None) == (self.source_url is None):
+            raise ValueError("give either doc_sha256 (an upload) or source_url (a download)")
+        return self
 
 
 class AuditChapterRequested(BaseModel):

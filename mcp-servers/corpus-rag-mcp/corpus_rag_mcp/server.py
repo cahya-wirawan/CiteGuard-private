@@ -182,13 +182,19 @@ def profile_switches() -> Switches:
         raise ToolError(f"unknown ablation profile {profile.strip()!r}") from None
 
 
-def _require_indexed(paper: PaperRow | None, what: str) -> PaperRow:
+@dataclass(frozen=True)
+class IndexedPaper(PaperRow):
+    doc_sha256: str
+
+
+def _require_indexed(paper: PaperRow | None, what: str) -> IndexedPaper:
     if paper is None:
         raise ToolError(f"no paper with {what} in this project")
-    if paper.ingest_status != "INDEXED":
+    # An indexed paper has a hash; only a download waiting for its PDF has none.
+    if paper.ingest_status != "INDEXED" or paper.doc_sha256 is None:
         state = "still being ingested" if paper.ingest_status == "PENDING" else "not indexed"
         raise ToolError(f"the paper with {what} is {state}; see get_paper_index_status")
-    return paper
+    return IndexedPaper(paper.id, paper.cite_key, paper.doc_sha256, paper.ingest_status)
 
 
 def build_server(

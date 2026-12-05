@@ -56,7 +56,8 @@ RUN if [ -n "${UV_EXTRAS}" ]; then \
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
 # The paper_storage and thesis_uploads volumes are mounted here. An empty named
 # volume takes its directory's owner, so the non-root API can write uploads to it.
-RUN mkdir -p /data/papers /data/uploads && chown app:app /data/papers /data/uploads
+RUN mkdir -p /data/papers /data/uploads /data/downloads \
+    && chown app:app /data/papers /data/uploads /data/downloads
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/docling-models /app/docling-models

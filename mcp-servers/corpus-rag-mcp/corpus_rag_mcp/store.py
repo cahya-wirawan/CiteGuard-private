@@ -78,7 +78,8 @@ LIMIT $3
 class PaperRow:
     id: uuid.UUID
     cite_key: str
-    doc_sha256: str
+    # None while a downloaded paper (W4-01) waits for its PDF.
+    doc_sha256: str | None
     ingest_status: str
 
 

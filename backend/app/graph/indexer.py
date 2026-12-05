@@ -71,6 +71,8 @@ class KnowledgeGraphIndexer:
             identity = PaperIdentity(str(paper.id), paper.title, paper.doi)
             citing = [pid for pid, text in texts.items() if mentions(text, identity)]
 
+            # The ingest service records a downloaded PDF's hash before indexing.
+            assert paper.doc_sha256 is not None
             results = await self.store.write_paper(
                 workspace,
                 PaperNode(

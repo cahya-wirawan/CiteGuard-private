@@ -360,7 +360,8 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `RABBITMQ_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` | The host ports for RabbitMQ's AMQP listener and management API (optional; defaults 15673 and 15672) |
 | `RABBITMQ_URL` | The broker the API publishes to (optional on the host; defaults to the development broker on `127.0.0.1:15673`; required when `ENVIRONMENT=production`) |
 | `PAPER_STORAGE_DIR` | Where the API stores uploaded reference PDFs (optional; default `/data/papers`, the `paper_storage` volume in Compose) |
-| `PAPER_MAX_MB` | The largest reference PDF accepted, in megabytes (optional; default 50) |
+| `PAPER_MAX_MB` | The largest reference PDF accepted or downloaded, in megabytes (optional; default 50) |
+| `PAPER_DOWNLOAD_DIR` | Where the ingest worker downloads the PDFs approved from a chapter's bibliography (optional; default `/data/downloads`, the `paper_downloads` volume in Compose) |
 | `HIDDEN_TEXT_FILTER` | The ingest worker removes PDF text a reader cannot see (optional; default `true`; `false` only for the `unsanitized` ablation corpus) |
 | `GRAPH_LLM_CONCURRENCY` | How many model calls the ingest worker's graph step makes at a time, in LightRAG's entity extraction and in the result extraction (optional; default 4, 1 to 64). The graph step is most of a paper's ingestion time, so a higher value makes ingestion faster, within the LiteLLM server's rate limits |
 | `HIDDEN_TEXT_MIN_FONT_PT`, `HIDDEN_TEXT_COLOR_TOLERANCE` | Thresholds of that check: smallest visible font size in points, and how close (per RGB channel, 0 to 1) a text colour may be to its background before it counts as hidden (optional; defaults 2.0 and 0.1) |

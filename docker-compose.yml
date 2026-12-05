@@ -274,8 +274,12 @@ services:
       HIDDEN_TEXT_MIN_FONT_PT: ${HIDDEN_TEXT_MIN_FONT_PT:-2.0}
       HIDDEN_TEXT_COLOR_TOLERANCE: ${HIDDEN_TEXT_COLOR_TOLERANCE:-0.1}
       GRAPH_LLM_CONCURRENCY: ${GRAPH_LLM_CONCURRENCY:-4}
+      # PDFs the author approved from a chapter's bibliography, downloaded here (W4-01).
+      PAPER_DOWNLOAD_DIR: /data/downloads
+      PAPER_MAX_MB: ${PAPER_MAX_MB:-50}
     volumes:
       - paper_storage:/data/papers:ro
+      - paper_downloads:/data/downloads # written by this worker only
     depends_on:
       postgres: { condition: service_healthy }
       neo4j: { condition: service_healthy }
@@ -306,6 +310,7 @@ volumes:
   rabbitmq_data:
   paper_storage:
   thesis_uploads:
+  paper_downloads:
 
 networks:
   # Service-to-service traffic. Every backend service joins it.

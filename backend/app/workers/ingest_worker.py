@@ -5,7 +5,8 @@ Consumes `q.ingest.paper` with prefetch 4 and runs `IngestService` per message:
 - indexed, already indexed, or no papers row after the wait: ack;
 - the message is not a valid `IngestPaperRequested`: dead-letter it;
 - `PermanentIngestError`: mark the paper `FAILED` with the error's sentence as its
-  reason and dead-letter the message;
+  reason and dead-letter the message (a refused or impossible download among them:
+  its sentence says why, without the server's response);
 - any other error: reject it for redelivery. RabbitMQ counts the rejections in
   `x-delivery-count`; on the last delivery (count 3, the fourth delivery) the
   worker marks the paper `FAILED` and dead-letters the message itself. The reason
@@ -27,6 +28,7 @@ from pydantic import ValidationError
 
 from app.db.session import create_engine, create_session_factory
 from app.embeddings import LiteLlmEmbedder
+from app.ingest.download import DownloadFailed, PdfDownloader
 from app.ingest.parsing import PdfParser
 from app.ingest.service import IngestService, Outcome, PermanentIngestError
 from app.ingest.settings import IngestSettings
@@ -57,11 +59,17 @@ async def handle(service: IngestService, message: AbstractIncomingMessage) -> No
         logger.error("%s failed: %s", paper, error)
         await _fail(service, request, message, str(error))
         return
-    except Exception:
+    except Exception as error:
         attempt = delivery_count(message)
         if attempt >= DELIVERY_LIMIT:
             logger.exception("%s failed on the last delivery", paper)
-            await _fail(service, request, message, RETRIES_EXHAUSTED)
+            # A download's own sentence (a timeout, a 503) is safe to show.
+            reason = (
+                f"The PDF could not be downloaded: {error}"
+                if isinstance(error, DownloadFailed)
+                else RETRIES_EXHAUSTED
+            )
+            await _fail(service, request, message, reason)
         else:
             logger.exception("%s failed (delivery %d), will be retried", paper, attempt + 1)
             await message.reject(requeue=True)
@@ -158,6 +166,8 @@ async def ingest_service(
                 MetricExtractor(chat, concurrency=settings.graph_llm_concurrency),
                 store,
             ),
+            download_dir=settings.paper_download_dir,
+            downloader=PdfDownloader(settings.paper_max_mb * 1024 * 1024),
         )
     finally:
         if lightrag is not None:

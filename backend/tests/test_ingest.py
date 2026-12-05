@@ -30,6 +30,7 @@ from app.db.session import DEFAULT_DATABASE_URL
 from app.embeddings import EmbeddingError, LiteLlmEmbedder, normalise
 from app.ingest import Block
 from app.ingest.chunking import MAX_CHARS, OVERLAP_CHARS, TARGET_CHARS, chunk_blocks, clean
+from app.ingest.download import DownloadFailed
 from app.ingest.parsing import ParsedPdf, UnparseablePdf, table_text
 from app.ingest.service import IngestService, Outcome, PermanentIngestError
 from app.ingest.settings import IngestSettings
@@ -586,6 +587,97 @@ async def test_permanent_failures(
     assert await chunks_of(sessions, request.paper_id) == []
 
 
+# ------------------------------------------------- downloaded papers (W4-01)
+
+SOURCE = "https://arxiv.org/pdf/2105.01234"
+
+
+class FakeDownloader:
+    """Writes `pdf` to the target, or raises `error`."""
+
+    def __init__(self, pdf: Path, error: Exception | None = None) -> None:
+        self.data = pdf.read_bytes()
+        self.error = error
+        self.calls: list[tuple[str, Path]] = []
+
+    async def __call__(self, url: str, target: Path) -> str:
+        self.calls.append((url, target))
+        if self.error is not None:
+            raise self.error
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(self.data)
+        return hashlib.sha256(self.data).hexdigest()
+
+
+async def add_download(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, pdf: Path
+) -> IngestPaperRequested:
+    """A PENDING paper approved from the bibliography: a source, no PDF, no hash."""
+    request = await add_paper(sessions, tmp_path / "unused", pdf)
+    async with sessions() as session, session.begin():
+        paper = await PaperRepository(session).get(request.paper_id)
+        assert paper is not None
+        paper.doc_sha256, paper.source_url = None, SOURCE
+    return request.model_copy(update={"doc_sha256": None, "source_url": SOURCE})
+
+
+def downloading(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, downloader: Any, **kwargs: Any
+) -> IngestService:
+    ingest = service(sessions, tmp_path / "papers", **kwargs)
+    ingest.download_dir, ingest.downloader = tmp_path / "downloads", downloader
+    return ingest
+
+
+async def test_a_paper_is_downloaded_then_ingested(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_download(sessions, tmp_path, paper_pdf)
+    fake = FakeDownloader(paper_pdf)
+    ingest = downloading(sessions, tmp_path, fake)
+    result = await ingest.ingest(request)
+    assert result.outcome is Outcome.INDEXED and "download" in (result.seconds or {})
+    target = tmp_path / "downloads" / request.pdf_path
+    assert fake.calls == [(SOURCE, target)]
+    async with sessions() as session:
+        paper = await PaperRepository(session).get(request.paper_id)
+    assert paper is not None and paper.ingest_status == "INDEXED"
+    assert paper.doc_sha256 == hashlib.sha256(paper_pdf.read_bytes()).hexdigest()
+    # Nothing is written to the uploads' paper storage.
+    assert not (tmp_path / "papers").exists()
+    # A retry after a crash before INDEXED reuses the downloaded PDF.
+    async with sessions() as session, session.begin():
+        await PaperRepository(session).set_ingest_status(request.paper_id, "PENDING")
+    await ingest.ingest(request)
+    assert len(fake.calls) == 1
+    # A changed file on disk is downloaded again.
+    target.write_bytes(b"%PDF-1.4 changed")
+    async with sessions() as session, session.begin():
+        await PaperRepository(session).set_ingest_status(request.paper_id, "PENDING")
+    await ingest.ingest(request)
+    assert len(fake.calls) == 2
+
+
+async def test_download_failures(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_download(sessions, tmp_path, paper_pdf)
+    refused = FakeDownloader(paper_pdf, DownloadFailed("The server answered 404.", permanent=True))
+    with pytest.raises(
+        PermanentIngestError, match="could not be downloaded: The server answered 404"
+    ):
+        await downloading(sessions, tmp_path, refused).ingest(request)
+    busy = DownloadFailed("The server answered 503.", permanent=False)
+    with pytest.raises(DownloadFailed):  # retried by redelivery
+        await downloading(sessions, tmp_path, FakeDownloader(paper_pdf, busy)).ingest(request)
+    with pytest.raises(PermanentIngestError, match="does not download"):
+        await service(sessions, tmp_path).ingest(request)
+    other = request.model_copy(update={"source_url": "https://elsewhere.example/a.pdf"})
+    with pytest.raises(PermanentIngestError, match="does not match the papers row"):
+        await downloading(sessions, tmp_path, FakeDownloader(paper_pdf)).ingest(other)
+    assert await outcome_of(sessions, request.paper_id) == ("PENDING", None, None)
+
+
 # ---------------------------------------------------------------- the worker
 
 
@@ -673,6 +765,19 @@ async def test_worker_dead_letters_a_permanent_failure_at_once(
         "not a PDF Docling can read",
     )
     assert await queue_depths(rabbitmq) == (0, 1)
+
+
+async def test_a_download_that_keeps_failing_says_why(
+    rabbitmq: str, sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_download(sessions, tmp_path, paper_pdf)
+    busy = DownloadFailed("The server answered 503.", permanent=False)
+    await publish(rabbitmq, request.model_dump_json().encode())
+    ingest = downloading(sessions, tmp_path, FakeDownloader(paper_pdf, busy))
+    assert await run_worker(rabbitmq, ingest, 4) == [0, 1, 2, 3]
+    assert await outcome_of(sessions, request.paper_id) == (
+        "FAILED", None, "The PDF could not be downloaded: The server answered 503.",
+    )  # fmt: skip
 
 
 async def test_worker_dead_letters_an_invalid_message(

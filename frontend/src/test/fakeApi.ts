@@ -96,6 +96,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
         pub_year: year ? Number(year) : null,
         doi: (form.get("doi") as string | null) || null,
         doc_sha256: sha256Of(papers.length + 1),
+        source_url: null,
         ingest_status: "PENDING",
         page_count: null,
         chunk_count: 0,

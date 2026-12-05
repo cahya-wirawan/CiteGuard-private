@@ -370,3 +370,81 @@ def test_the_list_belongs_to_the_projects_owner(migrated_database: URL, storage:
         assert missing.status_code == 404
         api.cookies.clear()
         assert api.get(f"/api/v1/projects/{project_id}/papers").status_code == 401
+
+
+# ------------------------------------------- papers approved from the bibliography
+
+
+def import_papers(api: TestClient, project_id: str, *items: dict[str, Any]) -> Any:
+    return api.post(f"/api/v1/projects/{project_id}/papers/import", json={"papers": list(items)})
+
+
+ARXIV = {"cite_key": "lindqvist2021", "pdf_url": "https://arxiv.org/pdf/2105.01234",
+         "title": "Dense Retrieval for Claim Verification", "year": 2021}  # fmt: skip
+OPEN = {"cite_key": "okafor2019", "pdf_url": "https://journal.example/42.pdf", "doi": "10.1234/x"}
+
+
+def test_import_creates_pending_rows_and_download_commands(
+    api: TestClient, migrated_database: URL, rabbitmq: str, storage: Path
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    response = import_papers(api, project_id, ARXIV, OPEN)
+    assert response.status_code == 201, response.text
+    items = response.json()["items"]
+    assert [
+        (i["cite_key"], i["ingest_status"], i["doc_sha256"], i["source_url"]) for i in items
+    ] == [
+        ("lindqvist2021", "PENDING", None, ARXIV["pdf_url"]),
+        ("okafor2019", "PENDING", None, OPEN["pdf_url"]),
+    ]
+    commands = [IngestPaperRequested.model_validate_json(m.body) for m in queued(rabbitmq)]
+    assert {(c.cite_key, c.source_url, c.doc_sha256) for c in commands} == {
+        ("lindqvist2021", ARXIV["pdf_url"], None), ("okafor2019", OPEN["pdf_url"], None),
+    }  # fmt: skip
+    assert all(c.pdf_path == f"{project_id}/{c.paper_id}.pdf" for c in commands)
+    rows = {paper.cite_key: paper for paper in papers(migrated_database)}
+    assert rows["lindqvist2021"].pub_year == 2021 and rows["okafor2019"].doi == "10.1234/x"
+    assert stored_files(storage) == []  # the ingest worker downloads them
+    listed = api.get(f"/api/v1/projects/{project_id}/papers").json()["items"]
+    assert {p["cite_key"]: p["source_url"] for p in listed} == {
+        "lindqvist2021": ARXIV["pdf_url"], "okafor2019": OPEN["pdf_url"],
+    }  # fmt: skip
+
+
+def test_an_import_is_all_or_nothing(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    project_id = new_project(api)
+    assert upload(api, project_id, cite_key="okafor2019").status_code == 201
+    queued(rabbitmq)
+    conflict = import_papers(api, project_id, ARXIV, OPEN)
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "duplicate_cite_key")
+    twice = import_papers(api, project_id, ARXIV, ARXIV)
+    assert (twice.status_code, twice.json()["code"]) == (422, "duplicate_cite_key")
+    for bad in (
+        {**ARXIV, "pdf_url": "http://arxiv.org/pdf/2105.01234"},
+        {**ARXIV, "pdf_url": "https://user:pw@arxiv.org/pdf/2105.01234"},
+        {**ARXIV, "pdf_url": "file:///etc/passwd"},
+        {**ARXIV, "cite_key": "bad key"},
+        {**ARXIV, "unexpected": 1},
+    ):
+        assert import_papers(api, project_id, bad).status_code == 422, bad
+    assert (
+        api.post(f"/api/v1/projects/{project_id}/papers/import", json={"papers": []}).status_code
+        == 422
+    )
+    assert [p.cite_key for p in papers(migrated_database)] == ["okafor2019"]
+    assert queued(rabbitmq) == []
+    # Another user's project is not found.
+    login(api, "bob@example.org")
+    assert import_papers(api, project_id, ARXIV).status_code == 404
+
+
+def test_an_import_without_rabbitmq_keeps_nothing(migrated_database: URL, storage: Path) -> None:
+    with build(migrated_database, UNREACHABLE_MQ, storage) as api:
+        login(api, "alice@example.org")
+        response = import_papers(api, new_project(api), ARXIV)
+    assert (response.status_code, response.json()["code"]) == (503, "broker_unavailable")
+    assert papers(migrated_database) == []

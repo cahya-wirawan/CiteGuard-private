@@ -152,6 +152,12 @@ class PaperRepository(Repository[Paper]):
             .values(ingest_status=status, page_count=page_count, ingest_error=error),
         )
 
+    async def set_doc_sha256(self, paper_id: uuid.UUID, doc_sha256: str) -> bool:
+        """Records the hash of a downloaded PDF (W4-01)."""
+        return await _updated(
+            self.session, update(Paper).where(Paper.id == paper_id).values(doc_sha256=doc_sha256)
+        )
+
 
 class PaperChunkRepository(Repository[PaperChunk]):
     model = PaperChunk

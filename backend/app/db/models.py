@@ -111,11 +111,18 @@ class Paper(UUIDv7TimestampMixin, Base):
         UniqueConstraint("project_id", "cite_key", name="uq_papers_project_id_cite_key"),
         Index("ix_papers_project_id_doc_sha256", "project_id", "doc_sha256"),
         CheckConstraint(_one_of("ingest_status", IngestStatus), name="ingest_status"),
+        CheckConstraint(
+            "doc_sha256 IS NOT NULL OR source_url IS NOT NULL", name="doc_sha256_or_source_url"
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
     cite_key: Mapped[str] = mapped_column(Text)
-    doc_sha256: Mapped[str] = mapped_column(Text)
+    # Null only while a paper to download (`source_url`, W4-01) has no PDF yet.
+    doc_sha256: Mapped[str | None] = mapped_column(Text)
+    # Where the ingest worker downloads the PDF from, for a paper approved from a
+    # chapter's bibliography; null for an uploaded PDF (migration 0010).
+    source_url: Mapped[str | None] = mapped_column(Text)
     title: Mapped[str | None] = mapped_column(Text)
     pub_year: Mapped[int | None]
     doi: Mapped[str | None] = mapped_column(Text)
