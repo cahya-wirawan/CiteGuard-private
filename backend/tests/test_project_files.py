@@ -1,6 +1,7 @@
 """A project's thesis files (W3-03, W4-01): the list an audit starts from, the
 chapter text the workbench shows, and uploaded chapters, against a real PostgreSQL."""
 
+import asyncio
 import hashlib
 import os
 import re
@@ -12,12 +13,15 @@ from typing import Any
 
 import pytest
 from app.api.files import chapter_exists
+from app.db.models import AuditRun, Project
+from app.db.session import create_engine, create_session_factory
 from app.factory import create_app
 from app.settings import Settings
 from app.thesis.uploads import MAX_VERSIONS, ThesisUploads, UploadedFile, UploadRejected
 from fastapi.testclient import TestClient
 from httpx2 import Cookies
 from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.engine import URL
 
 pytestmark = pytest.mark.usefixtures("clean_env")
@@ -389,3 +393,91 @@ def test_the_number_of_versions_is_bounded(tmp_path: Path) -> None:
     second = same_second.store(project, [UploadedFile("c.tex", CHAPTER)], now)
     assert first == ["uploads/20261205-183012/c.tex"]
     assert second == ["uploads/20261205-183012-2/c.tex"]
+
+
+# --- deleting uploads (DELETE /projects/{id}/files) --------------------------
+
+
+def delete(api: TestClient, project_id: str, path: str) -> Any:
+    return api.delete(f"/api/v1/projects/{project_id}/files", params={"path": path})
+
+
+def test_an_uploaded_file_is_deleted_and_its_empty_version_with_it(
+    uploads_api: TestClient, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    body = upload(
+        uploads_api, project_id, chapter=("c.tex", CHAPTER), bibliography=("r.bib", BIB)
+    ).json()
+    chapter, bib = body["chapter"]["path"], body["bibliography"]["path"]
+    version = tmp_path / "uploads" / project_id / chapter.rsplit("/", 1)[0]
+
+    assert delete(uploads_api, project_id, chapter).status_code == 204
+    assert not (version / "c.tex").exists() and (version / "r.bib").is_file()
+    listing = uploads_api.get(f"/api/v1/projects/{project_id}/files").json()
+    assert [item["path"] for item in listing["items"]] == [bib]
+    gone = delete(uploads_api, project_id, chapter)
+    assert (gone.status_code, gone.json()["code"]) == (404, "file_not_found")
+
+    assert delete(uploads_api, project_id, bib).status_code == 204
+    assert not version.exists()
+    assert (tmp_path / "uploads" / project_id / "uploads").is_dir()
+
+
+def test_only_uploaded_files_can_be_deleted(uploads_api: TestClient, tmp_path: Path) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    checkout = tmp_path / "projects" / project_id
+    checkout.mkdir(parents=True)
+    (checkout / "main.tex").write_bytes(CHAPTER)
+    path = upload(uploads_api, project_id, chapter=("c.tex", CHAPTER)).json()["chapter"]["path"]
+    for target, status, code in [
+        ("main.tex", 422, "not_uploaded"),
+        ("uploads/../main.tex", 422, "invalid_path"),
+        ("uploads", 422, "invalid_path"),
+        ("uploads/19990101-000000/c.tex", 404, "file_not_found"),
+    ]:
+        response = delete(uploads_api, project_id, target)
+        assert (response.status_code, response.json()["code"]) == (status, code), target
+    assert (checkout / "main.tex").is_file()
+    login(uploads_api, "bob@example.org")
+    theirs = delete(uploads_api, project_id, path)
+    assert (theirs.status_code, theirs.json()["code"]) == (404, "project_not_found")
+    assert (tmp_path / "uploads" / project_id / path).is_file()
+
+
+def test_a_file_a_running_audit_reads_is_kept(
+    uploads_api: TestClient, migrated_database: URL, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    body = upload(
+        uploads_api, project_id, chapter=("c.tex", CHAPTER), bibliography=("r.bib", BIB)
+    ).json()
+    chapter, bib = body["chapter"]["path"], body["bibliography"]["path"]
+
+    async def add_run(status: str) -> None:
+        engine = create_engine(migrated_database.render_as_string(hide_password=False))
+        async with create_session_factory(engine)() as session, session.begin():
+            owner = await session.scalar(
+                select(Project.owner_id).where(Project.id == uuid.UUID(project_id))
+            )
+            session.add(AuditRun(
+                project_id=uuid.UUID(project_id), triggered_by=owner, status=status,
+                file_path=chapter, bib_path=bib, ablation_profile="full",
+            ))  # fmt: skip
+        await engine.dispose()
+
+    asyncio.run(add_run("RUNNING"))
+    for path in (chapter, bib):
+        response = delete(uploads_api, project_id, path)
+        assert (response.status_code, response.json()["code"]) == (409, "file_in_use"), path
+    assert (tmp_path / "uploads" / project_id / chapter).is_file()
+
+
+def test_without_an_uploads_root_nothing_is_deleted(api: TestClient, root: Path) -> None:
+    login(api, "alice@example.org")
+    project_id, directory = thesis(api, root)
+    response = delete(api, project_id, "uploads/x/c.tex")
+    assert (response.status_code, response.json()["code"]) == (503, "uploads_unavailable")

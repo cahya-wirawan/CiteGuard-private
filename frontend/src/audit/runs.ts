@@ -59,6 +59,21 @@ export function useUploadThesisFiles(projectId: string) {
   });
 }
 
+/** Deletes an uploaded file and drops it from the cached listing at once. */
+export function useDeleteThesisFile(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (path: string) => api.deleteThesisFile(projectId, path),
+    onSuccess: (_: void, path: string) => {
+      queryClient.setQueryData<{ items: ProjectFile[]; truncated: boolean }>(
+        filesKey(projectId),
+        (listing) => listing && { ...listing, items: listing.items.filter((file) => file.path !== path) },
+      );
+      void queryClient.invalidateQueries({ queryKey: filesKey(projectId) });
+    },
+  });
+}
+
 export function useStartAudit(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({

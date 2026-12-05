@@ -10,8 +10,9 @@ The project-relative path (`uploads/20261205-183012/related-work.tex`) is the on
 latex-mcp and the API's file routes use (`citeguard_contracts.thesis`). A new
 version instead of an overwrite keeps an earlier audit's workbench showing the
 text its verdicts were made on. Files are written under a hidden temporary name
-and renamed into place, so a listing never shows a partly written file. The
-functions here block; call them in a worker thread.
+and renamed into place, so a listing never shows a partly written file. An
+uploaded file can be deleted (`delete`); a version left empty goes with its last
+file. The functions here block; call them in a worker thread.
 """
 
 import os
@@ -105,6 +106,24 @@ class ThesisUploads:
             os.replace(temporary, version / file.name)
             paths.append(f"{UPLOADS_DIR}/{version.name}/{file.name}")
         return paths
+
+    def delete(self, project_id: uuid.UUID, relative: str) -> bool:
+        """Deletes one uploaded file, by its project-relative path under `uploads/`,
+        and its version directory once empty. False when there is no such file."""
+        directory = self.project_dir(project_id)
+        uploads = directory / UPLOADS_DIR
+        try:
+            base = uploads.resolve(strict=True)
+            path = (directory / relative).resolve(strict=True)
+        except (FileNotFoundError, RuntimeError):
+            return False
+        if not path.is_relative_to(base) or path == base or not path.is_file():
+            return False
+        path.unlink()
+        version = path.parent
+        if version != base and not any(version.iterdir()):
+            version.rmdir()
+        return True
 
     @staticmethod
     def _new_version(uploads: Path, stamp: str) -> Path:

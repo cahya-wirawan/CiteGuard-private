@@ -139,3 +139,19 @@ test("a 503 from the graph is an alert with a way to try again", async () => {
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   expect(await seriousViolations()).toEqual([]);
 }, 15_000);
+
+test.each(["light", "dark"] as const)(
+  "deleting an upload asks first, without a serious violation (%s)",
+  async (theme) => {
+    setTheme(theme);
+    const fake = world();
+    fake.on(`GET ${P}/files`, () =>
+      json(200, { items: [{ path: "uploads/20261205-100000/chapter.tex", size: 10 }] }),
+    );
+    renderAt(`/projects/${PROJECT.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete this upload" }));
+    expect(screen.getByRole("group", { name: /Delete uploads/ })).toBeInTheDocument();
+    expect(await seriousViolations()).toEqual([]);
+    setTheme("system");
+  },
+);
