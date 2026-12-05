@@ -20,6 +20,7 @@ CiteGuard reads a LaTeX thesis chapter, extracts every cited claim, and checks e
 - [Repository layout](#repository-layout)
 - [Development](#development)
 - [Running it](#running-it)
+  - [Troubleshooting](#troubleshooting)
 - [Evaluation](#evaluation)
   - [Reproducing a benchmark number](#reproducing-a-benchmark-number)
 - [Roadmap](#roadmap)
@@ -285,7 +286,7 @@ citeguard/
 
 ## Development
 
-Prerequisites: Python 3.12, [`uv`](https://docs.astral.sh/uv/), Node 22 or later with `corepack`, and Docker with Compose.
+Prerequisites: Python 3.12, [`uv`](https://docs.astral.sh/uv/), Node 22 or later with `corepack`, and Docker with a current Docker Compose. On Ubuntu, install Compose from Docker's own repository (`docker-compose-plugin`), not Ubuntu's `docker-compose-v2` package; see [Troubleshooting](#troubleshooting).
 
 ```bash
 uv sync --all-packages --extra graph  # install all Python projects and tools into .venv
@@ -376,6 +377,34 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
 `docker-compose.yml` ships development defaults for most of these. Replace every one of them before any non-local deployment.
+
+### Troubleshooting
+
+**Login fails with a 500 error after a rebuild, and the API log shows `Temporary failure in name resolution`.**
+
+- **What happened.** `backend-api` is the only service on two networks: `edge`, to the frontend, and `internal`, to the databases, the broker and the workers. Some Docker Compose versions attach a container they create or recreate to only the first of its networks. The API then cannot resolve `postgres`, `rabbitmq` or `neo4j`. This was seen with Ubuntu 22.04's `docker-compose-v2` package (Compose 2.24.6) on Docker Engine 29.1. GitHub's runners have a current Compose, so CI does not show it.
+- **How to check.** This command should print both networks:
+
+  ```bash
+  docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' $(docker compose ps -q backend-api)
+  # citeguard_edge citeguard_internal
+  ```
+- **The fix.** Install a current Compose: Docker's `docker-compose-plugin` from Docker's apt repository ([docs.docker.com/engine/install](https://docs.docker.com/engine/install/)).
+- **Until then,** reattach the container after every `up` that recreates it:
+
+  ```bash
+  docker network connect --alias backend-api citeguard_internal $(docker compose ps -q backend-api)
+  ```
+
+**An uploaded paper or a new audit never starts.** The workers are not running. The corpus page, the project page and the workbench say so ("No ingest worker is running", "No audit worker is running"). Start the stack with `--profile workers`; the first build of the ingest worker's image takes several minutes. The audit worker refuses to start without `LITELLM_BASE_URL` and `LITELLM_API_KEY`, and `docker compose --profile workers logs adk-worker ingest-worker` shows why a worker stopped.
+
+**A paper takes several minutes.** That is normal on a CPU. Docling parses the PDF, and LightRAG extracts the knowledge graph with the fast model. In the development run, a 13-page paper took about 7 minutes. The corpus page shows each paper's state.
+
+**A paper fails.** The corpus page shows the reason:
+- a PDF without a text layer, such as a scanned paper, cannot be indexed;
+- an upload over `PAPER_MAX_MB` (default 50) is refused when it is sent.
+
+**A host port is taken.** Set the port variables in `.env` (see the endpoints table above).
 
 ### Auditing one claim
 

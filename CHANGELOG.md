@@ -8,6 +8,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- A Troubleshooting section in the README (W4-09). It covers:
+  - the Docker Compose versions that attach the recreated `backend-api` container to only one network, which breaks login: seen with Ubuntu's Compose 2.24.6 on Engine 29.1, with the check and the workaround;
+  - workers that are not running;
+  - how long ingestion takes;
+  - failed papers;
+  - port conflicts.
+
+  The prerequisites now ask for a current Compose.
 - `docs/REPORT.md` (W4-09): a draft of the final report. It has the design, implementation and evaluation-method sections, a requirements table, and placeholders for the introduction, results, discussion and conclusion.
 - `docs/DEMO.md` (W4-09): a ten-minute demo script on the development chapter with its seven planted mistakes. It covers preparing the project through the API, what a good audit shows for each mistake, the walkthrough, and what to do when something fails.
 - The benchmark dashboard (W4-07) at `/benchmarks`, linked from the header. It shows the results files committed in `benchmarks/results/`, read when the frontend is built: the ablations grouped by suite (one column per profile, every `ablation compare` metric, mean with minimum and maximum over repeated runs, detection rate per failure mode), the memory protocol, the injection runs and the injection defences, plus a list of every file. Development runs, whose strong tier was the fast model, are marked. The frontend image now copies `benchmarks/results/*.json`.
