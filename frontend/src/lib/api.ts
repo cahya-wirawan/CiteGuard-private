@@ -132,6 +132,44 @@ export interface ProjectFile {
   size: number;
 }
 
+/** One key a chapter cites, from POST /projects/{id}/papers/discover (W4-01). */
+export interface DiscoveredEntry {
+  cite_key: string;
+  /** The .bib has an entry for the key. */
+  in_bib: boolean;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  doi: string | null;
+  arxiv_id: string | null;
+  /** The corpus already has a paper with this key. */
+  in_corpus: boolean;
+}
+
+/** What POST /projects/{id}/papers/lookup found for one entry. `match` says how
+ * sure it is: an arXiv ID or DOI, or only an identical title. */
+export interface PaperLookup {
+  found: boolean;
+  match: "arxiv" | "doi" | "title" | null;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  doi: string | null;
+  arxiv_id: string | null;
+  pdf_url: string | null;
+  pdf_source: "arxiv" | "open_access" | null;
+}
+
+/** A paper approved for POST /projects/{id}/papers/import; the ingest worker
+ * downloads its PDF from `pdf_url`. */
+export interface PaperImport {
+  cite_key: string;
+  pdf_url: string;
+  title?: string;
+  year?: number;
+  doi?: string;
+}
+
 /** A chapter and optionally its .bib, as files chosen or text pasted. */
 export interface ThesisUpload {
   chapter: File;
@@ -278,6 +316,31 @@ export const api = {
       body: form,
     });
   },
+
+  /** The keys a chapter cites, in order of first citation, with their .bib entries. */
+  discoverPapers: async (projectId: string, filePath: string, bibPath?: string) =>
+    (
+      await request<{ entries: DiscoveredEntry[] }>(
+        `/projects/${encodeURIComponent(projectId)}/papers/discover`,
+        json({ file_path: filePath, bib_path: bibPath || undefined }),
+      )
+    ).entries,
+
+  /** Looks one cited paper up by arXiv ID, DOI or title. */
+  lookupPaper: (projectId: string, query: { doi?: string; arxivId?: string; title?: string }) =>
+    request<PaperLookup>(
+      `/projects/${encodeURIComponent(projectId)}/papers/lookup`,
+      json({ doi: query.doi, arxiv_id: query.arxivId, title: query.title }),
+    ),
+
+  /** Adds approved papers; the ingest worker downloads each PDF (all or nothing). */
+  importPapers: async (projectId: string, papers: PaperImport[]): Promise<Paper[]> =>
+    (
+      await request<{ items: Paper[] }>(
+        `/projects/${encodeURIComponent(projectId)}/papers/import`,
+        json({ papers }),
+      )
+    ).items,
 
   /** The project's .tex, .md and .bib files; 503 projects_unavailable when the API
    * cannot read the project directory. */

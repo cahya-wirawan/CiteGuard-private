@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { AuthConfig, Paper, Project, User, Workers } from "@/lib/api";
+import type { AuthConfig, Paper, PaperImport, Project, User, Workers } from "@/lib/api";
 
 /** A fake of the backend's /api/v1 routes, installed as `fetch`. It answers with
  * the same status codes and problem documents as the real API (TDD §7.1, §8). */
@@ -107,6 +107,36 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
       return json(201, paper);
     });
 
+  /** POST /projects/{id}/papers/import: PENDING papers without a PDF yet. */
+  const importRoute = (projectId: string): Handler => (body) =>
+    authenticated(() => {
+      if (!api.projects.some((p) => p.id === projectId)) {
+        return problem(404, "project_not_found", "Project not found.");
+      }
+      const papers = (api.papers[projectId] ??= []);
+      const items = (body as { papers: PaperImport[] }).papers;
+      const taken = items.find((item) => papers.some((paper) => paper.cite_key === item.cite_key));
+      if (taken) {
+        return problem(409, "duplicate_cite_key", `The project already has a paper with cite key '${taken.cite_key}'.`);
+      }
+      const created = items.map((item, index): Paper => ({
+        id: `0190a3c4-0000-7000-9100-${String(papers.length + index + 1).padStart(12, "0")}`,
+        cite_key: item.cite_key,
+        title: item.title ?? null,
+        pub_year: item.year ?? null,
+        doi: item.doi ?? null,
+        doc_sha256: null,
+        source_url: item.pdf_url,
+        ingest_status: "PENDING",
+        page_count: null,
+        chunk_count: 0,
+        ingest_error: null,
+        created_at: new Date().toISOString(),
+      }));
+      papers.push(...created);
+      return json(201, { items: created });
+    });
+
   const authenticated = (handler: () => Response): Response => {
     if (api.session === "none") return problem(401, "not_authenticated", "Log in to continue.");
     if (api.session === "expired") {
@@ -170,6 +200,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : init?.body;
     const projectMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)$/);
     const papersMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/papers$/);
+    const importMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/papers\/import$/);
     const method = init?.method ?? "GET";
     const handler =
       overrides.get(route) ??
@@ -177,6 +208,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
       (papersMatch && (method === "GET" || method === "POST")
         ? papersRoute(papersMatch[1] ?? "", method)
         : undefined) ??
+      (importMatch && method === "POST" ? importRoute(importMatch[1] ?? "") : undefined) ??
       (projectMatch && (init?.method ?? "GET") === "GET"
         ? () =>
             authenticated(() => {
