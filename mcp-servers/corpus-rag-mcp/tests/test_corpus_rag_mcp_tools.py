@@ -45,7 +45,8 @@ from sqlalchemy.engine import URL, make_url
 TOKEN = "test-service-token"
 BACKEND = Path(__file__).resolve().parents[3] / "backend"
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "retrieval_set.json").read_text())
-# Proposed in TDD §4.2, to be confirmed by the group (W2-04 "done when").
+# W2-04's "done when", agreed by the group on 2026-12-05 (TDD §4.2): hybrid search
+# reaches it and does at least as well as dense-only.
 RECALL_AT_5_TARGET = 0.9
 
 
@@ -478,6 +479,7 @@ async def test_recall_at_5_live(migrated: URL) -> None:
         await corpus_store.close()
     print(f"Recall@5 over {len(FIXTURE['queries'])} queries (MODEL_EMBEDDING): {recall}")
     assert recall["full"] >= RECALL_AT_5_TARGET
+    assert recall["full"] >= recall[DENSE_ONLY]
 
 
 # --- Units without a database ---------------------------------------------------
