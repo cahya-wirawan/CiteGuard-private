@@ -108,7 +108,7 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
           />
         )}
         <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-2">
+          <div className="grid content-start gap-2">
             <Label htmlFor={`${id}-chapter`}>Chapter</Label>
             {typed ? (
               <Input
@@ -155,7 +155,7 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
               </p>
             )}
           </div>
-          <div className="grid gap-2">
+          <div className="grid content-start gap-2">
             <Label htmlFor={`${id}-bib`}>Bibliography</Label>
             {typed ? (
               <Input
