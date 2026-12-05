@@ -98,6 +98,11 @@ const PAGES: { name: string; path: string; ready: () => Promise<unknown>; sessio
     path: `/dev/workbench?claim=${report.claims[0]!.claim_id}`,
     ready: () => screen.findByRole("region", { name: "Revision" }),
   },
+  {
+    name: "benchmarks",
+    path: "/benchmarks",
+    ready: () => screen.findByRole("heading", { name: "Ablations" }),
+  },
   { name: "404", path: "/no/such/page", ready: () => screen.findByText("Page not found") },
 ];
 

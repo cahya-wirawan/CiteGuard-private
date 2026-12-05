@@ -8,6 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- The benchmark dashboard (W4-07) at `/benchmarks`, linked from the header. It shows the results files committed in `benchmarks/results/`, read when the frontend is built: the ablations grouped by suite (one column per profile, every `ablation compare` metric, mean with minimum and maximum over repeated runs, detection rate per failure mode), the memory protocol, the injection runs and the injection defences, plus a list of every file. Development runs, whose strong tier was the fast model, are marked. The frontend image now copies `benchmarks/results/*.json`.
 - Blind labelling of the benchmark's corrupted twins (W2-14, EVALUATION.md "Labelling procedure" steps 3 and 4):
   - `python -m citeguard_bench blind sheet --labeller X` gives each member a sheet, `benchmarks/data/blind/X.csv`, with the reviewed twins they may label: never a pair whose claim they wrote, drafted or reviewed. The sheet shows no expected label.
   - `blind score` records the expected labels, prints the agreement, Cohen's kappa and the disagreements, and checks third-member resolutions.

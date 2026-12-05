@@ -9,6 +9,8 @@ COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml 
 # corepack installs the pnpm version pinned in package.json ("packageManager").
 RUN corepack enable && pnpm install --frozen-lockfile
 COPY frontend/ ./
+# The benchmark dashboard (W4-07) summarises the committed results files at build time.
+COPY benchmarks/results/ /build/benchmarks/results/
 RUN pnpm build
 
 # The unprivileged variant runs nginx as a non-root user, so it listens on 8080.

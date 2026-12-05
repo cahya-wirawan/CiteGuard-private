@@ -4,6 +4,7 @@ the comparison of results files. Nothing here calls a model; the per-claim
 workflow runs with scripted stand-ins for the agents."""
 
 import json
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -320,6 +321,48 @@ def test_two_profiles_side_by_side(suite_dir: Path) -> None:
     detection = next(line for line in table.splitlines() if line.startswith("| Error detection F1"))
     assert detection == "| Error detection F1 | 1.000 | 0.000 |"
     assert "different models" not in table
+
+
+DASHBOARD_FIXTURES = (
+    Path(__file__).resolve().parents[2]
+    / "frontend"
+    / "src"
+    / "test"
+    / "fixtures"
+    / "ablation-results"
+)
+
+
+def test_the_dashboard_fixtures_are_real_results_files(suite_dir: Path) -> None:
+    """The benchmark dashboard (W4-07) reads results files as the runner writes them;
+    its tests use these, recorded here from the fictional suite. `UPDATE_GOLDEN=1`
+    writes them again."""
+    runs = {
+        "full-1": ("full", "2026-12-01", claim_verdicts(suite_dir, "CONTRADICTED")),
+        "full-2": ("full", "2026-12-02", claim_verdicts(suite_dir, "PARTIALLY_SUPPORTED")),
+        "dense-only": ("dense-only", "2026-12-03", claim_verdicts(suite_dir, "SUPPORTED")),
+    }
+    for name, (profile, day, predictions) in runs.items():
+        result = document(suite_dir, profile, predictions)
+        result["metadata"] = {
+            "protocol": "ablation", "profile": profile, "suite": "fictional-suite",
+            "suite_sha256": result["metadata"]["suite_sha256"], "claims": 4,
+            "git_commit": "0" * 40, "version": "0.0.0", "concurrency": 4,
+            "hidden_text_filter": True,
+            "models": {"fast": "fixture/fast", "strong": "fixture/strong",
+                       "embedding": "fixture/embed"},
+            "prompt_sha256": {}, "traced": False, "trace_tags": [],
+            "started_at": f"{day}T10:00:00+00:00",
+        }  # fmt: skip
+        check_golden(DASHBOARD_FIXTURES / f"{day}-ablation-fictional-{name}.json", result)
+
+
+def check_golden(path: Path, document: Any) -> None:
+    text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    if os.environ.get("UPDATE_GOLDEN"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    assert path.read_text() == text, "run with UPDATE_GOLDEN=1 to record it again"
 
 
 def test_files_of_different_suites_are_not_compared(suite_dir: Path) -> None:
