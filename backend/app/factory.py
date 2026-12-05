@@ -13,6 +13,7 @@ from pydantic import ValidationError
 import app as app_package
 from app.api import (
     audits,
+    discovery,
     files,
     graph,
     health,
@@ -100,6 +101,7 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     v1.include_router(health.router)
     v1.include_router(projects.router)
     v1.include_router(papers.router)
+    v1.include_router(discovery.router)
     v1.include_router(audits.router)
     v1.include_router(files.router)
     v1.include_router(patches.router)

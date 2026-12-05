@@ -204,6 +204,11 @@ services:
       PROJECTS_ROOT: /data/projects
       # Chapters and .bib files uploaded or pasted in the browser (POST /projects/{id}/files).
       THESIS_UPLOADS_ROOT: /data/uploads
+      # Finding a chapter's cited papers (POST /projects/{id}/papers/discover and /lookup).
+      LATEX_MCP_URL: http://latex-mcp:8001/mcp
+      LATEX_MCP_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
+      ACADEMIC_MCP_URL: http://academic-search-mcp:8003/mcp
+      ACADEMIC_MCP_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

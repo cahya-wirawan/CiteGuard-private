@@ -35,6 +35,10 @@ def _empty_is_none(value: Any) -> Any:
     return None if value == "" else value
 
 
+def _secret(value: SecretStr | None) -> str:
+    return value.get_secret_value() if value is not None else ""
+
+
 CommaSeparated = Annotated[list[str], NoDecode, BeforeValidator(_split_comma)]
 OptionalStr = Annotated[str | None, BeforeValidator(_empty_is_none)]
 OptionalSecret = Annotated[SecretStr | None, BeforeValidator(_empty_is_none)]
@@ -69,6 +73,13 @@ class Settings(BaseSettings):
     # reads the same directory (the thesis_uploads volume in Compose). Unset,
     # uploads answer 503 and only the project directory is listed.
     thesis_uploads_root: OptionalPath = None
+    # Finding a chapter's cited papers (POST /projects/{id}/papers/discover and
+    # /lookup, W4-01): the API asks latex-mcp for the cite keys and
+    # academic-search-mcp for each paper. Unset, those routes answer 503.
+    latex_mcp_url: OptionalStr = None
+    latex_mcp_token: OptionalSecret = None
+    academic_mcp_url: OptionalStr = None
+    academic_mcp_token: OptionalSecret = None
     # The knowledge graph (TDD §5.2), read by the lineage and graph views
     # (W3-08). The API only reads it; the ingest worker writes it.
     neo4j_uri: str = DEFAULT_NEO4J_URI
@@ -114,6 +125,8 @@ class Settings(BaseSettings):
                 "RABBITMQ_URL": self.rabbitmq_url,
                 "NEO4J_PASSWORD": self.neo4j_password.get_secret_value(),
                 "JWT_SECRET_KEY": self.jwt_secret_value,
+                "LATEX_MCP_TOKEN": _secret(self.latex_mcp_token),
+                "ACADEMIC_MCP_TOKEN": _secret(self.academic_mcp_token),
             },
         )
         if "*" in self.cors_origins:
