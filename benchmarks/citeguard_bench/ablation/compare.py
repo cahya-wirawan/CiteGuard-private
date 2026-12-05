@@ -14,6 +14,7 @@ Row = tuple[str, Callable[[Scores], float | int | None], str]
 
 ROWS: Final[tuple[Row, ...]] = (
     ("Macro-F1", lambda s: s.accuracy.macro_f1, "ratio"),
+    ("Exact match", lambda s: s.accuracy.exact_match, "ratio"),
     ("Error detection F1", lambda s: s.accuracy.error_detection.f1, "ratio"),
     ("Pair accuracy", lambda s: s.accuracy.pair_accuracy, "ratio"),
     ("Extraction recall", lambda s: s.accuracy.extraction_recall, "ratio"),

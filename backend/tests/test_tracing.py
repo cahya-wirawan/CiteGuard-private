@@ -4,6 +4,7 @@ spans with an OpenTelemetry provider of their own. One audit as one trace across
 the API, RabbitMQ, the worker, the agents and the MCP servers (W3-02) is tested
 end to end in `test_audit_one.py` (`test_one_audit_is_one_trace`)."""
 
+import contextlib
 import os
 from collections.abc import Iterator
 from typing import Any, cast
@@ -290,6 +291,32 @@ def test_a_message_without_a_context_starts_a_new_trace(headers: dict[str, Any] 
 
 
 # --- the check script ---------------------------------------------------------
+
+
+def test_the_audit_trace_is_tagged_with_its_profile_and_extra_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    @contextlib.contextmanager
+    def record(**attributes: Any) -> Iterator[None]:
+        seen.append(attributes)
+        yield
+
+    monkeypatch.setattr(tracing, "propagate_attributes", record)
+    with tracing.audit_span(
+        audit_run_id="run", project_id="project", ablation_profile="mono", user_id=None,
+        parent=None, extra_tags=("ablation", "ablation-run:abc"),
+    ):  # fmt: skip
+        pass
+    with tracing.audit_span(
+        audit_run_id="run", project_id="project", ablation_profile="full", user_id=None,
+        parent=None,
+    ):  # fmt: skip
+        pass
+    assert [a["tags"] for a in seen] == [
+        ["profile:mono", "ablation", "ablation-run:abc"], ["profile:full"],
+    ]  # fmt: skip
 
 
 def test_check_without_keys_exits_cleanly(

@@ -347,6 +347,66 @@ def corpus_search(
 # --- the run --------------------------------------------------------------------------
 
 
+class TraceScore(BaseModel):
+    """One LangFuse score of a chapter's trace (TDD §10.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trace_id: str
+    file: ChapterFile
+    name: str
+    value: float
+
+
+class ScoreSink(Protocol):
+    """The part of the LangFuse client that writes scores."""
+
+    def create_score(
+        self, *, name: str, value: float, trace_id: str, data_type: Any, comment: str
+    ) -> None: ...
+
+    def flush(self) -> None: ...
+
+
+def trace_scores(
+    suite: Suite,
+    predictions: Sequence[Prediction],
+    chapters: Sequence["ChapterRun"],
+    paper_texts: Mapping[str, str],
+) -> list[TraceScore]:
+    """The automated eval scores of TDD §10.2 for each chapter's trace, over the
+    chapter's own claims: `verdict_exact_match`, `quote_groundedness` and
+    `numeric_delta_accuracy` (left out where it is undefined). A chapter without
+    a trace (tracing off, or not sampled) gets none."""
+    found: list[TraceScore] = []
+    for chapter in chapters:
+        if chapter.trace_id is None:
+            continue
+        claims = [c for c in suite.claims if c.file == chapter.file]
+        own = [p for p in predictions if p.file == chapter.file]
+        scores = score(claims, own, papers=suite.papers, paper_texts=paper_texts)
+        values = {
+            "verdict_exact_match": scores.accuracy.exact_match,
+            "quote_groundedness": scores.grounding.quote_groundedness,
+            "numeric_delta_accuracy": scores.grounding.numeric_delta_accuracy,
+        }
+        found += [
+            TraceScore(trace_id=chapter.trace_id, file=chapter.file, name=name, value=value)
+            for name, value in values.items()
+            if value is not None
+        ]
+    return found
+
+
+def send_scores(sink: ScoreSink, scores: Sequence[TraceScore], comment: str) -> None:
+    for item in scores:
+        sink.create_score(
+            name=item.name, value=item.value, trace_id=item.trace_id, data_type="NUMERIC",
+            comment=comment,
+        )  # fmt: skip
+    sink.flush()
+
+
 class ChapterRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -449,19 +509,28 @@ def agent_models(fast: str, strong: str) -> dict[str, str]:
 
 
 async def run_profile(
-    directory: Path, projects_root: Path, profile: AblationProfile
+    directory: Path, projects_root: Path, profile: AblationProfile, *, trace: bool = True
 ) -> dict[str, Any]:
     """The live run of `profile` over the suite in `directory`; returns the
-    results with their metadata, predictions, retrieval checks and scores."""
+    results with their metadata, predictions, retrieval checks and scores.
+
+    With the LangFuse keys set and `trace` on, each chapter's audit is one trace
+    tagged `ablation` and `ablation-run:<id>` (besides `profile:<name>`), and the
+    run's scores are written on those traces (TDD §10.2)."""
     from app.audit.extraction_cache import SqlExtractionCache
     from app.audit.pipeline import ClaimExtraction, ClaimPipeline
     from app.audit.sessions import adk_session_service
     from app.audit.settings import AuditSettings
     from app.ingest.settings import IngestSettings
     from app.pipeline.cache import SqlClaimCache
+    from app.tracing import instrument_agents, require_tracing
     from app.workers.ingest_worker import ingest_service
 
     suite = load_suite(directory)
+    tracing = require_tracing() if trace else None
+    if tracing is not None:
+        instrument_agents()
+    tags = ("ablation", f"ablation-run:{uuid.uuid4().hex[:12]}")
     ingest_settings = IngestSettings()
     audit_settings = AuditSettings()
     config = audit_settings.agent_config()
@@ -482,6 +551,8 @@ async def run_profile(
             "embedding": ingest_settings.model_embedding,
         },
         "prompt_sha256": prompt_hashes(),
+        "traced": tracing is not None,
+        "trace_tags": list(tags) if tracing is not None else [],
         "started_at": datetime.now(UTC).isoformat(),
     }
     async with ingest_service(ingest_settings) as ingest:
@@ -510,7 +581,7 @@ async def run_profile(
 
         auditor = ChapterAuditor(
             sessions, extractor, pipelines, NullPublisher(),
-            concurrency=audit_settings.audit_claim_concurrency,
+            concurrency=audit_settings.audit_claim_concurrency, trace_tags=tags,
         )  # fmt: skip
         try:
             chapters, predictions = await run_suite(
@@ -533,6 +604,10 @@ async def run_profile(
     scores = score(
         suite.claims, predictions, papers=suite.papers, paper_texts=texts, retrieval_checks=checks
     )
+    if tracing is not None:
+        sent = trace_scores(suite, predictions, chapters, texts)
+        send_scores(tracing.client, sent, comment=f"ablation {profile.value}, {tags[1]}")
+        metadata["langfuse_scores"] = [s.model_dump(mode="json") for s in sent]
     metadata["project_id"] = str(project.project_id)
     metadata["finished_at"] = datetime.now(UTC).isoformat()
     return results_document(metadata, chapters, predictions, checks, scores)

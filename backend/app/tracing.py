@@ -35,7 +35,7 @@ keys there is no tracer provider: every span is a no-op and nothing is sent.
 """
 
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Final
@@ -291,9 +291,11 @@ def audit_span(
     ablation_profile: str,
     user_id: str | None,
     parent: Context | None,
+    extra_tags: Sequence[str] = (),
 ) -> Iterator[Span]:
     """The worker's span of one chapter audit, a child of the API's span when the
-    message carried its context. Attributes per TDD §10.2."""
+    message carried its context. Attributes per TDD §10.2; the trace is tagged
+    `profile:<ablation_profile>` and with `extra_tags`."""
     attributes = {
         "audit_run_id": audit_run_id,
         "project_id": project_id,
@@ -317,7 +319,7 @@ def audit_span(
                 "project_id": project_id,
                 "ablation_profile": ablation_profile,
             },
-            tags=[f"profile:{ablation_profile}"],
+            tags=[f"profile:{ablation_profile}", *extra_tags],
         ),
     ):
         yield span
