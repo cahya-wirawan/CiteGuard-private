@@ -1,7 +1,7 @@
 /* W3-11: every page passes axe's WCAG 2.2 A/AA rules without a serious or
    critical violation, in the light and the dark theme (src/test/axe.ts). */
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -77,6 +77,16 @@ const PAGES: { name: string; path: string; ready: () => Promise<unknown>; sessio
     name: "project",
     path: `/projects/${PROJECT.id}`,
     ready: () => screen.findByRole("link", { name: new RegExp(report.file_path) }),
+  },
+  {
+    name: "project with the upload panel",
+    path: `/projects/${PROJECT.id}`,
+    ready: async () => {
+      await screen.findByRole("link", { name: new RegExp(report.file_path) });
+      fireEvent.click(screen.getByRole("button", { name: "Upload or paste a chapter" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Paste text" }));
+      return screen.findByLabelText("Chapter (LaTeX)");
+    },
   },
   {
     name: "corpus",

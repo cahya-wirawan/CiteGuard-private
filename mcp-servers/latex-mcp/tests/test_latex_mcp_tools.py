@@ -402,3 +402,81 @@ async def test_tools_are_listed_as_read_only(client: Client[Any]) -> None:
     }
     for tool in tools.values():
         assert tool.annotations is not None and tool.annotations.read_only_hint is True
+
+
+# --- uploaded files (THESIS_UPLOADS_ROOT) -------------------------------------
+
+
+def _uploads(tmp_path: Path, project_id: str = PROJECT_ID) -> tuple[Path, Path]:
+    """An uploads root holding the sample chapter and .bib as one upload."""
+    root = tmp_path / "uploads"
+    version = root / project_id / "uploads" / "20261205-120000"
+    version.mkdir(parents=True)
+    shutil.copy(FIXTURES / "sample" / CHAPTER, version / "related-work.tex")
+    shutil.copy(FIXTURES / "sample" / "references.bib", version / "references.bib")
+    return root, version
+
+
+async def test_uploaded_files_are_read_from_the_uploads_root(
+    tmp_path: Path, projects_root: Path
+) -> None:
+    uploads, _ = _uploads(tmp_path)
+    async with Client(build_server("token", projects_root, uploads)) as c:
+        uploaded = await call(
+            c, "parse_latex_section", file_path="uploads/20261205-120000/related-work.tex"
+        )
+        assert uploaded == await call(c, "parse_latex_section", file_path=CHAPTER)
+        entry = await call(
+            c,
+            "resolve_bibtex_key",
+            bib_path="./uploads/20261205-120000/references.bib",
+            cite_key="okafor2019",
+        )
+        assert entry["cite_key"] == "okafor2019"
+        lines = await call(
+            c,
+            "read_latex_lines",
+            file_path="uploads/20261205-120000/related-work.tex",
+            line_start=1,
+            line_end=1,
+        )
+        assert lines["file_path"] == "uploads/20261205-120000/related-work.tex"
+
+
+async def test_a_project_with_only_uploads_is_known(tmp_path: Path) -> None:
+    other = "0190a5f1-0000-7000-8000-000000000003"
+    uploads, _ = _uploads(tmp_path, other)
+    async with Client(build_server("token", tmp_path / "projects", uploads)) as c:
+        result = await c.call_tool(
+            "parse_latex_section",
+            {"project_id": other, "file_path": "uploads/20261205-120000/related-work.tex"},
+        )
+        assert result.structured_content
+        with pytest.raises(ToolError, match="no such file"):
+            await c.call_tool("parse_latex_section", {"project_id": other, "file_path": CHAPTER})
+
+
+async def test_uploads_stay_inside_their_project(tmp_path: Path, projects_root: Path) -> None:
+    uploads, version = _uploads(tmp_path)
+    other = "0190a5f1-0000-7000-8000-000000000004"
+    _, foreign = _uploads(tmp_path / "other", other)
+    (version / "link.tex").symlink_to(foreign / "related-work.tex")
+    (version / "checkout.tex").symlink_to(projects_root / PROJECT_ID / CHAPTER)
+    async with Client(build_server("token", projects_root, uploads)) as c:
+        with pytest.raises(ToolError, match="leaves the project directory"):
+            await call(c, "parse_latex_section", file_path="uploads/20261205-120000/link.tex")
+        # Out of the uploads directory, even into the project's own checkout.
+        with pytest.raises(ToolError, match="leaves the project directory"):
+            await call(c, "parse_latex_section", file_path="uploads/20261205-120000/checkout.tex")
+        with pytest.raises(ToolError, match="must not contain"):
+            await call(c, "parse_latex_section", file_path="uploads/../chapters/related-work.tex")
+
+
+async def test_without_an_uploads_root_uploads_is_an_ordinary_directory(
+    projects_root: Path, client: Client[Any]
+) -> None:
+    (projects_root / PROJECT_ID / "uploads").mkdir()
+    shutil.copy(
+        projects_root / PROJECT_ID / CHAPTER, projects_root / PROJECT_ID / "uploads" / "x.tex"
+    )
+    assert await call(client, "parse_latex_section", file_path="uploads/x.tex")

@@ -323,7 +323,9 @@ docker compose --profile workers down             # stop it; add --volumes to de
 Then, in the browser at http://localhost:5173:
 
 1. Log in with the demo account (or register one) and create a project. Its page shows the project ID in the address bar.
-2. Put the thesis into `projects/<project id>/` on the host (for example `projects/<project id>/chapters/related-work.tex` and `references.bib`). The directory is mounted read-only into the containers; `PROJECTS_DIR` moves it elsewhere.
+2. Give the project its chapter, in one of two ways:
+   - **In the browser:** on the project page, under **Audit a chapter**, select **Upload or paste a chapter**. Choose the chapter's `.tex` file and its `.bib`, or paste their text. Each upload is kept as a new version under `uploads/`, and a chapter split over several files (`\input`) has to be pasted or uploaded as one file.
+   - **On the host:** put the thesis into `projects/<project id>/` (for example `projects/<project id>/chapters/related-work.tex` and `references.bib`). The directory is mounted read-only into the containers; `PROJECTS_DIR` moves it elsewhere.
 3. Upload the cited papers' PDFs on the project's **Corpus** page and wait until they are indexed.
 4. Back on the project page, choose the chapter (and optionally a section) and select **Start the audit**. The workbench opens and fills in claim by claim; the telemetry drawer below it shows each claim's agent steps, the tokens and cache hits, and, with LangFuse keys set, a link to the run's trace.
 
@@ -367,6 +369,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `LATEX_MCP_URL`, `CORPUS_MCP_URL`, `ACADEMIC_MCP_URL` | Where the agents reach the MCP servers (optional; defaults `http://127.0.0.1:8001/mcp` to `8003`, servers run on the host) |
 | `AUDIT_CLAIM_CONCURRENCY` | How many claims of one run the audit worker audits at a time (optional; default 4, 1 to 32) |
 | `PROJECTS_DIR` | The host directory with the thesis projects, one subdirectory per project ID, mounted read-only into `latex-mcp` and the API (optional; default `./projects`) |
+| `THESIS_UPLOADS_ROOT` | Where the API stores chapters and `.bib` files uploaded or pasted on the project page, and where `latex-mcp` reads them (Compose sets `/data/uploads`, the `thesis_uploads` volume). Without it the API accepts no uploads and only the project directory is listed |
 | `PROJECTS_ROOT` | Where `latex-mcp` and the API read thesis projects inside their process (Compose sets `/data/projects`, the mount of `PROJECTS_DIR`). `latex-mcp` defaults to `/data/projects`; the API reads no files without it, and the workbench then shows the claims without the chapter's text |
 | `API_HOST_PORT`, `FRONTEND_HOST_PORT` | The host ports of the API and the frontend in Compose (optional; defaults 18000 and 5173) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Trace export to LangFuse Cloud for the API, the audit worker and the MCP servers (optional; tracing is off when they are empty, and keys LangFuse refuses stop the service). One audit is one trace (TDD §10.2). `uv run python -m app.tracing_check` sends one test span |

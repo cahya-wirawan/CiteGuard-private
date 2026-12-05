@@ -151,3 +151,111 @@ test("a queued audit without an audit worker says what it is waiting for", async
   expect(notice).toHaveTextContent("No audit worker is running");
   expect(within(await screen.findByRole("list")).getByRole("link")).toHaveTextContent("Queued");
 });
+
+test("a chapter and its .bib are uploaded and the audit form selects them", async () => {
+  let form: FormData | null = null;
+  let sent: unknown = null;
+  const uploaded = {
+    chapter: { path: "uploads/20261205-183012/related-work.tex", size: 30 },
+    bibliography: { path: "uploads/20261205-183012/references.bib", size: 20 },
+  };
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, {
+        items: form ? [uploaded.chapter, uploaded.bibliography] : [],
+        truncated: false,
+      }),
+    );
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/files`, (body) => {
+      form = body as FormData;
+      return json(201, uploaded);
+    });
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/audits`, (body) => {
+      sent = body;
+      return json(202, run(1, { file_path: uploaded.chapter.path }));
+    });
+  });
+
+  // With no chapter to choose, the upload panel is open from the start.
+  const panel = await screen.findByRole("form", { name: "Upload or paste a chapter" });
+  const add = within(panel).getByRole("button", { name: "Add the chapter" });
+  expect(add).toBeDisabled();
+  await user.upload(
+    within(panel).getByLabelText("Chapter (.tex)"),
+    new File(["Text \\cite{x}.\n"], "related-work.tex", { type: "text/x-tex" }),
+  );
+  await user.upload(
+    within(panel).getByLabelText("Bibliography (.bib, optional)"),
+    new File(["@misc{x, title={X}}\n"], "references.bib"),
+  );
+  await user.click(add);
+
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Upload or paste a chapter" })).toBeNull());
+  expect((form!.get("chapter") as File).name).toBe("related-work.tex");
+  expect((form!.get("bibliography") as File).name).toBe("references.bib");
+  expect(screen.getByLabelText("Chapter")).toHaveValue(uploaded.chapter.path);
+  expect(screen.getByLabelText("Bibliography")).toHaveValue(uploaded.bibliography.path);
+
+  await user.click(screen.getByRole("button", { name: "Start the audit" }));
+  expect(await screen.findByText(`Workbench of ${run(1, {}).id}`)).toBeInTheDocument();
+  expect(sent).toEqual({ file_path: uploaded.chapter.path, bib_path: uploaded.bibliography.path });
+});
+
+test("pasted text is sent as a chapter file, and refusals are explained", async () => {
+  const forms: FormData[] = [];
+  const { user } = setup((fake) => {
+    const pastedFile = { path: "uploads/20261205-183100/chapter.tex", size: 17 };
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, {
+        items: [...(forms.length === 2 ? [pastedFile] : []), { path: "chapters/intro.tex", size: 10 }],
+        truncated: false,
+      }),
+    );
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/files`, (body) => {
+      forms.push(body as FormData);
+      return forms.length === 1
+        ? problem(422, "not_utf8", "The chapter is not UTF-8 text.")
+        : json(201, { chapter: { path: "uploads/20261205-183100/chapter.tex", size: 17 }, bibliography: null });
+    });
+  });
+
+  // A chapter is listed, so the panel starts closed.
+  const chapter = await screen.findByLabelText("Chapter");
+  await waitFor(() => expect(chapter).toHaveValue("chapters/intro.tex"));
+  expect(screen.queryByRole("form", { name: "Upload or paste a chapter" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Upload or paste a chapter" }));
+  const panel = screen.getByRole("form", { name: "Upload or paste a chapter" });
+  await user.click(within(panel).getByRole("radio", { name: "Paste text" }));
+  await user.type(within(panel).getByLabelText("Chapter (LaTeX)"), "Pasted sentence.");
+  await user.click(within(panel).getByRole("button", { name: "Add the chapter" }));
+
+  expect(await within(panel).findByText("The chapter is not UTF-8 text.")).toBeInTheDocument();
+  const first = forms[0]!.get("chapter") as File;
+  expect(first.name).toBe("chapter.tex");
+  // jsdom's File has no text(); FileReader reads it.
+  const text = await new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(first);
+  });
+  expect(text).toBe("Pasted sentence.");
+  expect(forms[0]!.get("bibliography")).toBeNull();
+
+  await user.click(within(panel).getByRole("button", { name: "Add the chapter" }));
+  await waitFor(() => expect(chapter).toHaveValue("uploads/20261205-183100/chapter.tex"));
+  // The listed bibliography choice is kept when no .bib was sent.
+  expect(screen.getByLabelText("Bibliography")).toHaveValue("");
+});
+
+test("a server that keeps no uploads says so", async () => {
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items: [], truncated: false }));
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/files`, () =>
+      problem(503, "uploads_unavailable", "This server does not accept thesis uploads."),
+    );
+  });
+  const panel = await screen.findByRole("form", { name: "Upload or paste a chapter" });
+  await user.upload(within(panel).getByLabelText("Chapter (.tex)"), new File(["x"], "c.tex"));
+  await user.click(within(panel).getByRole("button", { name: "Add the chapter" }));
+  expect(await within(panel).findByText(/does not accept uploaded chapters/)).toBeInTheDocument();
+});

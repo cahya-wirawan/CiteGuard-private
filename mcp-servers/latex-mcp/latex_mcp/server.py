@@ -1,7 +1,9 @@
 """The latex-mcp server: thesis sources and diffs (TDD §4.1).
 
 Thesis files are read from PROJECTS_ROOT/{project_id} (in Compose the
-read-only mount /data/projects) and never written: `generate_latex_diff`
+read-only mount /data/projects), and the files an author uploaded through the
+API (paths under `uploads/`) from THESIS_UPLOADS_ROOT/{project_id} (the
+thesis_uploads volume, also mounted read-only here). They are never written: `generate_latex_diff`
 returns a patch for the user to review, and `read_latex_lines` gives
 `revision_patcher` the exact lines it rewrites.
 
@@ -53,9 +55,13 @@ def _check_project(project_id: str) -> None:
         raise ToolError("project_id is not the project of this audit run")
 
 
-def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> FastMCP:
+def build_server(
+    token: str,
+    projects_root: Path = DEFAULT_PROJECTS_ROOT,
+    uploads_root: Path | None = None,
+) -> FastMCP:
     server = create_server(NAME, __version__, token, INSTRUCTIONS)
-    files = ProjectFiles(projects_root)
+    files = ProjectFiles(projects_root, uploads_root)
 
     @server.tool(annotations={"readOnlyHint": True})
     def parse_latex_section(
@@ -159,4 +165,5 @@ def build_server(token: str, projects_root: Path = DEFAULT_PROJECTS_ROOT) -> Fas
 
 def main() -> None:
     root = Path(os.environ.get("PROJECTS_ROOT") or DEFAULT_PROJECTS_ROOT)
-    serve(build_server(load_token(), root), PORT)
+    uploads = os.environ.get("THESIS_UPLOADS_ROOT")
+    serve(build_server(load_token(), root, Path(uploads) if uploads else None), PORT)

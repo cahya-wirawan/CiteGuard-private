@@ -88,17 +88,20 @@ def test_only_the_api_and_the_frontend_face_the_browser() -> None:
 
 
 def test_thesis_projects_and_stored_papers_are_mounted_read_only() -> None:
+    stores = ("paper_storage:", "thesis_uploads:")
     mounts = [
         (name, volume)
         for name, service in SERVICES.items()
         for volume in service.get("volumes", [])
-        if "PROJECTS_DIR" in volume or volume.startswith("paper_storage:")
+        if "PROJECTS_DIR" in volume or volume.startswith(stores)
     ]
     readers = {name for name, volume in mounts if "PROJECTS_DIR" in volume}
     assert readers == {"latex-mcp", "backend-api"}
+    uploads = {name for name, volume in mounts if volume.startswith("thesis_uploads:")}
+    assert uploads == {"latex-mcp", "backend-api"}
     for name, volume in mounts:
-        # backend-api stores uploaded papers; every other mount is read-only.
-        if not (name == "backend-api" and volume.startswith("paper_storage:")):
+        # backend-api stores uploaded papers and chapters; every other mount is read-only.
+        if not (name == "backend-api" and volume.startswith(stores)):
             assert volume.endswith(":ro"), f"{name} mounts {volume} writable"
 
 

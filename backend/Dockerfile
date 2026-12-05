@@ -54,9 +54,9 @@ RUN if [ -n "${UV_EXTRAS}" ]; then \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
-# The paper_storage volume is mounted here. An empty named volume takes this
-# directory's owner, so the non-root API can write uploads to it.
-RUN mkdir -p /data/papers && chown app:app /data/papers
+# The paper_storage and thesis_uploads volumes are mounted here. An empty named
+# volume takes its directory's owner, so the non-root API can write uploads to it.
+RUN mkdir -p /data/papers /data/uploads && chown app:app /data/papers /data/uploads
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/docling-models /app/docling-models

@@ -4,7 +4,15 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, ApiError, type AuditRunListItem, type AuditStart } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  type AuditRunListItem,
+  type AuditStart,
+  type ProjectFile,
+  type ThesisUpload,
+  type UploadedFiles,
+} from "@/lib/api";
 
 export const auditsKey = (projectId: string) => ["audits", projectId] as const;
 export const filesKey = (projectId: string) => ["project-files", projectId] as const;
@@ -27,6 +35,27 @@ export function useProjectFiles(projectId: string) {
     queryFn: () => api.listFiles(projectId),
     // 503 projects_unavailable is how the API is configured, not a passing failure.
     retry: (failures, error) => !(error instanceof ApiError) && failures < 2,
+  });
+}
+
+/** Uploads a chapter (and its .bib). The new files are put at the top of the
+ * cached listing at once, as the API lists them, so they can be chosen before the
+ * listing is fetched again. */
+export function useUploadThesisFiles(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (upload: ThesisUpload) => api.uploadThesisFiles(projectId, upload),
+    onSuccess: (uploaded: UploadedFiles) => {
+      const added = [uploaded.chapter, ...(uploaded.bibliography ? [uploaded.bibliography] : [])];
+      queryClient.setQueryData<{ items: ProjectFile[]; truncated: boolean }>(
+        filesKey(projectId),
+        (listing) => ({
+          items: [...added, ...(listing?.items ?? [])],
+          truncated: listing?.truncated ?? false,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: filesKey(projectId) });
+    },
   });
 }
 
