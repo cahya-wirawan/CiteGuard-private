@@ -142,7 +142,7 @@ def longest_shared_run(claim: str, quote: str) -> int:
     return best
 
 
-def _number_in(value: str, text: str) -> bool:
+def number_in(value: str, text: str) -> bool:
     return re.search(rf"(?<![\d.]){re.escape(value)}(?![\d])", text) is not None
 
 
@@ -242,11 +242,11 @@ def check_claims(directory: Path, report: Report, papers: list[PaperRecord]) -> 
                 f"{where}: shares {run} consecutive words with its quote; paraphrase it"
             )
         if claim.is_numeric and claim.gold_value_paper and claim.gold_value_claim:
-            if not _number_in(claim.gold_value_paper, claim.gold_quote):
+            if not number_in(claim.gold_value_paper, claim.gold_quote):
                 report.warnings.append(
                     f"{where}: gold_value_paper {claim.gold_value_paper} is not in gold_quote"
                 )
-            if not _number_in(claim.gold_value_claim, claim.claim_text):
+            if not number_in(claim.gold_value_claim, claim.claim_text):
                 report.warnings.append(
                     f"{where}: gold_value_claim {claim.gold_value_claim} is not in claim_text"
                 )
