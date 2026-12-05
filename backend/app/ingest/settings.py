@@ -7,6 +7,7 @@ LiteLLM server, or with development connection strings in production.
 from pathlib import Path
 from typing import Literal
 
+from citeguard_contracts.deployment import production_problems
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -67,18 +68,15 @@ class IngestSettings(BaseSettings):
         problems: list[str] = []
         if not self.litellm_base_url or self.litellm_api_key is None:
             problems.append("the ingest worker needs LITELLM_BASE_URL and LITELLM_API_KEY")
-        if self.environment == "production" and self.database_url == DEFAULT_DATABASE_URL:
-            problems.append("ENVIRONMENT=production needs DATABASE_URL set explicitly")
-        if self.environment == "production" and self.rabbitmq_url == DEFAULT_RABBITMQ_URL:
-            problems.append("ENVIRONMENT=production needs RABBITMQ_URL set explicitly")
-        if self.environment == "production" and (
-            self.postgres_password.get_secret_value() == DEV_LIGHTRAG_DB_PASSWORD
-        ):
-            problems.append("ENVIRONMENT=production needs POSTGRES_PASSWORD (LightRAG's role)")
-        if self.environment == "production" and (
-            self.neo4j_password.get_secret_value() == DEV_NEO4J_PASSWORD
-        ):
-            problems.append("ENVIRONMENT=production needs NEO4J_PASSWORD set explicitly")
+        problems += production_problems(
+            self.environment,
+            {
+                "DATABASE_URL": self.database_url,
+                "RABBITMQ_URL": self.rabbitmq_url,
+                "POSTGRES_PASSWORD": self.postgres_password.get_secret_value(),  # LightRAG's role
+                "NEO4J_PASSWORD": self.neo4j_password.get_secret_value(),
+            },
+        )
         if problems:
             raise ValueError("; ".join(problems))
         return self

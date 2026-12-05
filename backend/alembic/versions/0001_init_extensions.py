@@ -21,15 +21,15 @@ DEV_LIGHTRAG_PASSWORD = "citeguard_lightrag_dev"
 
 
 def lightrag_password() -> str:
-    password = os.environ.get("LIGHTRAG_DB_PASSWORD")
-    if password:
-        return password
-    if os.environ.get("ENVIRONMENT") == "production":
+    password = os.environ.get("LIGHTRAG_DB_PASSWORD") or DEV_LIGHTRAG_PASSWORD
+    # Compose passes its fallback when the variable is unset, so the
+    # development value is refused, not only an empty one (W4-08).
+    if password == DEV_LIGHTRAG_PASSWORD and os.environ.get("ENVIRONMENT") == "production":
         raise RuntimeError(
             "LIGHTRAG_DB_PASSWORD must be set when ENVIRONMENT=production: the migration "
             f"creates the database role {LIGHTRAG_ROLE} with it."
         )
-    return DEV_LIGHTRAG_PASSWORD
+    return password
 
 
 def upgrade() -> None:

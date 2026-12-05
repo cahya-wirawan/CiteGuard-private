@@ -254,5 +254,10 @@ def test_production_refuses_the_development_lightrag_password(
     with pytest.raises(RuntimeError, match="LIGHTRAG_DB_PASSWORD"):
         migration.lightrag_password()
 
+    # The compose file's fallback, passed when the variable is unset.
+    monkeypatch.setenv("LIGHTRAG_DB_PASSWORD", "citeguard_lightrag_dev")
+    with pytest.raises(RuntimeError, match="LIGHTRAG_DB_PASSWORD"):
+        migration.lightrag_password()
+
     monkeypatch.setenv("LIGHTRAG_DB_PASSWORD", "s3cret")
     assert migration.lightrag_password() == "s3cret"

@@ -1,6 +1,7 @@
 """Alembic environment: async engine, application tables in `public` only."""
 
 import asyncio
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -10,6 +11,7 @@ from alembic import context
 from app.db import models  # noqa: F401
 from app.db.base import Base
 from app.db.session import database_url as default_database_url
+from citeguard_contracts.deployment import production_problems
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
@@ -24,8 +26,15 @@ target_metadata = Base.metadata
 
 
 def database_url() -> str:
-    """An explicit `sqlalchemy.url` (set by tests) wins over DATABASE_URL and its default."""
-    return config.get_main_option("sqlalchemy.url") or default_database_url()
+    """An explicit `sqlalchemy.url` (set by tests) wins over DATABASE_URL and its default.
+
+    With ENVIRONMENT=production a development password in it stops the migration,
+    as it stops the API and the workers (docs/THREAT_MODEL.md)."""
+    url = config.get_main_option("sqlalchemy.url") or default_database_url()
+    problems = production_problems(os.environ.get("ENVIRONMENT"), {"DATABASE_URL": url})
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return url
 
 
 def run_migrations_offline() -> None:

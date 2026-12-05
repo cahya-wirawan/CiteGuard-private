@@ -2,7 +2,9 @@
 
 import hmac
 import os
+from collections.abc import Mapping
 
+from citeguard_contracts.deployment import production_problems
 from fastmcp import FastMCP
 from fastmcp.server.auth import AccessToken, TokenVerifier
 from starlette.requests import Request
@@ -30,13 +32,23 @@ class ServiceTokenVerifier(TokenVerifier):
         return AccessToken(token=token, client_id="citeguard-service", scopes=[])
 
 
+def refuse_development_credentials(values: Mapping[str, str | None]) -> None:
+    """SystemExit when ENVIRONMENT=production and one of `values` (name → value)
+    is still a development credential of docker-compose.yml (TDD §10.1)."""
+    problems = production_problems(os.environ.get("ENVIRONMENT"), values)
+    if problems:
+        raise SystemExit("; ".join(problems))
+
+
 def load_token() -> str:
-    """MCP_SERVICE_TOKEN, or SystemExit: a server never starts without auth."""
+    """MCP_SERVICE_TOKEN, or SystemExit: a server never starts without auth, nor
+    with a development token in production."""
     token = os.environ.get(TOKEN_VARIABLE, "").strip()
     if not token:
         raise SystemExit(
             f"{TOKEN_VARIABLE} is not set; the MCP server refuses to start without it."
         )
+    refuse_development_credentials({TOKEN_VARIABLE: token})
     return token
 
 

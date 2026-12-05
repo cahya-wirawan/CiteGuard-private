@@ -766,7 +766,7 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 
 **CORS and documentation.** The API allows the origins in `CORS_ORIGINS` (comma-separated, default `http://localhost:5173`) with credentials, because authentication uses cookies; a `*` is refused at start-up since browsers reject it with credentials. The interactive documentation (`/api/v1/docs`, `/api/v1/openapi.json`) exists only when `ENVIRONMENT=development`.
 
-**Start-up checks.** The settings (`app/settings.py`) are loaded when Uvicorn imports `app.main`, and every violation is reported at once, after which the process exits with status 1 before listening on a port. Besides the safety gate in the table above, `ENVIRONMENT=production` requires `DATABASE_URL` to be set explicitly, so a deployment cannot fall back to the development database. Empty values, which Compose passes for unset optional variables, count as unset.
+**Start-up checks.** The settings (`app/settings.py`) are loaded when Uvicorn imports `app.main`, and every violation is reported at once, after which the process exits with status 1 before listening on a port. Besides the safety gate in the table above, `ENVIRONMENT=production` refuses every development credential of the compose file, as a value of its own (`NEO4J_PASSWORD`, `JWT_SECRET_KEY`) or as the password inside a URL (`DATABASE_URL`, `RABBITMQ_URL`), so a deployment cannot fall back to the development database or broker; the list is `citeguard_contracts.deployment.DEV_SECRETS`, and the workers, the migration and the MCP servers apply the same check (§10.1, item 4). Empty values, which Compose passes for unset optional variables, count as unset.
 
 Authorization is enforced on every FastAPI dependency (`require_project_owner`) so users can only access thesis files, Neo4j workspaces, and audit traces belonging to projects they own. Routes under `/projects/{project_id}` take the project through `OwnedProject` (`app/auth/deps.py`). A project that belongs to someone else answers the same `404` (`code: project_not_found`) as one that does not exist, so project IDs cannot be probed.
 
@@ -879,7 +879,7 @@ Academic PDFs and external web abstracts are untrusted inputs. CiteGuard enforce
 1. **Sanitization Gate (`evidence_sanitizer`):** Strips zero-width Unicode characters and flags instruction-like strings before wrapping text in explicit `<untrusted_evidence>` delimiters. Hidden PDF text is removed earlier, at ingestion: Docling extracts the text, reading order, page numbers and tables, and a separate visibility check built on pdfplumber finds characters a reader cannot see (font size below a threshold, fill colour matching the background, position outside the visible page). Those regions are dropped before chunking, so hidden text never reaches `paper_chunks`. The visibility check is one module (`backend/app/ingest/visibility.py`) with configurable thresholds (`HIDDEN_TEXT_MIN_FONT_PT`, default 2 pt; `HIDDEN_TEXT_COLOR_TOLERANCE`, default 0.1 per RGB channel; the background is the last filled rectangle or curve under the word, else white) and its own ablation switch, `HIDDEN_TEXT_FILTER` (part of the `unsanitized` profile). A parsed block made only of hidden words is dropped; from a mixed block each run of hidden words is cut where it occurs. The injection suite's probes (W3-10) show what it misses: text in the invisible render mode, at zero opacity, covered by a shape or an image drawn over it, or outside the clipping path, which ADR 0003 (point 5) assigns to pypdfium2 in the same module. PyMuPDF is not used, because its AGPL licence conflicts with this repository's MIT licence ([ADR 0003](adr/0003-pdf-parsing-libraries.md)).
 2. **Zero-Tool Judge Isolation:** `faithfulness_judge` has no access to MCP file, RAG, or web tools—neutralizing data-exfiltration or tool-hijack payloads hidden in papers.
 3. **Deterministic Quote Grounding (`quote_verifier`):** Every non-`NOT_FOUND` verdict must contain a verbatim substring verified programmatically against retrieved evidence chunks.
-4. **Container & Network Hardening:** All services run as non-root UIDs; `latex-mcp` mounts thesis directories read-only; MCP servers listen only on the internal Docker bridge network and validate the `Authorization: Bearer` service token.
+4. **Container & Network Hardening:** All services run as non-root UIDs; `latex-mcp` mounts thesis directories read-only; MCP servers listen only on the internal Docker bridge network and validate the `Authorization: Bearer` service token. With `ENVIRONMENT=production`, which the compose file passes to every service that runs CiteGuard code, each of them (API, both workers, the migration, the three MCP servers) refuses to start while a development credential of the compose file is still in use (`citeguard_contracts.deployment`). The hardening check (W4-08) verified each item on the running stack and is recorded, with what it does not cover, in [docs/THREAT_MODEL.md](THREAT_MODEL.md); `tests/test_compose_hardening.py` and the Compose workflow keep it true.
 
 **Residual risk.** `evidence_retriever` is an LLM with tools that reads retrieved chunks *before* `evidence_sanitizer` runs, so it is the one agent exposed to raw paper text. Its blast radius is limited by design: all of its tools are read-only and project-scoped, and its only outbound call is `lookup_paper_by_identifier`, whose argument is validated against DOI / arXiv / OpenAlex ID patterns so it cannot carry free text to an external API. Its output reaches the judge only as chunks that pass through the sanitizer.
 
@@ -1081,6 +1081,12 @@ This is the repository's `docker-compose.yml` (W3-03 added the application servi
 ```yaml
 name: citeguard
 
+# Every service that runs CiteGuard code gets it: with "production" each refuses
+# to start while one of the development fallbacks below is still in use
+# (citeguard_contracts.deployment, docs/THREAT_MODEL.md).
+x-environment: &environment
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+
 x-langfuse: &langfuse
   LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
   LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
@@ -1137,6 +1143,9 @@ services:
 
   neo4j:
     image: neo4j:5.26-community
+    # The image's own neo4j user from the first process on; without it the
+    # entrypoint and tini stay root and only the server drops privileges.
+    user: "7474:7474"
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-citeguard_neo4j_dev}
       # Downloaded on first start, so the first start needs internet access.
@@ -1181,8 +1190,8 @@ services:
     image: citeguard-backend:dev
     command: ["alembic", "upgrade", "head"]
     environment:
+      <<: *environment
       DATABASE_URL: *database-url
-      ENVIRONMENT: ${ENVIRONMENT:-development}
       LIGHTRAG_DB_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
     depends_on:
       postgres: { condition: service_healthy }
@@ -1197,7 +1206,7 @@ services:
       dockerfile: mcp-servers/latex-mcp/Dockerfile
     image: citeguard-latex-mcp:dev
     environment:
-      <<: *langfuse
+      <<: [*environment, *langfuse]
       MCP_SERVICE_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
       PROJECTS_ROOT: /data/projects
     volumes:
@@ -1210,7 +1219,7 @@ services:
       dockerfile: mcp-servers/corpus-rag-mcp/Dockerfile
     image: citeguard-corpus-rag-mcp:dev
     environment:
-      <<: [*langfuse, *lightrag, *models]
+      <<: [*environment, *langfuse, *lightrag, *models]
       MCP_SERVICE_TOKEN: ${CORPUS_MCP_TOKEN:-dev_corpus_token}
       DATABASE_URL: *database-url
     depends_on:
@@ -1225,7 +1234,7 @@ services:
       dockerfile: mcp-servers/academic-search-mcp/Dockerfile
     image: citeguard-academic-search-mcp:dev
     environment:
-      <<: *langfuse
+      <<: [*environment, *langfuse]
       MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
@@ -1238,8 +1247,7 @@ services:
       # For the API docs (/api/v1/docs) and curl; the browser goes through the frontend.
       - "127.0.0.1:${API_HOST_PORT:-18000}:8000"
     environment:
-      <<: *langfuse
-      ENVIRONMENT: ${ENVIRONMENT:-development}
+      <<: [*environment, *langfuse]
       AUTH_MODE: ${AUTH_MODE:-dev}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
@@ -1280,7 +1288,7 @@ services:
     image: citeguard-backend:dev
     command: ["python", "-m", "app.workers.audit_worker"]
     environment:
-      <<: [*langfuse, *models]
+      <<: [*environment, *langfuse, *models]
       DATABASE_URL: *database-url
       RABBITMQ_URL: *rabbitmq-url
       LATEX_MCP_URL: http://latex-mcp:8001/mcp
@@ -1310,7 +1318,7 @@ services:
     image: citeguard-ingest:dev
     command: ["python", "-m", "app.workers.ingest_worker"]
     environment:
-      <<: [*langfuse, *lightrag, *models]
+      <<: [*environment, *langfuse, *lightrag, *models]
       DATABASE_URL: *database-url
       RABBITMQ_URL: *rabbitmq-url
       HIDDEN_TEXT_FILTER: ${HIDDEN_TEXT_FILTER:-true} # false only for the unsanitized ablation corpus

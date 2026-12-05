@@ -4,7 +4,12 @@ import json
 
 import citeguard_mcp
 import pytest
-from citeguard_mcp import ServiceTokenVerifier, create_server, load_token
+from citeguard_mcp import (
+    ServiceTokenVerifier,
+    create_server,
+    load_token,
+    refuse_development_credentials,
+)
 from fastmcp import FastMCP
 from fastmcp.utilities.tests import asgi_server
 
@@ -92,6 +97,33 @@ def test_server_refuses_to_start_without_a_token(monkeypatch: pytest.MonkeyPatch
             load_token()
     monkeypatch.setenv("MCP_SERVICE_TOKEN", f"  {TOKEN}\n")
     assert load_token() == TOKEN
+
+
+@pytest.mark.parametrize("token", ["dev_latex_token", "dev_corpus_token", "dev_academic_token"])
+def test_production_refuses_a_development_token(
+    monkeypatch: pytest.MonkeyPatch, token: str
+) -> None:
+    # The compose file's fallbacks (`${LATEX_MCP_TOKEN:-dev_latex_token}`).
+    monkeypatch.setenv("MCP_SERVICE_TOKEN", token)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    assert load_token() == token  # development: accepted
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    with pytest.raises(SystemExit, match="MCP_SERVICE_TOKEN set explicitly"):
+        load_token()
+    monkeypatch.setenv("MCP_SERVICE_TOKEN", TOKEN)
+    assert load_token() == TOKEN
+
+
+def test_production_refuses_other_development_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secrets = {"DATABASE_URL": "postgresql://citeguard:citeguard_dev@postgres:5432/citeguard"}
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    refuse_development_credentials(secrets)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    with pytest.raises(SystemExit, match="DATABASE_URL"):
+        refuse_development_credentials(secrets)
+    refuse_development_credentials({"DATABASE_URL": "postgresql://citeguard:x9@postgres/citeguard"})
 
 
 def test_package_has_a_version() -> None:

@@ -2,7 +2,9 @@
 
 - FastMCP over Streamable HTTP at `/mcp`.
 - Every MCP request needs `Authorization: Bearer <MCP_SERVICE_TOKEN>`; one token
-  per server, compared in constant time. Without a token the server refuses to start.
+  per server, compared in constant time. Without a token the server refuses to start,
+  and with `ENVIRONMENT=production` it also refuses the compose file's development
+  token (`refuse_development_credentials`, for a server's other secrets too).
 - `GET /health` answers without a token, for the container health check.
 
 A server module builds its tools onto `create_server(...)` and runs `serve(...)`.
@@ -15,6 +17,7 @@ from citeguard_mcp.server import (
     ServiceTokenVerifier,
     create_server,
     load_token,
+    refuse_development_credentials,
     serve,
 )
 
@@ -26,5 +29,6 @@ __all__ = [
     "__version__",
     "create_server",
     "load_token",
+    "refuse_development_credentials",
     "serve",
 ]
