@@ -48,7 +48,7 @@ Each claim receives one of four verdicts: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `C
 
 ## How it works
 
-1. You create a project, put the thesis (chapters and `.bib`) into its directory on the server, and upload the cited papers' PDFs. The `.bib` stays in the thesis directory: the corpus page reads it in the browser only to tell you which cited papers still lack a PDF. An ingestion worker parses each PDF, removes text a reader cannot see, indexes its chunks for lexical and vector search, and writes papers, methods, datasets and reported metrics into a knowledge graph.
+1. You create a project, put the thesis (chapters and `.bib`) into its directory on the server, and add the cited papers. The corpus page lists the papers a chapter cites and looks each one up. You tick the ones whose PDF address looks right, and the ingest worker downloads them; a paper without an open-access PDF is uploaded by hand. The corpus page can also read a `.bib` in the browser to tell you which cited papers still lack a PDF. An ingestion worker parses each PDF, removes text a reader cannot see, indexes its chunks for lexical and vector search, and writes papers, methods, datasets and reported metrics into a knowledge graph.
 2. You submit a chapter for audit. The API queues the job and returns immediately.
 3. A worker extracts the cited claims, then runs each claim through the pipeline below.
 4. Verdicts stream to the browser as they complete. Claims that were already verified against an unchanged source are answered from cache without calling a model.

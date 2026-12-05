@@ -2,12 +2,13 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 
 import { createQueryClient } from "@/App";
-import type { Paper } from "@/lib/api";
+import { LOOKUP_CONCURRENCY } from "@/corpus/CitedPapers";
+import type { DiscoveredEntry, Paper, PaperLookup } from "@/lib/api";
 import { CorpusPage } from "@/pages/CorpusPage";
-import { installFakeApi, problem } from "@/test/fakeApi";
+import { type FakeApi, installFakeApi, json, problem } from "@/test/fakeApi";
 
 const PROJECT = {
   id: "0190a3c4-0000-7000-8000-000000000042",
@@ -240,4 +241,157 @@ test("the worker status is asked only while a paper is pending, and an unknown o
   const asked = fake.calls.filter((call) => call === "GET /api/v1/workers").length;
   await new Promise((resolve) => setTimeout(resolve, 150));
   expect(fake.calls.filter((call) => call === "GET /api/v1/workers").length).toBe(asked);
+});
+
+const paperOf = (cite_key: string): Paper => ({
+  id: `p-${cite_key}`,
+  cite_key,
+  title: null,
+  pub_year: null,
+  doi: null,
+  doc_sha256: "a".repeat(64),
+  source_url: null,
+  ingest_status: "PENDING",
+  page_count: null,
+  chunk_count: 0,
+  ingest_error: null,
+  created_at: "2026-12-01T10:00:00Z",
+});
+
+describe("papers a chapter cites", () => {
+  const CHAPTER = "uploads/20261205-120000/related-work.tex";
+  const entry = (cite_key: string, fields: Partial<DiscoveredEntry> = {}): DiscoveredEntry => ({
+    cite_key,
+    in_bib: true,
+    title: null,
+    authors: [],
+    year: null,
+    doi: null,
+    arxiv_id: null,
+    in_corpus: false,
+    ...fields,
+  });
+  const ENTRIES = [
+    entry("indexed2017", { in_corpus: true, title: "Already There" }),
+    entry("arxiv2021", { arxiv_id: "2105.01234", title: "Dense Retrieval for Claim Verification", year: 2021 }),
+    entry("doi2019", { doi: "10.1234/jcs.2019.042", title: "A Taxonomy of Citation Errors" }),
+    entry("title2022", { title: "Fusion Retrieval: When Lexical Beats Dense" }),
+    entry("closed2020", { doi: "10.1234/closed", title: "Behind a Paywall" }),
+    entry("nobib2018", { in_bib: false }),
+    entry("failing2023", { doi: "10.1234/fails", title: "A Lookup That Fails" }),
+  ];
+  const found = (fields: Partial<PaperLookup>): PaperLookup => ({
+    found: true,
+    match: null,
+    title: null,
+    authors: [],
+    year: null,
+    doi: null,
+    arxiv_id: null,
+    pdf_url: null,
+    pdf_source: null,
+    ...fields,
+  });
+
+  function serve(fake: FakeApi) {
+    fake.papers[PROJECT.id] = [
+      { ...paperOf("indexed2017"), ingest_status: "INDEXED", page_count: 3, chunk_count: 9 },
+    ];
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, { items: [{ path: CHAPTER, size: 100 }, { path: "references.bib", size: 50 }], truncated: false }),
+    );
+    const discovered: unknown[] = [];
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/papers/discover`, (body) => {
+      discovered.push(body);
+      return json(200, { entries: ENTRIES });
+    });
+    let inFlight = 0;
+    let most = 0;
+    const looked: unknown[] = [];
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/papers/lookup`, async (body) => {
+      looked.push(body);
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      inFlight -= 1;
+      const query = body as { arxiv_id?: string; doi?: string; title?: string };
+      if (query.arxiv_id) {
+        return json(200, found({ match: "arxiv", pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv" }));
+      }
+      if (query.doi === "10.1234/jcs.2019.042") {
+        return json(200, found({ match: "doi", pdf_url: "https://journal.example/42.pdf", pdf_source: "open_access" }));
+      }
+      if (query.doi === "10.1234/closed") return json(200, found({ match: "doi" }));
+      if (query.doi === "10.1234/fails") return problem(502, "lookup_failed", "OpenAlex answered 500");
+      return json(200, found({ match: "title", pdf_url: "https://arxiv.org/pdf/2203.04567", pdf_source: "arxiv" }));
+    });
+    return { discovered, looked, most: () => most };
+  }
+
+  const row = (key: string) => screen.getByTestId(`cited-${key}`);
+
+  test("the cited papers are looked up and the approved ones added", async () => {
+    const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+    const served = serve(fake);
+    const user = renderCorpus();
+    await screen.findByTestId("paper-indexed2017");
+    const chapter = await screen.findByLabelText("Chapter");
+    await waitFor(() => expect(chapter).toHaveValue(CHAPTER));
+    await user.click(screen.getByRole("button", { name: "List the cited papers" }));
+
+    await waitFor(() => expect(within(row("failing2023")).getByText(/lookup failed/)).toBeInTheDocument());
+    expect(served.discovered).toEqual([{ file_path: CHAPTER, bib_path: "references.bib" }]);
+    // Only entries with something to look up, a few at a time.
+    expect(served.looked).toHaveLength(5);
+    expect(served.most()).toBeLessThanOrEqual(LOOKUP_CONCURRENCY);
+    expect(served.looked[0]).toEqual({ arxiv_id: "2105.01234", title: "Dense Retrieval for Claim Verification" });
+
+    expect(within(row("indexed2017")).getByText("In the corpus")).toBeInTheDocument();
+    expect(within(row("nobib2018")).getByText("Not in the .bib")).toBeInTheDocument();
+    expect(within(row("closed2020")).getByText("No open-access PDF")).toBeInTheDocument();
+    expect(within(row("arxiv2021")).getByRole("link", { name: /arXiv/ })).toHaveAttribute(
+      "href",
+      "https://arxiv.org/pdf/2105.01234",
+    );
+    expect(within(row("doi2019")).getByRole("link", { name: /journal\.example/ })).toBeInTheDocument();
+    expect(within(row("title2022")).getByText("matched by title only: check it")).toBeInTheDocument();
+    // Exact matches start ticked, a title-only match does not.
+    expect(screen.getByRole("checkbox", { name: "Add arxiv2021" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Add doi2019" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Add title2022" })).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Add closed2020" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 2 papers" })).toBeEnabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Add title2022" }));
+    await user.click(screen.getByRole("checkbox", { name: "Add doi2019" }));
+    await user.click(screen.getByRole("button", { name: "Add 2 papers" }));
+
+    expect(await screen.findByText(/2 papers were added/)).toBeInTheDocument();
+    expect(fake.papers[PROJECT.id]?.map((paper) => [paper.cite_key, paper.source_url])).toEqual([
+      ["indexed2017", null],
+      ["arxiv2021", "https://arxiv.org/pdf/2105.01234"],
+      ["title2022", "https://arxiv.org/pdf/2203.04567"],
+    ]);
+    expect(fake.papers[PROJECT.id]?.[1]).toMatchObject({ title: "Dense Retrieval for Claim Verification", pub_year: 2021 });
+    expect(within(row("arxiv2021")).getByText("Added; downloading")).toBeInTheDocument();
+    expect(await screen.findByTestId("paper-title2022")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add 0 papers" })).toBeDisabled();
+
+    // A paper without an open PDF goes to the upload form.
+    await user.click(within(row("closed2020")).getByRole("button", { name: "Upload the PDF of closed2020" }));
+    await waitFor(() => expect(screen.getByLabelText("Cite key")).toHaveValue("closed2020"));
+  });
+
+  test("a server without discovery says so", async () => {
+    const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+    serve(fake);
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/papers/discover`, () =>
+      problem(503, "discovery_unavailable", "Reading the chapter is not available on this server."),
+    );
+    const user = renderCorpus();
+    const chapter = await screen.findByLabelText("Chapter");
+    await waitFor(() => expect(chapter).toHaveValue(CHAPTER));
+    await user.click(screen.getByRole("button", { name: "List the cited papers" }));
+    expect(await screen.findByText(/cannot read chapters for their citations/)).toBeInTheDocument();
+  });
 });

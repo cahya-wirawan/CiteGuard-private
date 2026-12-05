@@ -1,7 +1,7 @@
 /* W3-11: every page passes axe's WCAG 2.2 A/AA rules without a serious or
    critical violation, in the light and the dark theme (src/test/axe.ts). */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -151,6 +151,38 @@ test.each(["light", "dark"] as const)(
     renderAt(`/projects/${PROJECT.id}`);
     fireEvent.click(await screen.findByRole("button", { name: "Delete this upload" }));
     expect(screen.getByRole("group", { name: /Delete uploads/ })).toBeInTheDocument();
+    expect(await seriousViolations()).toEqual([]);
+    setTheme("system");
+  },
+);
+
+test.each(["light", "dark"] as const)(
+  "the review table of the cited papers has no serious violation (%s)",
+  async (theme) => {
+    setTheme(theme);
+    const fake = world();
+    const entry = { in_bib: true, authors: ["Erik Lindqvist"], year: 2021, doi: null, in_corpus: false };
+    fake.on(`POST ${P}/papers/discover`, () =>
+      json(200, {
+        entries: [
+          { ...entry, cite_key: "lindqvist2021", title: "Dense Retrieval for Claim Verification", arxiv_id: "2105.01234" },
+          { ...entry, cite_key: "marsh2022", title: "Fusion Retrieval: When Lexical Beats Dense", arxiv_id: null },
+          { ...entry, cite_key: "dubois2023", title: null, arxiv_id: null, in_bib: false },
+        ],
+      }),
+    );
+    fake.on(`POST ${P}/papers/lookup`, (body) => {
+      const exact = Boolean((body as { arxiv_id?: string }).arxiv_id);
+      return json(200, {
+        found: true, match: exact ? "arxiv" : "title", title: null, authors: [], year: null, doi: null,
+        arxiv_id: null, pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv",
+      });
+    });
+    renderAt(`/projects/${PROJECT.id}/corpus`);
+    const list = await screen.findByRole("button", { name: "List the cited papers" });
+    await waitFor(() => expect(list).toBeEnabled());
+    fireEvent.click(list);
+    await screen.findByText("matched by title only: check it");
     expect(await seriousViolations()).toEqual([]);
     setTheme("system");
   },

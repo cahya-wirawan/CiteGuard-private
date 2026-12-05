@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { BibliographyCard } from "@/corpus/BibliographyCard";
+import { CitedPapers } from "@/corpus/CitedPapers";
 import {
   loadBibliography,
   saveBibliography,
@@ -21,7 +22,8 @@ import { useProject } from "@/projects/queries";
 /**
  * A project's reference papers (TDD §9.3, "Corpus", W3-07): the PDFs with their
  * ingestion state, polled while one is being indexed, the upload form, and the
- * thesis's .bib loaded in the browser to show which references lack a PDF.
+ * thesis's .bib loaded in the browser to show which references lack a PDF, and
+ * the papers a chapter cites, looked up and added after review (W4-01).
  */
 export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollIntervalMs?: number }) {
   const { projectId = "" } = useParams();
@@ -95,6 +97,7 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
                 </>
               )}
             </section>
+            {papers.data && <CitedPapers projectId={projectId} onUpload={add} />}
             {bibliography && papers.data && (
               <section aria-labelledby="missing-heading" className="grid gap-3">
                 <h2 id="missing-heading" className="font-serif text-xl font-semibold">
