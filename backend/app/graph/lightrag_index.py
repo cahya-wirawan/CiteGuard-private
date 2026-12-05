@@ -93,6 +93,10 @@ def embedding_function(embedder: Embedder, model_name: str) -> EmbeddingFunc:
     )
 
 
+# LightRAG's own default for concurrent model calls.
+DEFAULT_LLM_MAX_ASYNC = 4
+
+
 def default_tokenizer() -> Tokenizer:
     return TiktokenTokenizer(TIKTOKEN_MODEL)
 
@@ -105,8 +109,13 @@ def build_lightrag(
     embedding_model: str,
     working_dir: Path,
     tokenizer: Tokenizer | None = None,
+    llm_max_async: int = DEFAULT_LLM_MAX_ASYNC,
 ) -> LightRAG:
-    """An uninitialised LightRAG for one project; await `initialize_storages()` next."""
+    """An uninitialised LightRAG for one project; await `initialize_storages()` next.
+
+    `llm_max_async` bounds its concurrent model calls (`GRAPH_LLM_CONCURRENCY`).
+    It is a throughput setting of the writer, so `corpus-rag-mcp`, which only
+    queries, does not repeat it."""
     return LightRAG(
         working_dir=str(working_dir),
         workspace=workspace,
@@ -119,6 +128,7 @@ def build_lightrag(
         tokenizer=tokenizer or default_tokenizer(),
         enable_llm_cache=False,
         enable_llm_cache_for_entity_extract=False,
+        llm_model_max_async=llm_max_async,
     )
 
 
@@ -152,7 +162,9 @@ class LightRagIndex:
         embedding_model: str,
         working_dir: Path,
         tokenizer: Tokenizer | None = None,
+        llm_max_async: int = DEFAULT_LLM_MAX_ASYNC,
     ) -> None:
+        self._llm_max_async = llm_max_async
         self._chat = chat
         self._embedder = embedder
         self._embedding_model = embedding_model
@@ -174,6 +186,7 @@ class LightRagIndex:
                     embedding_model=self._embedding_model,
                     working_dir=self._working_dir,
                     tokenizer=self._tokenizer,
+                    llm_max_async=self._llm_max_async,
                 )
                 await rag.initialize_storages()
                 self._instances[workspace] = rag
