@@ -41,6 +41,8 @@ TEXT_SEARCH_CONFIG = "english"
 AuthProvider = Literal["dev_local", "google"]
 ContentType = Literal["tex", "md", "bib"]
 IngestStatus = Literal["PENDING", "INDEXED", "FAILED"]
+# A paper's knowledge graph, built after it is INDEXED (migration 0011).
+GraphStatus = Literal["PENDING", "READY", "FAILED"]
 AuditStatus = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED"]
 # EntailmentStatus of TDD §3.3.
 VerdictStatus = Literal["SUPPORTED", "PARTIALLY_SUPPORTED", "CONTRADICTED", "NOT_FOUND"]
@@ -111,6 +113,7 @@ class Paper(UUIDv7TimestampMixin, Base):
         UniqueConstraint("project_id", "cite_key", name="uq_papers_project_id_cite_key"),
         Index("ix_papers_project_id_doc_sha256", "project_id", "doc_sha256"),
         CheckConstraint(_one_of("ingest_status", IngestStatus), name="ingest_status"),
+        CheckConstraint(_one_of("graph_status", GraphStatus), name="graph_status"),
         CheckConstraint(
             "doc_sha256 IS NOT NULL OR source_url IS NOT NULL", name="doc_sha256_or_source_url"
         ),
@@ -130,6 +133,11 @@ class Paper(UUIDv7TimestampMixin, Base):
     # Set with INDEXED (the PDF's pages) and FAILED (a short reason, migration 0009).
     page_count: Mapped[int | None]
     ingest_error: Mapped[str | None] = mapped_column(Text)
+    # The knowledge graph is built after the chunks, so an INDEXED paper is
+    # searchable while it is PENDING (migration 0011). READY once LightRAG and the
+    # typed nodes are written; FAILED with `graph_error` after the last retry.
+    graph_status: Mapped[str] = mapped_column(Text, server_default=text("'PENDING'"))
+    graph_error: Mapped[str | None] = mapped_column(Text)
 
 
 class PaperChunk(UUIDv7TimestampMixin, Base):

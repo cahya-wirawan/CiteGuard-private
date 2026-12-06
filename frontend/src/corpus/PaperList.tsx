@@ -1,4 +1,11 @@
-import { CircleCheck, CircleX, FilePlus2, LoaderCircle, type LucideIcon } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  FilePlus2,
+  LoaderCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { BibEntry } from "@/corpus/bibtex";
@@ -67,6 +74,31 @@ function formatWait(seconds: number): string {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
+/** The knowledge graph of an indexed paper, which is built after it: the paper can
+ * be searched and audited meanwhile, with less cross-paper context. */
+function GraphState({ paper, waiting }: { paper: Paper; waiting?: boolean }) {
+  if (paper.graph_status === "READY") return null;
+  if (paper.graph_status === "FAILED") {
+    return (
+      <p className="flex items-start gap-1.5 text-xs text-status-partial">
+        <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+        <span>
+          {paper.graph_error ??
+            "The knowledge graph could not be built; the paper can still be searched."}
+        </span>
+      </p>
+    );
+  }
+  return (
+    <p className="flex items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
+      <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+      {waiting
+        ? "Knowledge graph waiting for the ingest worker"
+        : "Building the knowledge graph · the paper can already be searched"}
+    </p>
+  );
+}
+
 function PaperRow({
   paper,
   inBibliography,
@@ -112,8 +144,8 @@ function PaperRow({
             <div className="h-full w-1/3 rounded-full bg-primary/60 motion-safe:animate-indeterminate" />
           </div>
           <p className="text-xs text-muted-foreground">
-            Parsing, chunking and building the graph · {formatElapsed(elapsed)} so far · usually
-            a few minutes
+            Parsing, chunking and embedding · {formatElapsed(elapsed)} so far · usually about a
+            minute
           </p>
         </div>
       )}
@@ -123,6 +155,7 @@ function PaperRow({
           {plural(paper.chunk_count, "chunk")}
         </p>
       )}
+      {paper.ingest_status === "INDEXED" && <GraphState paper={paper} waiting={waiting} />}
       {paper.ingest_status === "FAILED" && (
         <p className="text-xs text-destructive">
           {paper.ingest_error ?? "The paper could not be ingested."}

@@ -115,6 +115,7 @@ Messaging topology:
 | :--- | :--- | :--- |
 | `citeguard.commands` (direct) | `audit.chapter.requested` | Audit jobs, consumed with manual ack. |
 | `citeguard.commands` (direct) | `ingest.paper.requested` | PDF ingestion jobs, consumed by the ingest worker from `q.ingest.paper`. |
+| `citeguard.commands` (direct) | `graph.paper.requested` | A paper's knowledge graph, built after its chunks: published and consumed by the ingest worker (`q.graph.paper`). |
 | `citeguard.events` (topic) | `audit.{run_id}.progress` | Per-claim progress relayed to the browser over SSE. |
 | `citeguard.dlx` (direct) | `dlq` | Messages that failed 3 retries. The audit run is marked `FAILED`. |
 
@@ -160,7 +161,7 @@ External capabilities live in three standalone [FastMCP](https://github.com/jlow
 
 ### Knowledge graph
 
-Alongside LightRAG's automatically extracted entities, ingestion writes typed nodes into Neo4j: `Paper`, `Chunk`, `Method`, `Dataset` and `MetricResult`, linked by `CONTAINS`, `PROPOSES`, `EVALUATES`, `REPORTED_METRIC`, `ON_DATASET`, `EXTRACTED_FROM`, `CITES` and `CONTRADICTS`. Results are extracted by the fast model into a strict schema; `CITES` and `CONTRADICTS` are computed by code. Every node carries its project's workspace, and every query filters on it. The inspector's lineage view and the project's graph explorer (`/projects/:id/graph`) read this graph. The design's `ThesisClaim` nodes and `SUPERSEDES` relation were not built. Schema diagram: [TDD §5.2](docs/TDD.md).
+Alongside LightRAG's automatically extracted entities, ingestion writes typed nodes into Neo4j: `Paper`, `Chunk`, `Method`, `Dataset` and `MetricResult`, linked by `CONTAINS`, `PROPOSES`, `EVALUATES`, `REPORTED_METRIC`, `ON_DATASET`, `EXTRACTED_FROM`, `CITES` and `CONTRADICTS`. Results are extracted by the fast model into a strict schema; `CITES` and `CONTRADICTS` are computed by code. The graph is built in the background after a paper is indexed, and the corpus page shows its state. Every node carries its project's workspace, and every query filters on it. The inspector's lineage view and the project's graph explorer (`/projects/:id/graph`) read this graph. The design's `ThesisClaim` nodes and `SUPERSEDES` relation were not built. Schema diagram: [TDD §5.2](docs/TDD.md).
 
 ## Memory
 
@@ -420,7 +421,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 
 **An uploaded paper or a new audit never starts.** The workers are not running. The corpus page, the project page and the workbench say so ("No ingest worker is running", "No audit worker is running"). Start the stack with `--profile workers`; the first build of the ingest worker's image takes several minutes. The audit worker refuses to start without `LITELLM_BASE_URL` and `LITELLM_API_KEY`, and `docker compose --profile workers logs adk-worker ingest-worker` shows why a worker stopped.
 
-**A paper takes several minutes.** That is normal on a CPU. Docling parses the PDF, and LightRAG extracts the knowledge graph with the fast model. In the development run, a 13-page paper took about 7 minutes. The corpus page shows each paper's state.
+**A paper takes a minute, and its knowledge graph a few more.** Docling parses the PDF on the CPU, which takes most of the minute; then the paper is `Indexed` and can be searched and audited. The ingest worker builds its knowledge graph in the background, where LightRAG's extraction with the fast model takes most of the time, and the corpus page says "Building the knowledge graph" until it is done. A 14-page development paper was indexed after about 31 s and had its graph about two minutes later with `GRAPH_LLM_CONCURRENCY=16` (about 6 minutes with the default 4). An audit started meanwhile gets no graph context for that paper.
 
 **A paper fails.** The corpus page shows the reason:
 - a PDF without a text layer, such as a scanned paper, cannot be indexed;

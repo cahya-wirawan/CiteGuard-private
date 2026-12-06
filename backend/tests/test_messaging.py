@@ -46,6 +46,7 @@ async def test_declaring_twice_is_idempotent(rabbitmq: str) -> None:
             == {
                 "q.audit.chapter",
                 "q.ingest.paper",
+                "q.graph.paper",
                 "q.citeguard.dlq",
             }
         )

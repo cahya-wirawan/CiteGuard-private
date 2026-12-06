@@ -153,6 +153,8 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             page_count=12,
             # Only a FAILED paper has one; the round trip writes every column.
             ingest_error="the PDF has no extractable text",
+            graph_status="FAILED",
+            graph_error="the graph failed",
         ),
     ),
     "paper_chunks": (
@@ -367,6 +369,28 @@ async def test_paper_lookup_and_ingest_status(sessions: Sessions) -> None:
         assert (paper.page_count, paper.ingest_error) == (9, None)
         assert await papers.get_by_cite_key(graph.project.id, "doe2021") is None
         assert [p.id for p in await papers.list_for_project(graph.project.id)] == [paper.id]
+
+
+async def test_graph_status_is_set_apart_from_the_ingest_status(sessions: Sessions) -> None:
+    graph = await seed(sessions)
+    assert graph.paper.graph_status == "PENDING"
+    async with sessions() as session, session.begin():
+        papers = PaperRepository(session)
+        assert await papers.set_ingest_status(graph.paper.id, "INDEXED", page_count=3)
+        assert await papers.set_graph_status(graph.paper.id, "FAILED", error="the graph failed")
+        assert not await papers.set_graph_status(uuid.uuid4(), "READY")
+    async with sessions() as session, session.begin():
+        papers = PaperRepository(session)
+        paper = await papers.get(graph.paper.id)
+        assert paper is not None
+        assert (paper.ingest_status, paper.graph_status, paper.graph_error) == (
+            "INDEXED", "FAILED", "the graph failed",
+        )  # fmt: skip
+        # A later change clears the reason.
+        assert await papers.set_graph_status(graph.paper.id, "READY")
+    async with sessions() as session:
+        paper = await PaperRepository(session).get(graph.paper.id)
+        assert paper is not None and (paper.graph_status, paper.graph_error) == ("READY", None)
 
 
 async def test_chunks_are_listed_in_order_with_their_search_vector(sessions: Sessions) -> None:

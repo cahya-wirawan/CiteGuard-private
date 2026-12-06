@@ -36,7 +36,7 @@ from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.auth.deps import OwnedProject
 from app.db.base import generate_uuidv7
-from app.db.models import IngestStatus, Paper
+from app.db.models import GraphStatus, IngestStatus, Paper
 from app.db.repositories import PaperRepository
 from app.messaging.broker import BrokerUnavailable
 from app.papers.storage import NotAPdf, PaperStorage, PdfTooLarge, StagedPdf, relative_path
@@ -71,6 +71,10 @@ class PaperOut(BaseModel):
     chunk_count: int
     # Why the paper could not be ingested, once FAILED.
     ingest_error: str | None
+    # The knowledge graph, built after the paper is INDEXED (searchable).
+    graph_status: GraphStatus
+    # Why the graph could not be built, once its status is FAILED.
+    graph_error: str | None
     created_at: datetime
 
     @classmethod
@@ -87,6 +91,8 @@ class PaperOut(BaseModel):
             page_count=paper.page_count,
             chunk_count=chunk_count,
             ingest_error=paper.ingest_error,
+            graph_status=cast(GraphStatus, paper.graph_status),
+            graph_error=paper.graph_error,
             created_at=paper.created_at,
         )
 
@@ -191,6 +197,7 @@ async def _create_row(
                 pub_year=year,
                 doi=_blank_to_none(doi),
                 ingest_status="PENDING",
+                graph_status="PENDING",
             )
         )
     except IntegrityError:
@@ -260,6 +267,7 @@ async def import_papers(
             pub_year=item.year,
             doi=_blank_to_none(item.doi),
             ingest_status="PENDING",
+            graph_status="PENDING",
         )
         for item in body.papers
     ]

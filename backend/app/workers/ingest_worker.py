@@ -1,6 +1,10 @@
 """The ingest worker: `python -m app.workers.ingest_worker` (TDD §7.2, §11.3).
 
-Consumes `q.ingest.paper` with prefetch 4 and runs `IngestService` per message:
+Consumes `q.ingest.paper` and `q.graph.paper`, each with prefetch 4. A paper's
+message is ingested by `IngestService.ingest`, which stores its chunks, publishes
+`BuildPaperGraphRequested` and marks the paper `INDEXED`; the graph's message is
+handled by `IngestService.build_graph`, so a paper is searchable while its
+knowledge graph is built. For a paper's message:
 
 - indexed, already indexed, or no papers row after the wait: ack;
 - the message is not a valid `IngestPaperRequested`: dead-letter it;
@@ -12,6 +16,10 @@ Consumes `q.ingest.paper` with prefetch 4 and runs `IngestService` per message:
   worker marks the paper `FAILED` and dead-letters the message itself. The reason
   shown to the author is then a fixed sentence: the exception (a database, LiteLLM
   or Neo4j error) goes to the log only.
+
+A graph's message is handled the same way, except that a failure never touches
+`ingest_status`: on the last delivery the worker sets `graph_status = 'FAILED'`
+with a fixed sentence, and the paper stays searchable.
 """
 
 import asyncio
@@ -19,22 +27,23 @@ import contextlib
 import logging
 import os
 import signal
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage
-from citeguard_contracts import IngestPaperRequested
+from citeguard_contracts import BuildPaperGraphRequested, IngestPaperRequested
 from pydantic import ValidationError
 
 from app.db.session import create_engine, create_session_factory
 from app.embeddings import LiteLlmEmbedder
 from app.ingest.download import DownloadFailed, PdfDownloader
 from app.ingest.parsing import PdfParser
-from app.ingest.service import IngestService, Outcome, PermanentIngestError
+from app.ingest.service import GraphOutcome, IngestService, Outcome, PermanentIngestError
 from app.ingest.settings import IngestSettings
 from app.llm import LiteLlmChat
+from app.messaging.broker import Broker
 from app.messaging.consumer import delivery_count
-from app.messaging.topology import DELIVERY_LIMIT, INGEST_PAPER, declare_topology
+from app.messaging.topology import DELIVERY_LIMIT, GRAPH_PAPER, INGEST_PAPER, declare_topology
 
 logger = logging.getLogger("app.workers.ingest_worker")
 
@@ -42,6 +51,11 @@ PREFETCH = 4
 RETRIES_EXHAUSTED = (
     f"Ingestion failed {DELIVERY_LIMIT + 1} times because of an error in CiteGuard's services, "
     "not in the PDF; the ingest worker's log has the details."
+)
+GRAPH_RETRIES_EXHAUSTED = (
+    f"The knowledge graph failed {DELIVERY_LIMIT + 1} times because of an error in "
+    "CiteGuard's services; the paper is still searchable, and the ingest worker's log "
+    "has the details."
 )
 
 
@@ -83,9 +97,41 @@ async def handle(service: IngestService, message: AbstractIncomingMessage) -> No
             paper,
             result.pages,
             result.chunks,
-            result.graph,
+            "queued" if service.request_graph is not None else result.graph,
             timings,
         )
+    await message.ack()
+
+
+async def handle_graph(service: IngestService, message: AbstractIncomingMessage) -> None:
+    try:
+        request = BuildPaperGraphRequested.model_validate_json(message.body)
+    except ValidationError:
+        logger.error("dead-lettering an invalid graph message (id %s)", message.message_id)
+        await message.reject(requeue=False)
+        return
+    paper = f"paper {request.paper_id} ({request.cite_key})"
+    try:
+        result = await service.build_graph(request)
+    except Exception:
+        attempt = delivery_count(message)
+        if attempt >= DELIVERY_LIMIT:
+            logger.exception("%s: the graph failed on the last delivery", paper)
+            try:
+                await service.mark_graph_failed(request.paper_id, GRAPH_RETRIES_EXHAUSTED)
+            except Exception:
+                logger.exception("could not mark the graph of paper %s FAILED", request.paper_id)
+            await message.reject(requeue=False)
+        else:
+            logger.exception(
+                "%s: the graph failed (delivery %d), will be retried", paper, attempt + 1
+            )
+            await message.reject(requeue=True)
+        return
+    if result.outcome is GraphOutcome.BUILT:
+        logger.info("%s graph built: %s (graph %.1fs)", paper, result.graph, result.seconds)
+    elif result.outcome is GraphOutcome.SKIPPED:
+        logger.warning("%s has no indexed chunks; dropping its graph message", paper)
     await message.ack()
 
 
@@ -111,11 +157,14 @@ def docling_parser() -> PdfParser:
 
 @contextlib.asynccontextmanager
 async def ingest_service(
-    settings: IngestSettings, parser: PdfParser | None = None
+    settings: IngestSettings,
+    parser: PdfParser | None = None,
+    request_graph: Callable[[BuildPaperGraphRequested], Awaitable[None]] | None = None,
 ) -> AsyncIterator[IngestService]:
     """The `IngestService` of the worker, with LiteLLM, Neo4j and LightRAG
-    connected as the settings say; closed on exit. The injection suite's runner
-    (`citeguard_bench.injection.runner`) ingests its PDFs through it as well."""
+    connected as the settings say; closed on exit. The benchmark runners
+    (`citeguard_bench`) ingest their PDFs through it as well, without
+    `request_graph`, so that each paper's graph exists before they audit."""
     # Imported here: the graph extra is only in the ingest image.
     from neo4j import AsyncGraphDatabase
 
@@ -168,6 +217,7 @@ async def ingest_service(
             ),
             download_dir=settings.paper_download_dir,
             downloader=PdfDownloader(settings.paper_max_mb * 1024 * 1024),
+            request_graph=request_graph,
         )
     finally:
         if lightrag is not None:
@@ -179,24 +229,39 @@ async def ingest_service(
 
 
 async def run(settings: IngestSettings, stop: asyncio.Event) -> None:
-    async with ingest_service(settings) as service:
-        connection = await aio_pika.connect_robust(settings.rabbitmq_url)
-        try:
-            channel = await connection.channel()
-            await channel.set_qos(prefetch_count=PREFETCH)
-            topology = await declare_topology(channel)
-            queue = topology.queues[INGEST_PAPER.name]
+    broker = Broker(settings.rabbitmq_url)
 
-            async def on_message(message: AbstractIncomingMessage) -> None:
-                await handle(service, message)
+    async def request_graph(command: BuildPaperGraphRequested) -> None:
+        await broker.publish(command, message_id=str(command.paper_id))
 
-            tag = await queue.consume(on_message)
-            logger.info("consuming %s", INGEST_PAPER.name)
-            await stop.wait()
-            await queue.cancel(tag)
-            logger.info("stopped")
-        finally:
-            await connection.close()
+    try:
+        async with ingest_service(settings, request_graph=request_graph) as service:
+            connection = await aio_pika.connect_robust(settings.rabbitmq_url)
+            try:
+                channel = await connection.channel()
+                # Per consumer: up to 4 papers and 4 graphs at a time.
+                await channel.set_qos(prefetch_count=PREFETCH)
+                topology = await declare_topology(channel)
+                papers = topology.queues[INGEST_PAPER.name]
+                graphs = topology.queues[GRAPH_PAPER.name]
+
+                async def on_paper(message: AbstractIncomingMessage) -> None:
+                    await handle(service, message)
+
+                async def on_graph(message: AbstractIncomingMessage) -> None:
+                    await handle_graph(service, message)
+
+                tags = [(papers, await papers.consume(on_paper))]
+                tags.append((graphs, await graphs.consume(on_graph)))
+                logger.info("consuming %s and %s", INGEST_PAPER.name, GRAPH_PAPER.name)
+                await stop.wait()
+                for queue, tag in tags:
+                    await queue.cancel(tag)
+                logger.info("stopped")
+            finally:
+                await connection.close()
+    finally:
+        await broker.close()
 
 
 def main() -> None:

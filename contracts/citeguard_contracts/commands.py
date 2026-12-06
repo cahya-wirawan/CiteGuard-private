@@ -55,6 +55,25 @@ class IngestPaperRequested(BaseModel):
         return self
 
 
+class BuildPaperGraphRequested(BaseModel):
+    """A paper's chunks are stored and its knowledge graph waits to be built:
+    LightRAG's insert, the result extraction and the typed Neo4j nodes (TDD §5.0,
+    step 6). The ingest worker publishes it after the chunks, before it marks the
+    paper `INDEXED`, so a paper is searchable while its graph is built, and
+    consumes it itself. It sets the paper's `graph_status`.
+    """
+
+    ROUTING_KEY: ClassVar[str] = "graph.paper.requested"
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    paper_id: uuid.UUID
+    project_id: uuid.UUID
+    lightrag_workspace: str = Field(..., description="The project's LightRAG workspace")
+    cite_key: str
+    requested_at: AwareDatetime
+
+
 class AuditChapterRequested(BaseModel):
     """An audit run was created (`audit_runs` row, `QUEUED`) and waits for the
     audit worker (W2-11): extract the claims of one chapter, audit each claim,
