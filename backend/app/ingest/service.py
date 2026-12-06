@@ -9,14 +9,21 @@
     5. build the paper's knowledge graph (LightRAG and the typed Neo4j nodes,
        `app.graph.indexer`), then set `ingest_status = 'INDEXED'`.
 
-Without a graph indexer (tests of the earlier steps) step 5 only sets the status.
+Step 5 takes most of the time, so the worker does not wait for it: with
+`request_graph` the service publishes `BuildPaperGraphRequested` after the
+chunks and marks the paper `INDEXED` at once, and `build_graph()` builds the
+graph from that message later and sets `graph_status`. Without `request_graph`
+(the benchmark runners, which audit right after ingesting) the graph is built
+before `INDEXED`, and without a graph indexer (tests of the earlier steps) step 5
+only sets the status.
 
 Errors fall in two groups. `PermanentIngestError` (wrong hash, missing file, a PDF
 Docling cannot convert, no text, a download refused or answered 404) will not go
 away on a retry: the worker marks the paper `FAILED` and dead-letters the message
 at once. Anything else (database,
 LiteLLM, Neo4j) is retried by redelivery; the worker marks the paper `FAILED` only on the
-last delivery.
+last delivery. A failed graph build leaves the paper `INDEXED`: only its
+`graph_status` becomes `FAILED`.
 """
 
 import asyncio
@@ -26,12 +33,13 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
-from citeguard_contracts import IngestPaperRequested
-from sqlalchemy import delete
+from citeguard_contracts import BuildPaperGraphRequested, IngestPaperRequested
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Paper, PaperChunk
@@ -72,6 +80,20 @@ class Outcome(StrEnum):
     NO_ROW = "no_row"
 
 
+class GraphOutcome(StrEnum):
+    BUILT = "built"
+    ALREADY_BUILT = "already_built"
+    # The paper was deleted, failed, or has no chunks: nothing to build.
+    SKIPPED = "skipped"
+
+
+@dataclass(frozen=True)
+class GraphBuildResult:
+    outcome: GraphOutcome
+    graph: Any = None
+    seconds: float = 0.0
+
+
 @dataclass(frozen=True)
 class IngestResult:
     outcome: Outcome
@@ -103,6 +125,7 @@ class IngestService:
         graph: GraphIndexer | None = None,
         download_dir: Path | None = None,
         downloader: Downloader | None = None,
+        request_graph: Callable[[BuildPaperGraphRequested], Awaitable[None]] | None = None,
     ) -> None:
         self.sessions = sessions
         self.storage_dir = storage_dir
@@ -117,6 +140,8 @@ class IngestService:
         self._sleep = sleep
         self._row_wait_seconds = row_wait_seconds
         self.graph = graph
+        # Publishes the graph's message; None builds the graph before INDEXED.
+        self.request_graph = request_graph
         # Docling is CPU-bound and its converter is not documented as thread-safe:
         # one paper is parsed at a time, while others wait for LiteLLM or the database.
         self._parse_lock = asyncio.Lock()
@@ -194,17 +219,30 @@ class IngestService:
             await session.execute(delete(PaperChunk).where(PaperChunk.paper_id == paper.id))
             session.add_all(rows)
 
-        # The paper stays PENDING until its graph exists: a failure here is
-        # retried by redelivery, which replaces the chunks and redoes the graph.
         graph: Any = None
-        if self.graph is not None:
+        if self.request_graph is not None:
+            # Published before INDEXED is committed: if publishing fails, the
+            # redelivery redoes the paper, as for any other error before INDEXED.
+            await self.request_graph(
+                BuildPaperGraphRequested(
+                    paper_id=paper.id,
+                    project_id=paper.project_id,
+                    lightrag_workspace=request.lightrag_workspace,
+                    cite_key=paper.cite_key,
+                    requested_at=datetime.now(UTC),
+                )
+            )
+        elif self.graph is not None:
+            # The paper stays PENDING until its graph exists: a failure here is
+            # retried by redelivery, which replaces the chunks and redoes the graph.
             started = time.perf_counter()
             graph = await self.graph.index(paper, rows)
             seconds["graph"] = time.perf_counter() - started
         async with self.sessions() as session, session.begin():
-            await PaperRepository(session).set_ingest_status(
-                paper.id, "INDEXED", page_count=parsed.pages
-            )
+            papers = PaperRepository(session)
+            await papers.set_ingest_status(paper.id, "INDEXED", page_count=parsed.pages)
+            if graph is not None:
+                await papers.set_graph_status(paper.id, "READY")
         return IngestResult(
             Outcome.INDEXED,
             chunks=len(chunks),
@@ -213,6 +251,42 @@ class IngestService:
             seconds=seconds,
             graph=graph,
         )
+
+    async def build_graph(self, request: BuildPaperGraphRequested) -> GraphBuildResult:
+        """Builds the knowledge graph of a paper whose chunks are stored. Every
+        step of the graph is idempotent, so a redelivery redoes it safely."""
+        if self.graph is None:
+            raise RuntimeError("this ingest service has no graph indexer")
+        async with self.sessions() as session:
+            paper = await PaperRepository(session).get(request.paper_id)
+            chunks: Sequence[PaperChunk] = []
+            if paper is not None:
+                chunks = (
+                    await session.scalars(
+                        select(PaperChunk)
+                        .where(PaperChunk.paper_id == paper.id)
+                        .order_by(PaperChunk.chunk_index)
+                    )
+                ).all()
+        if paper is None or paper.project_id != request.project_id:
+            return GraphBuildResult(GraphOutcome.SKIPPED)
+        if paper.graph_status == "READY":
+            return GraphBuildResult(GraphOutcome.ALREADY_BUILT)
+        if paper.ingest_status == "FAILED" or not chunks:
+            return GraphBuildResult(GraphOutcome.SKIPPED)
+        started = time.perf_counter()
+        graph = await self.graph.index(paper, chunks)
+        seconds = time.perf_counter() - started
+        async with self.sessions() as session, session.begin():
+            await PaperRepository(session).set_graph_status(paper.id, "READY")
+        return GraphBuildResult(GraphOutcome.BUILT, graph, seconds)
+
+    async def mark_graph_failed(self, paper_id: uuid.UUID, reason: str) -> None:
+        """The paper stays INDEXED and searchable; `reason` is shown beside it."""
+        async with self.sessions() as session, session.begin():
+            await PaperRepository(session).set_graph_status(
+                paper_id, "FAILED", error=reason[:MAX_REASON]
+            )
 
     async def _downloaded(self, paper: Paper, url: str, pdf_path: str) -> Path:
         """The paper's downloaded PDF: downloaded now, or kept from an earlier

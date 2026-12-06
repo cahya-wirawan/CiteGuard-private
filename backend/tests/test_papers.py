@@ -311,6 +311,7 @@ def seed_chunks(database: URL, project_id: str) -> None:
                     for index in range(3)
                 )
                 await repository.set_ingest_status(indexed.id, "INDEXED", page_count=5)
+                await repository.set_graph_status(indexed.id, "FAILED", error="graph failed")
                 await repository.set_ingest_status(
                     failed.id, "FAILED", error="the PDF has no extractable text"
                 )
@@ -332,6 +333,7 @@ def test_the_list_shows_each_papers_ingestion_state(
         uploaded = response.json()
         assert uploaded["chunk_count"] == 0
         assert uploaded["page_count"] is None and uploaded["ingest_error"] is None
+        assert uploaded["graph_status"] == "PENDING" and uploaded["graph_error"] is None
     seed_chunks(migrated_database, project_id)
 
     response = api.get(f"/api/v1/projects/{project_id}/papers")
@@ -345,13 +347,16 @@ def test_the_list_shows_each_papers_ingestion_state(
             item["page_count"],
             item["chunk_count"],
             item["ingest_error"],
+            item["graph_status"],
+            item["graph_error"],
         )
         for item in items
     }
+    # A failed graph leaves the paper INDEXED: it is still searchable.
     assert states == {
-        "chen2023": ("INDEXED", 5, 3, None),
-        "lee2024": ("FAILED", None, 0, "the PDF has no extractable text"),
-        "zhou2025": ("PENDING", None, 0, None),
+        "chen2023": ("INDEXED", 5, 3, None, "FAILED", "graph failed"),
+        "lee2024": ("FAILED", None, 0, "the PDF has no extractable text", "PENDING", None),
+        "zhou2025": ("PENDING", None, 0, None, "PENDING", None),
     }
     assert items[0]["title"] == "Paper chen2023" and items[0]["pub_year"] == 2024
 

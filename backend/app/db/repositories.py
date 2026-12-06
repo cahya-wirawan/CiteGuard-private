@@ -23,6 +23,7 @@ from app.db.models import (
     AuthorMemory,
     ClaimAudit,
     ExtractionCache,
+    GraphStatus,
     IngestStatus,
     MemoryType,
     Paper,
@@ -150,6 +151,18 @@ class PaperRepository(Repository[Paper]):
             update(Paper)
             .where(Paper.id == paper_id)
             .values(ingest_status=status, page_count=page_count, ingest_error=error),
+        )
+
+    async def set_graph_status(
+        self, paper_id: uuid.UUID, status: GraphStatus, *, error: str | None = None
+    ) -> bool:
+        """Returns False if the paper does not exist. `error` belongs to FAILED
+        and is cleared by any other change."""
+        return await _updated(
+            self.session,
+            update(Paper)
+            .where(Paper.id == paper_id)
+            .values(graph_status=status, graph_error=error),
         )
 
     async def set_doc_sha256(self, paper_id: uuid.UUID, doc_sha256: str) -> bool:

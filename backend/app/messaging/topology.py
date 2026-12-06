@@ -2,6 +2,7 @@
 
     citeguard.commands  direct  audit.chapter.requested  -> q.audit.chapter
                                 ingest.paper.requested   -> q.ingest.paper
+                                graph.paper.requested    -> q.graph.paper
     citeguard.events    topic   audit.{run_id}.progress  (queues per subscriber, W3-01)
     citeguard.dlx       direct  dlq                      -> q.citeguard.dlq
 
@@ -38,7 +39,9 @@ class CommandQueue:
 
 AUDIT_CHAPTER = CommandQueue("q.audit.chapter", "audit.chapter.requested")
 INGEST_PAPER = CommandQueue("q.ingest.paper", "ingest.paper.requested")
-COMMAND_QUEUES = (AUDIT_CHAPTER, INGEST_PAPER)
+# A paper's knowledge graph, built after its chunks; consumed by the ingest worker.
+GRAPH_PAPER = CommandQueue("q.graph.paper", "graph.paper.requested")
+COMMAND_QUEUES = (AUDIT_CHAPTER, INGEST_PAPER, GRAPH_PAPER)
 
 
 def progress_routing_key(run_id: object) -> str:

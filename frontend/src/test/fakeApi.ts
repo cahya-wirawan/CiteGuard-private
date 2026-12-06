@@ -101,6 +101,8 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
         page_count: null,
         chunk_count: 0,
         ingest_error: null,
+        graph_status: "PENDING",
+        graph_error: null,
         created_at: new Date().toISOString(),
       };
       papers.push(paper);
@@ -131,6 +133,8 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
         page_count: null,
         chunk_count: 0,
         ingest_error: null,
+        graph_status: "PENDING",
+        graph_error: null,
         created_at: new Date().toISOString(),
       }));
       papers.push(...created);

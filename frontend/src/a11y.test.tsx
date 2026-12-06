@@ -187,3 +187,31 @@ test.each(["light", "dark"] as const)(
     setTheme("system");
   },
 );
+
+test.each(["light", "dark"] as const)(
+  "papers in every ingestion and graph state have no serious violation (%s)",
+  async (theme) => {
+    setTheme(theme);
+    const fake = world();
+    const paper = {
+      title: "A Fictional Paper", pub_year: 2021, doi: null, doc_sha256: "a".repeat(64),
+      source_url: null, page_count: null, chunk_count: 0, ingest_error: null,
+      graph_status: "PENDING", graph_error: null, created_at: new Date().toISOString(),
+    } as const;
+    fake.papers[PROJECT.id] = [
+      { ...paper, id: "p1", cite_key: "pending2021", ingest_status: "PENDING" },
+      { ...paper, id: "p2", cite_key: "building2021", ingest_status: "INDEXED", page_count: 4, chunk_count: 12 },
+      {
+        ...paper, id: "p3", cite_key: "graphless2021", ingest_status: "INDEXED", page_count: 4,
+        chunk_count: 12, graph_status: "FAILED", graph_error: "The knowledge graph failed 4 times.",
+      },
+      { ...paper, id: "p4", cite_key: "ready2021", ingest_status: "INDEXED", graph_status: "READY" },
+      { ...paper, id: "p5", cite_key: "scan2021", ingest_status: "FAILED", ingest_error: "No text layer." },
+    ];
+    renderAt(`/projects/${PROJECT.id}/corpus`);
+    await screen.findByText("The knowledge graph failed 4 times.");
+    expect(screen.getByText(/Building the knowledge graph/)).toBeInTheDocument();
+    expect(await seriousViolations()).toEqual([]);
+    setTheme("system");
+  },
+);

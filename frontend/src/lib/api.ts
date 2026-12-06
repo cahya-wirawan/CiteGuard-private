@@ -68,8 +68,12 @@ export interface Project {
   created_at: string;
 }
 
-/** papers.ingest_status (TDD §5.0): PENDING until the chunks and the graph exist. */
+/** papers.ingest_status (TDD §5.0): PENDING until the paper's chunks are stored. */
 export type IngestStatus = "PENDING" | "INDEXED" | "FAILED";
+
+/** papers.graph_status (TDD §5.0): the knowledge graph, built after the paper is
+ * INDEXED. A paper is searchable while its graph is PENDING or after it FAILED. */
+export type GraphStatus = "PENDING" | "READY" | "FAILED";
 
 /** A reference paper as GET /projects/{id}/papers lists it. */
 /** GET /workers: whether a worker consumes each command queue. */
@@ -94,6 +98,9 @@ export interface Paper {
   chunk_count: number;
   /** Why the paper could not be ingested, once FAILED. */
   ingest_error: string | null;
+  graph_status: GraphStatus;
+  /** Why the knowledge graph could not be built, once its status is FAILED. */
+  graph_error: string | null;
   created_at: string;
 }
 

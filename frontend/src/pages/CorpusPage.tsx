@@ -13,7 +13,7 @@ import {
 } from "@/corpus/bibliography";
 import type { BibEntry } from "@/corpus/bibtex";
 import { MissingList, PaperList } from "@/corpus/PaperList";
-import { POLL_INTERVAL_MS, usePapers } from "@/corpus/queries";
+import { inProgress, POLL_INTERVAL_MS, usePapers } from "@/corpus/queries";
 import { type Preset, UploadForm } from "@/corpus/UploadForm";
 import { WorkerNotice } from "@/components/WorkerNotice";
 import { useWaitingForWorker } from "@/lib/workers";
@@ -29,10 +29,7 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
   const papers = usePapers(projectId, pollIntervalMs);
-  const waiting = useWaitingForWorker(
-    "ingest",
-    papers.data?.some((paper) => paper.ingest_status === "PENDING") ?? false,
-  );
+  const waiting = useWaitingForWorker("ingest", papers.data?.some(inProgress) ?? false);
   const [bibliography, setBibliography] = useState<LoadedBibliography | null>(() =>
     loadBibliography(projectId),
   );

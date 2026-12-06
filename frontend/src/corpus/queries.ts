@@ -2,10 +2,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, type Paper, type PaperUpload } from "@/lib/api";
 
-/** How often the list is fetched again while a paper is being ingested. Ingestion
- * takes a few minutes per paper on a CPU (TDD §5.0), and the ingest worker publishes no
- * progress events, so the view polls the list instead of listening (W3-07). */
+/** How often the list is fetched again while a paper is being ingested or its
+ * knowledge graph built. Each takes a minute or more per paper (TDD §5.0), and the
+ * ingest worker publishes no progress events, so the view polls the list instead of
+ * listening (W3-07). */
 export const POLL_INTERVAL_MS = 3000;
+
+/** The ingest worker still has work for this paper: its chunks or its graph. */
+export const inProgress = (paper: Paper): boolean =>
+  paper.ingest_status === "PENDING" ||
+  (paper.ingest_status === "INDEXED" && paper.graph_status === "PENDING");
 
 export const papersKey = (projectId: string) => ["papers", projectId] as const;
 
@@ -14,9 +20,7 @@ export function usePapers(projectId: string, pollIntervalMs = POLL_INTERVAL_MS) 
     queryKey: papersKey(projectId),
     queryFn: () => api.listPapers(projectId),
     refetchInterval: (query) =>
-      query.state.data?.some((paper) => paper.ingest_status === "PENDING")
-        ? pollIntervalMs
-        : false,
+      query.state.data?.some(inProgress) ? pollIntervalMs : false,
   });
 }
 

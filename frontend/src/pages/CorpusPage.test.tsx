@@ -65,11 +65,17 @@ test("a dropped PDF goes from pending to indexed", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("vaswani2017attention was uploaded. The list shows its indexing.");
   expect(fake.papers[PROJECT.id]?.[0]).toMatchObject({ title: "Attention Is All You Need", pub_year: 2017 });
 
-  // The ingest worker finishes; the next poll shows it without a reload.
+  // The chunks are stored; the next poll shows it without a reload. The paper can be
+  // searched while its knowledge graph is built.
   fake.ingest("vaswani2017attention", { ingest_status: "INDEXED", page_count: 15, chunk_count: 48 });
   expect(await within(row).findByText("Indexed")).toBeInTheDocument();
   expect(within(row).getByText("15 pages · 48 chunks")).toBeInTheDocument();
   expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(within(row).getByText(/Building the knowledge graph/)).toBeInTheDocument();
+
+  // The graph is built: still polled until then.
+  fake.ingest("vaswani2017attention", { graph_status: "READY" });
+  await waitFor(() => expect(within(row).queryByText(/knowledge graph/)).not.toBeInTheDocument());
 
   // Nothing is pending any more, so polling stops.
   const lists = () => fake.calls.filter((call) => call.endsWith("/papers") && call.startsWith("GET")).length;
@@ -93,6 +99,8 @@ test("a failed paper shows its reason", async () => {
       page_count: null,
       chunk_count: 0,
       ingest_error: "the PDF has no extractable text (a scan without OCR?)",
+      graph_status: "PENDING",
+      graph_error: null,
       created_at: "2026-12-01T10:00:00Z",
     } satisfies Paper,
   ];
@@ -100,6 +108,29 @@ test("a failed paper shows its reason", async () => {
   const row = await screen.findByTestId("paper-scan2019");
   expect(within(row).getByText("Failed")).toBeInTheDocument();
   expect(within(row).getByText(/no extractable text/)).toBeInTheDocument();
+});
+
+test("a paper whose graph failed is still shown as indexed", async () => {
+  const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+  fake.papers[PROJECT.id] = [
+    {
+      ...paperOf("graphless2021"),
+      ingest_status: "INDEXED",
+      page_count: 4,
+      chunk_count: 12,
+      graph_status: "FAILED",
+      graph_error: "The knowledge graph failed 4 times; the paper is still searchable.",
+    },
+  ];
+  renderCorpus();
+  const row = await screen.findByTestId("paper-graphless2021");
+  expect(within(row).getByText("Indexed")).toBeInTheDocument();
+  expect(within(row).getByText(/knowledge graph failed 4 times/)).toBeInTheDocument();
+  // Nothing is in progress: the list is not polled.
+  const lists = () => fake.calls.filter((call) => call.endsWith("/papers") && call.startsWith("GET")).length;
+  const settled = lists();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(lists()).toBe(settled);
 });
 
 test.each([
@@ -191,6 +222,8 @@ test("without an ingest worker a pending paper is shown as waiting, not as in pr
       page_count: null,
       chunk_count: 0,
       ingest_error: null,
+      graph_status: "PENDING",
+      graph_error: null,
       created_at: new Date(Date.now() - 31 * 60_000).toISOString(),
     } as Paper,
   ];
@@ -206,7 +239,12 @@ test("without an ingest worker a pending paper is shown as waiting, not as in pr
 
   // A worker started and indexed it: nothing is queued, so the notice goes.
   fake.workers = { ingest: { running: true }, audit: { running: true } };
-  fake.ingest("vaswani2017attention", { ingest_status: "INDEXED", page_count: 15, chunk_count: 48 });
+  fake.ingest("vaswani2017attention", {
+    ingest_status: "INDEXED",
+    graph_status: "READY",
+    page_count: 15,
+    chunk_count: 48,
+  });
   expect(await within(row).findByText("Indexed")).toBeInTheDocument();
   expect(screen.queryByTestId("waiting-for-ingest-worker")).not.toBeInTheDocument();
 });
@@ -227,6 +265,8 @@ test("the worker status is asked only while a paper is pending, and an unknown o
       page_count: null,
       chunk_count: 0,
       ingest_error: null,
+      graph_status: "PENDING",
+      graph_error: null,
       created_at: new Date().toISOString(),
     } as Paper,
   ];
@@ -236,7 +276,12 @@ test("the worker status is asked only while a paper is pending, and an unknown o
   expect(within(row).getByText(/Parsing, chunking/)).toBeInTheDocument();
   expect(screen.queryByTestId("waiting-for-ingest-worker")).not.toBeInTheDocument();
 
-  fake.ingest("vaswani2017attention", { ingest_status: "INDEXED", page_count: 1, chunk_count: 1 });
+  fake.ingest("vaswani2017attention", {
+    ingest_status: "INDEXED",
+    graph_status: "READY",
+    page_count: 1,
+    chunk_count: 1,
+  });
   expect(await within(row).findByText("Indexed")).toBeInTheDocument();
   const asked = fake.calls.filter((call) => call === "GET /api/v1/workers").length;
   await new Promise((resolve) => setTimeout(resolve, 150));
@@ -255,6 +300,8 @@ const paperOf = (cite_key: string): Paper => ({
   page_count: null,
   chunk_count: 0,
   ingest_error: null,
+  graph_status: "PENDING",
+  graph_error: null,
   created_at: "2026-12-01T10:00:00Z",
 });
 
@@ -295,7 +342,7 @@ describe("papers a chapter cites", () => {
 
   function serve(fake: FakeApi) {
     fake.papers[PROJECT.id] = [
-      { ...paperOf("indexed2017"), ingest_status: "INDEXED", page_count: 3, chunk_count: 9 },
+      { ...paperOf("indexed2017"), ingest_status: "INDEXED", graph_status: "READY", page_count: 3, chunk_count: 9 },
     ];
     fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
       json(200, { items: [{ path: CHAPTER, size: 100 }, { path: "references.bib", size: 50 }], truncated: false }),

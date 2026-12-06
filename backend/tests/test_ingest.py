@@ -32,7 +32,7 @@ from app.ingest import Block
 from app.ingest.chunking import MAX_CHARS, OVERLAP_CHARS, TARGET_CHARS, chunk_blocks, clean
 from app.ingest.download import DownloadFailed
 from app.ingest.parsing import ParsedPdf, UnparseablePdf, table_text
-from app.ingest.service import IngestService, Outcome, PermanentIngestError
+from app.ingest.service import GraphOutcome, IngestService, Outcome, PermanentIngestError
 from app.ingest.settings import IngestSettings
 from app.ingest.visibility import (
     PageWords,
@@ -42,11 +42,23 @@ from app.ingest.visibility import (
     remove_hidden,
     to_rgb,
 )
+from app.messaging.broker import Broker
 from app.messaging.consumer import delivery_count
-from app.messaging.topology import DEAD_LETTER_QUEUE, INGEST_PAPER, declare_topology
+from app.messaging.topology import (
+    DEAD_LETTER_QUEUE,
+    GRAPH_PAPER,
+    INGEST_PAPER,
+    CommandQueue,
+    declare_topology,
+)
 from app.settings import DEFAULT_RABBITMQ_URL
-from app.workers.ingest_worker import RETRIES_EXHAUSTED, handle
-from citeguard_contracts import IngestPaperRequested
+from app.workers.ingest_worker import (
+    GRAPH_RETRIES_EXHAUSTED,
+    RETRIES_EXHAUSTED,
+    handle,
+    handle_graph,
+)
+from citeguard_contracts import BuildPaperGraphRequested, IngestPaperRequested
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
@@ -678,12 +690,138 @@ async def test_download_failures(
     assert await outcome_of(sessions, request.paper_id) == ("PENDING", None, None)
 
 
+# ---------------------------------------------------------------- the graph, later
+
+
+class FakeIndexer:
+    """Stands in for `KnowledgeGraphIndexer`: records the chunks it was given."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.calls: list[list[int]] = []
+
+    async def index(self, paper: Paper, chunks: Sequence[PaperChunk]) -> str:
+        self.calls.append([chunk.chunk_index for chunk in chunks])
+        if self.fail:
+            raise RuntimeError("Neo4j is down")
+        return f"graph of {paper.cite_key}"
+
+
+def deferring(
+    sessions: async_sessionmaker[AsyncSession],
+    storage: Path,
+    indexer: FakeIndexer,
+    sent: list[BuildPaperGraphRequested],
+    parser: Any = None,
+) -> IngestService:
+    async def request_graph(command: BuildPaperGraphRequested) -> None:
+        sent.append(command)
+
+    return IngestService(
+        sessions,
+        storage,
+        parser or LineParser(),
+        FakeEmbedder(),
+        VisibilityRules(),
+        sleep=no_sleep,
+        row_wait_seconds=1.0,
+        graph=indexer,
+        request_graph=request_graph,
+    )
+
+
+async def graph_of(
+    sessions: async_sessionmaker[AsyncSession], paper_id: uuid.UUID
+) -> tuple[str, str, str | None]:
+    """(ingest_status, graph_status, graph_error)."""
+    async with sessions() as session:
+        paper = await PaperRepository(session).get(paper_id)
+        assert paper is not None
+        return paper.ingest_status, paper.graph_status, paper.graph_error
+
+
+async def test_a_paper_is_searchable_before_its_graph_is_built(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_paper(sessions, tmp_path, paper_pdf)
+    indexer, sent = FakeIndexer(), list[BuildPaperGraphRequested]()
+    ingest = deferring(sessions, tmp_path, indexer, sent)
+    result = await ingest.ingest(request)
+    assert result.outcome is Outcome.INDEXED and "graph" not in (result.seconds or {})
+    assert indexer.calls == []
+    assert await graph_of(sessions, request.paper_id) == ("INDEXED", "PENDING", None)
+    [command] = sent
+    assert (command.paper_id, command.project_id, command.cite_key) == (
+        request.paper_id, request.project_id, request.cite_key,
+    )  # fmt: skip
+    assert command.lightrag_workspace == request.lightrag_workspace
+
+    built = await ingest.build_graph(command)
+    assert (built.outcome, built.graph) == (GraphOutcome.BUILT, "graph of lindqvist2024")
+    assert indexer.calls == [list(range(result.chunks))]  # every chunk, in order
+    assert await graph_of(sessions, request.paper_id) == ("INDEXED", "READY", None)
+    # A redelivered graph message does nothing.
+    assert (await ingest.build_graph(command)).outcome is GraphOutcome.ALREADY_BUILT
+    assert len(indexer.calls) == 1
+
+
+async def test_a_failed_publish_leaves_the_paper_pending_for_a_retry(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_paper(sessions, tmp_path, paper_pdf)
+
+    async def broker_down(_: BuildPaperGraphRequested) -> None:
+        raise ConnectionError("RabbitMQ is down")
+
+    ingest = deferring(sessions, tmp_path, FakeIndexer(), [])
+    ingest.request_graph = broker_down
+    with pytest.raises(ConnectionError):
+        await ingest.ingest(request)
+    assert await graph_of(sessions, request.paper_id) == ("PENDING", "PENDING", None)
+
+
+async def test_a_graph_message_without_an_indexed_paper_is_skipped(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_paper(sessions, tmp_path, paper_pdf)
+    indexer = FakeIndexer()
+    ingest = deferring(sessions, tmp_path, indexer, [])
+    command = BuildPaperGraphRequested(
+        paper_id=request.paper_id,
+        project_id=request.project_id,
+        lightrag_workspace=request.lightrag_workspace,
+        cite_key=request.cite_key,
+        requested_at=datetime.now(UTC),
+    )
+    # No chunks yet (or replaced by a redelivered ingestion, which asks again).
+    assert (await ingest.build_graph(command)).outcome is GraphOutcome.SKIPPED
+    stray = command.model_copy(update={"paper_id": uuid.uuid4()})
+    assert (await ingest.build_graph(stray)).outcome is GraphOutcome.SKIPPED
+    assert indexer.calls == []
+
+
+async def test_without_request_graph_the_graph_is_built_before_indexed(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    # The benchmark runners: they audit right after ingesting.
+    request = await add_paper(sessions, tmp_path, paper_pdf)
+    indexer = FakeIndexer()
+    ingest = deferring(sessions, tmp_path, indexer, [])
+    ingest.request_graph = None
+    result = await ingest.ingest(request)
+    assert result.graph == "graph of lindqvist2024" and "graph" in (result.seconds or {})
+    assert await graph_of(sessions, request.paper_id) == ("INDEXED", "READY", None)
+
+
 # ---------------------------------------------------------------- the worker
 
 
-async def run_worker(url: str, ingest: IngestService, deliveries: int) -> list[int]:
-    """Consumes q.ingest.paper with the worker's handler until `deliveries`
+async def run_worker(
+    url: str, ingest: IngestService, deliveries: int, queue: CommandQueue = INGEST_PAPER
+) -> list[int]:
+    """Consumes `queue` with the worker's handler for it until `deliveries`
     messages were handled; returns each delivery's x-delivery-count."""
+    handler = handle_graph if queue == GRAPH_PAPER else handle
     counts: list[int] = []
     done = asyncio.Event()
     connection = await aio_pika.connect(url)
@@ -694,33 +832,33 @@ async def run_worker(url: str, ingest: IngestService, deliveries: int) -> list[i
 
         async def on_message(message: AbstractIncomingMessage) -> None:
             counts.append(delivery_count(message))
-            await handle(ingest, message)
+            await handler(ingest, message)
             if len(counts) >= deliveries:
                 done.set()
 
-        await topology.queues[INGEST_PAPER.name].consume(on_message)
+        await topology.queues[queue.name].consume(on_message)
         await asyncio.wait_for(done.wait(), timeout=30)
     return counts
 
 
-async def publish(url: str, body: bytes) -> None:
+async def publish(url: str, body: bytes, queue: CommandQueue = INGEST_PAPER) -> None:
     connection = await aio_pika.connect(url)
     async with connection:
         channel = await connection.channel()
         topology = await declare_topology(channel)
         await topology.commands.publish(
             aio_pika.Message(body, delivery_mode=aio_pika.DeliveryMode.PERSISTENT),
-            routing_key=INGEST_PAPER.routing_key,
+            routing_key=queue.routing_key,
         )
 
 
-async def queue_depths(url: str) -> tuple[int, int]:
-    """(messages in q.ingest.paper, messages in the dead-letter queue)."""
+async def queue_depths(url: str, queue: CommandQueue = INGEST_PAPER) -> tuple[int, int]:
+    """(messages in `queue`, messages in the dead-letter queue)."""
     await asyncio.sleep(0.5)  # dead-lettering is asynchronous
     connection = await aio_pika.connect(url)
     async with connection:
         channel = await connection.channel()
-        ingest = await channel.declare_queue(INGEST_PAPER.name, passive=True)
+        ingest = await channel.declare_queue(queue.name, passive=True)
         dlq = await channel.declare_queue(DEAD_LETTER_QUEUE, passive=True)
         return (
             ingest.declaration_result.message_count or 0,
@@ -824,3 +962,53 @@ def test_docling_refuses_a_broken_pdf(docling: Any, tmp_path: Path) -> None:
     broken.write_bytes(b"%PDF-1.4\nthis is not a PDF body\n")
     with pytest.raises(UnparseablePdf):
         docling.parse(broken)
+
+
+async def test_worker_indexes_then_builds_the_graph_from_its_own_queue(
+    rabbitmq: str, sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_paper(sessions, tmp_path, paper_pdf)
+    broker, indexer = Broker(rabbitmq), FakeIndexer()
+    ingest = deferring(sessions, tmp_path, indexer, [])
+
+    async def request_graph(command: BuildPaperGraphRequested) -> None:
+        await broker.publish(command, message_id=str(command.paper_id))
+
+    ingest.request_graph = request_graph
+    try:
+        await publish(rabbitmq, request.model_dump_json().encode())
+        assert await run_worker(rabbitmq, ingest, 1) == [0]
+        assert await graph_of(sessions, request.paper_id) == ("INDEXED", "PENDING", None)
+        assert await queue_depths(rabbitmq, GRAPH_PAPER) == (1, 0)
+        assert await run_worker(rabbitmq, ingest, 1, GRAPH_PAPER) == [0]
+    finally:
+        await broker.close()
+    assert len(indexer.calls) == 1
+    assert await graph_of(sessions, request.paper_id) == ("INDEXED", "READY", None)
+    assert await queue_depths(rabbitmq, GRAPH_PAPER) == (0, 0)
+
+
+async def test_a_graph_that_keeps_failing_leaves_the_paper_searchable(
+    rabbitmq: str, sessions: async_sessionmaker[AsyncSession], tmp_path: Path, paper_pdf: Path
+) -> None:
+    request = await add_paper(sessions, tmp_path, paper_pdf)
+    indexer, sent = FakeIndexer(fail=True), list[BuildPaperGraphRequested]()
+    ingest = deferring(sessions, tmp_path, indexer, sent)
+    await ingest.ingest(request)
+    await publish(rabbitmq, sent[0].model_dump_json().encode(), GRAPH_PAPER)
+    assert await run_worker(rabbitmq, ingest, 4, GRAPH_PAPER) == [0, 1, 2, 3]
+    assert len(indexer.calls) == 4
+    # The reason is the fixed sentence, never the exception's text.
+    assert await graph_of(sessions, request.paper_id) == (
+        "INDEXED", "FAILED", GRAPH_RETRIES_EXHAUSTED,
+    )  # fmt: skip
+    assert "Neo4j" not in GRAPH_RETRIES_EXHAUSTED
+    assert await queue_depths(rabbitmq, GRAPH_PAPER) == (0, 1)
+
+
+async def test_worker_dead_letters_an_invalid_graph_message(
+    rabbitmq: str, sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    await publish(rabbitmq, b'{"paper_id": "not a uuid"}', GRAPH_PAPER)
+    await run_worker(rabbitmq, service(sessions, tmp_path), 1, GRAPH_PAPER)
+    assert await queue_depths(rabbitmq, GRAPH_PAPER) == (0, 1)
