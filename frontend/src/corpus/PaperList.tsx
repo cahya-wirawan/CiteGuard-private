@@ -80,7 +80,9 @@ function PaperRow({
   const elapsed = useElapsed(paper.created_at, pending);
   return (
     <li className="grid gap-2 px-5 py-4" data-testid={`paper-${paper.cite_key}`}>
-      <div className="flex items-start justify-between gap-4">
+      {/* min-w-0: a grid item is otherwise as wide as the untruncated title, and the
+          card's overflow-hidden then cuts off the badge. */}
+      <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="font-mono text-xs text-muted-foreground">{paper.cite_key}</p>
           <p className="truncate font-serif text-base">
@@ -90,7 +92,7 @@ function PaperRow({
             )}
           </p>
         </div>
-        <span aria-live="polite">
+        <span aria-live="polite" className="shrink-0">
           <IngestBadge status={paper.ingest_status} />
         </span>
       </div>

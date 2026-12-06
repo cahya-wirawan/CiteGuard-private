@@ -126,6 +126,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- On the corpus page, a paper with a long title no longer pushes its **Indexing**, **Indexed** or **Failed** badge out of the card; the title is shortened with an ellipsis instead (W4-01).
 - The **Chapter** and **Bibliography** fields under **Audit a chapter** line up again when **Delete this upload** is shown under one of them (W4-01).
 - Without a running ingest worker (a Compose stack started without `--profile workers`), the corpus page showed an uploaded paper as "Parsing, chunking and building the graph" indefinitely, while it was only waiting in the queue (W4-01). The new route `GET /api/v1/workers` says whether the ingest and audit workers run, from whether their queues have a consumer. While a paper is pending or an audit queued or running without its worker, the corpus page, the project page and the workbench now say the work is waiting and how to start the workers. The pending-paper estimate now says a few minutes instead of about a minute.
 - In Compose, uploading a reference PDF larger than 1 MB through the frontend failed with nginx's HTML `413`, which the corpus page reported as an unknown error: nginx's default body limit applied before the API's `PAPER_MAX_MB`. nginx now streams uploads through to the API, which enforces the limit (backstop 501 MB, the setting's maximum). The Compose workflow checks that a 2 MB upload reaches the API.
