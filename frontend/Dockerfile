@@ -15,6 +15,11 @@ RUN pnpm build
 
 # The unprivileged variant runs nginx as a non-root user, so it listens on 8080.
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
-COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+# nginx.conf is a template: the image's entrypoint puts the container's DNS
+# servers from /etc/resolv.conf into NGINX_LOCAL_RESOLVERS (127.0.0.11 under
+# Docker, the network's DNS server under Podman) and renders it over the
+# image's default.conf, which belongs to the nginx user.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY frontend/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /build/frontend/dist /usr/share/nginx/html
 EXPOSE 8080

@@ -819,7 +819,7 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
   * `recharts` — Benchmark & telemetry dashboards (verdict distribution, cache hit rate, latency p50/p95).
 
 **Implementation (W1-14).**
-* **Same origin.** The browser calls the API at `/api/v1` on the frontend's own origin, so the session cookies are first-party and no CORS request is made. `pnpm dev` forwards `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8000`); in the image, `frontend/nginx.conf` forwards it to `backend-api:8000`, resolving the name per request so nginx starts before the API exists, with buffering off for SSE. `CORS_ORIGINS` stays for clients on other origins.
+* **Same origin.** The browser calls the API at `/api/v1` on the frontend's own origin, so the session cookies are first-party and no CORS request is made. `pnpm dev` forwards `/api` to `API_PROXY_TARGET` (default `http://127.0.0.1:8000`); in the image, `frontend/nginx.conf` forwards it to `backend-api:8000`, resolving the name per request with the container's own DNS servers (from `/etc/resolv.conf` at start, so it works under Docker and Podman) so nginx starts before the API exists, with buffering off for SSE. `CORS_ORIGINS` stays for clients on other origins.
 * **API client** (`src/lib/api.ts`): problem documents become `ApiError` with the `code`; a failed connection becomes `NetworkError`. A `401` with `access_token_expired` triggers one `POST /auth/refresh`, shared by every request waiting on it, and one retry; a failed refresh ends the session. React Query holds server state; queries do not retry `4xx` answers.
 * **Routes:** `/login` (dev: email and password, prod: a link to `login_url`, plus the Google callback's `?error=` codes), `/register` (dev only), `/projects` (list oldest first, create), `/projects/:id` (start an audit and the project's runs, W3-03), `/projects/:id/audits/:runId` (the live workbench, W3-03), `/projects/:id/corpus` (W3-07), `/projects/:id/graph` (W3-08), `/benchmarks` (W4-07). Logged-out visitors are sent to `/login` and returned to the page they asked for, which must be a path inside the app.
 * **shadcn/ui** uses the Radix base (`components.json`, style `radix-nova`). The CLI's dependency step fails under pnpm 11, so the components in `src/components/ui/` were written by hand in the form `shadcn add` produces; retry the CLI when adding components.
@@ -1114,7 +1114,12 @@ RUN pnpm build
 
 # The unprivileged variant runs nginx as a non-root user, so it listens on 8080.
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
-COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+# nginx.conf is a template: the image's entrypoint puts the container's DNS
+# servers from /etc/resolv.conf into NGINX_LOCAL_RESOLVERS (127.0.0.11 under
+# Docker, the network's DNS server under Podman) and renders it over the
+# image's default.conf, which belongs to the nginx user.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY frontend/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /build/frontend/dist /usr/share/nginx/html
 EXPOSE 8080
 ```

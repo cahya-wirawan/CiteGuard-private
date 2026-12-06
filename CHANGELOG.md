@@ -127,6 +127,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- The frontend image now works under Podman (podman-compose) as well as Docker. Its nginx resolved `backend-api` through Docker's DNS address, 127.0.0.11, which doesn't exist under Podman, so every `/api` request failed with "Connection refused while resolving". nginx now uses the container's own DNS servers from `/etc/resolv.conf`, filled in when the container starts (W4-09).
 - On the corpus page, a paper with a long title no longer pushes its **Indexing**, **Indexed** or **Failed** badge out of the card; the title is shortened with an ellipsis instead (W4-01).
 - The **Chapter** and **Bibliography** fields under **Audit a chapter** line up again when **Delete this upload** is shown under one of them (W4-01).
 - Without a running ingest worker (a Compose stack started without `--profile workers`), the corpus page showed an uploaded paper as "Parsing, chunking and building the graph" indefinitely, while it was only waiting in the queue (W4-01). The new route `GET /api/v1/workers` says whether the ingest and audit workers run, from whether their queues have a consumer. While a paper is pending or an audit queued or running without its worker, the corpus page, the project page and the workbench now say the work is waiting and how to start the workers. The pending-paper estimate now says a few minutes instead of about a minute.
