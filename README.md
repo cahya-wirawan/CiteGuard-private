@@ -338,7 +338,7 @@ Local endpoints. Every port is bound to `127.0.0.1`, so only this machine can re
 | Frontend | http://localhost:5173 (`FRONTEND_HOST_PORT`); it forwards `/api` to the API. On the host instead: `corepack pnpm dev` in `frontend/` |
 | API | http://localhost:18000 (`API_HOST_PORT`), interactive docs at `/api/v1/docs` in development. On the host instead: `uv run uvicorn app.main:app --reload` (port 8000) |
 | PostgreSQL | `127.0.0.1:15432` (`POSTGRES_HOST_PORT`) |
-| Neo4j browser | http://localhost:7474 (user `neo4j`) |
+| Neo4j browser | http://localhost:7474 (`NEO4J_HOST_PORT`, user `neo4j`); Bolt on `127.0.0.1:7687` (`NEO4J_BOLT_HOST_PORT`) |
 | RabbitMQ | AMQP on `127.0.0.1:15673` (`RABBITMQ_HOST_PORT`); management UI at http://localhost:15672 (`RABBITMQ_MGMT_HOST_PORT`) |
 
 If one of these host ports is taken on your machine, set the variable in `.env`. When you change `FRONTEND_HOST_PORT`, set `FRONTEND_URL` (and, for Google login, `GOOGLE_REDIRECT_URI`) to the new origin as well.
@@ -357,6 +357,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode (in Compose the redirect defaults to `http://localhost:5173/api/v1/auth/google/callback`, through the frontend) |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
+| `NEO4J_BOLT_HOST_PORT`, `NEO4J_HOST_PORT` | The host ports for Neo4j's Bolt listener and its browser (optional; defaults 7687 and 7474). With a different Bolt port, set `NEO4J_URI` for host-run processes and enter `bolt://localhost:<port>` in the browser's connection form |
 | `RABBITMQ_HOST_PORT`, `RABBITMQ_MGMT_HOST_PORT` | The host ports for RabbitMQ's AMQP listener and management API (optional; defaults 15673 and 15672) |
 | `RABBITMQ_URL` | The broker the API publishes to (optional on the host; defaults to the development broker on `127.0.0.1:15673`; required when `ENVIRONMENT=production`) |
 | `PAPER_STORAGE_DIR` | Where the API stores uploaded reference PDFs (optional; default `/data/papers`, the `paper_storage` volume in Compose) |

@@ -89,6 +89,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
+- Neo4j's host ports can be set in `.env` like PostgreSQL's and RabbitMQ's: `NEO4J_BOLT_HOST_PORT` for Bolt (default 7687) and `NEO4J_HOST_PORT` for the browser (default 7474) (W4-09).
 - The README describes the system as built (W4-09):
   - a new status line;
   - the architecture with both workers;
