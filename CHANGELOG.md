@@ -89,6 +89,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
+- The README's troubleshooting entry for a login that fails with `Temporary failure in name resolution` now also shows how to install a current Docker Compose for one user, without `sudo`. On Ubuntu 22.04's Compose 2.24.6, Compose v5.8.1 installed that way stopped the API container from losing one of its two networks when it was recreated (W4-09).
 - Neo4j's host ports can be set in `.env` like PostgreSQL's and RabbitMQ's: `NEO4J_BOLT_HOST_PORT` for Bolt (default 7687) and `NEO4J_HOST_PORT` for the browser (default 7474) (W4-09).
 - The README describes the system as built (W4-09):
   - a new status line;

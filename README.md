@@ -386,20 +386,36 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 
 ### Troubleshooting
 
-**Login fails with a 500 error after a rebuild, and the API log shows `Temporary failure in name resolution`.**
+**Login fails after a rebuild or restart: a 500 error with `Temporary failure in name resolution` in the API log, or a 502 error with `backend-api could not be resolved` in the frontend log.**
 
-- **What happened.** `backend-api` is the only service on two networks: `edge`, to the frontend, and `internal`, to the databases, the broker and the workers. Some Docker Compose versions attach a container they create or recreate to only the first of its networks. The API then cannot resolve `postgres`, `rabbitmq` or `neo4j`. This was seen with Ubuntu 22.04's `docker-compose-v2` package (Compose 2.24.6) on Docker Engine 29.1. GitHub's runners have a current Compose, so CI does not show it.
+- **What happened.** `backend-api` is the only service on two networks: `edge`, to the frontend, and `internal`, to the databases, the broker and the workers. Some Docker Compose versions attach a container they create or recreate to only one of its networks. Without `internal`, the API cannot resolve `postgres`, `rabbitmq` or `neo4j` (the 500). Without `edge`, the frontend cannot resolve `backend-api` (the 502). This was seen with Ubuntu 22.04's `docker-compose-v2` package (Compose 2.24.6) on Docker Engine 29.1. GitHub's runners have a current Compose, so CI does not show it.
 - **How to check.** This command should print both networks:
 
   ```bash
   docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' $(docker compose ps -q backend-api)
   # citeguard_edge citeguard_internal
   ```
-- **The fix.** Install a current Compose: Docker's `docker-compose-plugin` from Docker's apt repository ([docs.docker.com/engine/install](https://docs.docker.com/engine/install/)).
-- **Until then,** reattach the container after every `up` that recreates it:
+- **The fix.** Install a current Compose, in one of two ways:
+  - **For your user only, without `sudo`.** Download Docker's release into `~/.docker/cli-plugins/`. The Docker CLI looks there before the system's plugin directory, so it takes precedence over the distribution's Compose and leaves the system packages alone. It doesn't update itself: repeat the steps to upgrade, and delete the file to undo it.
+
+    ```bash
+    mkdir -p ~/.docker/cli-plugins && cd ~/.docker/cli-plugins
+    curl -fLO https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64
+    curl -fLO https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64.sha256
+    sha256sum -c docker-compose-linux-x86_64.sha256    # must print OK
+    mv docker-compose-linux-x86_64 docker-compose && chmod +x docker-compose
+    rm docker-compose-linux-x86_64.sha256
+    cd - && docker compose version                      # v5.8.1 fixed it on the machine above
+    ```
+
+    On an ARM machine, replace `x86_64` with `aarch64`.
+  - **System-wide.** Install `docker-compose-plugin` from Docker's apt repository ([docs.docker.com/engine/install](https://docs.docker.com/engine/install/)). It installs the same file as Ubuntu's `docker-compose-v2`, so remove that package first. If the engine is Ubuntu's `docker.io`, install only the Compose plugin from Docker's repository: its `docker-ce` packages conflict with `docker.io`.
+
+  Then recreate the API once with the new Compose (`docker compose up -d --force-recreate backend-api`) and check its networks again.
+- **Until then,** reattach the container to the missing network after every `up` that recreates it:
 
   ```bash
-  docker network connect --alias backend-api citeguard_internal $(docker compose ps -q backend-api)
+  docker network connect --alias backend-api citeguard_internal $(docker compose ps -q backend-api)   # or citeguard_edge
   ```
 
 **An uploaded paper or a new audit never starts.** The workers are not running. The corpus page, the project page and the workbench say so ("No ingest worker is running", "No audit worker is running"). Start the stack with `--profile workers`; the first build of the ingest worker's image takes several minutes. The audit worker refuses to start without `LITELLM_BASE_URL` and `LITELLM_API_KEY`, and `docker compose --profile workers logs adk-worker ingest-worker` shows why a worker stopped.
