@@ -13,6 +13,7 @@ import { Link, useNavigate } from "react-router";
 
 import { ChapterUpload, DeleteUpload, isUploaded } from "@/audit/ChapterUpload";
 import { active, useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
+import { AUDIT_FORM_ID } from "@/projects/GettingStarted";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,7 +78,7 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
   };
 
   return (
-    <Card>
+    <Card id={AUDIT_FORM_ID} tabIndex={-1} className="focus:outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
       <CardHeader>
         <CardTitle>Audit a chapter</CardTitle>
         <CardDescription>
@@ -267,7 +268,7 @@ export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?
       )}
       {waiting && <WorkerNotice worker="audit" className="mt-3" />}
       {runs.data && runs.data.length > 0 && (
-        <ul className="mt-3 divide-y rounded-xl border bg-card">
+        <ul aria-labelledby="audits-heading" className="mt-3 divide-y rounded-xl border bg-card">
           {runs.data.map((run) => (
             <li key={run.id}>
               <Link

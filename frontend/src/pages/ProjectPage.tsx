@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { AuditRunList, StartAuditForm } from "@/audit/ProjectAudits";
 import { AppShell } from "@/components/AppShell";
 import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
+import { GettingStarted } from "@/projects/GettingStarted";
 import { useProject } from "@/projects/queries";
 
 /** A project's page: start an audit, its runs (each opens the live workbench),
@@ -30,7 +31,8 @@ export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
       {project.data && (
         <div className="mt-6">
           <h1 className="font-serif text-3xl font-semibold tracking-tight">{project.data.title}</h1>
-          <div className="mt-6">
+          <div className="mt-6 grid gap-6">
+            <GettingStarted projectId={project.data.id} />
             <StartAuditForm projectId={project.data.id} />
           </div>
           <AuditRunList projectId={project.data.id} pollMs={runsPollMs} />
