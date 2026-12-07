@@ -288,12 +288,109 @@ async def test_chat_client_sends_model_and_format_and_reports_only_the_status() 
     assert seen[0]["model"] == "fast-tier"
     assert seen[0]["auth"] == "Bearer key"
     assert seen[0]["response_format"]["json_schema"]["strict"] is True
-    failing = LiteLlmChat("http://llm", "key", "m", chat_server(500, {"echo": "secret"}, []))
+    failing = LiteLlmChat(
+        "http://llm", "key", "m", chat_server(500, {"echo": "secret"}, []), retry_delays=()
+    )
     with pytest.raises(ChatError, match="HTTP 500$"):
         await failing.complete([{"role": "user", "content": "secret"}])
     odd = LiteLlmChat("http://llm", "key", "m", chat_server(200, {"choices": []}, []))
     with pytest.raises(ChatError, match="unexpected shape"):
         await odd.complete([{"role": "user", "content": "hi"}])
+
+
+ANSWER = {"choices": [{"message": {"content": "{}"}}]}
+EMPTY = {"choices": [{"message": {"content": ""}}]}
+
+
+def scripted_server(
+    replies: list[httpx.Response | Exception], calls: list[int]
+) -> httpx.AsyncClient:
+    """Answers each request with the next reply; an exception is raised as the transport's."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(524, json={"echo": "secret"}),
+        httpx.Response(503),
+        httpx.Response(429),
+        httpx.Response(200, json=EMPTY),
+        httpx.ReadTimeout("slow"),
+        httpx.ConnectError("refused"),
+    ],
+    ids=["524", "503", "429", "empty", "timeout", "refused"],
+)
+async def test_chat_client_sends_a_transiently_failed_call_again(
+    failure: httpx.Response | Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[int] = []
+    server = scripted_server([failure, failure, httpx.Response(200, json=ANSWER)], calls)
+    chat = LiteLlmChat("http://llm", "key", "m", server, retry_delays=(0, 0, 0))
+    assert await chat.complete([{"role": "user", "content": "secret"}]) == "{}"
+    assert len(calls) == 3
+    assert "trying again" in caplog.text
+    assert "secret" not in caplog.text
+
+
+async def test_chat_client_gives_up_after_its_retries() -> None:
+    calls: list[int] = []
+    server = scripted_server([httpx.Response(524)] * 4, calls)
+    chat = LiteLlmChat("http://llm", "key", "m", server, retry_delays=(0, 0, 0))
+    with pytest.raises(ChatError, match="^completion request answered HTTP 524$"):
+        await chat.complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("status", [400, 401, 404, 422])
+async def test_chat_client_does_not_repeat_a_refused_request(status: int) -> None:
+    calls: list[int] = []
+    server = scripted_server([httpx.Response(status), httpx.Response(200, json=ANSWER)], calls)
+    chat = LiteLlmChat("http://llm", "key", "m", server, retry_delays=(0, 0, 0))
+    with pytest.raises(ChatError, match=f"HTTP {status}$"):
+        await chat.complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+async def test_chat_client_retries_only_within_its_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.llm.RETRY_WINDOW_SECONDS", 0.0)
+    calls: list[int] = []
+    server = scripted_server([httpx.Response(524), httpx.Response(200, json=ANSWER)], calls)
+    chat = LiteLlmChat("http://llm", "key", "m", server, retry_delays=(5,))
+    with pytest.raises(ChatError, match="HTTP 524$"):
+        await chat.complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+async def test_chat_client_waits_as_long_as_retry_after_asks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pauses: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    monkeypatch.setattr("app.llm.asyncio.sleep", sleep)
+    replies: list[httpx.Response | Exception] = [
+        httpx.Response(429, headers={"Retry-After": "7"}),
+        httpx.Response(429, headers={"Retry-After": "3600"}),
+        httpx.Response(503),
+        httpx.Response(200, json=ANSWER),
+    ]
+    chat = LiteLlmChat(
+        "http://llm", "key", "m", scripted_server(replies, []), retry_delays=(2, 8, 4)
+    )
+    assert await chat.complete([{"role": "user", "content": "hi"}]) == "{}"
+    assert pauses[:2] == [7.0, 60.0]
+    assert 3.0 <= pauses[2] <= 5.0
 
 
 async def test_result_extraction_skips_chunks_and_keeps_grounded_results() -> None:
