@@ -64,6 +64,12 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
           </Link>
           <div className="flex items-center gap-3 text-sm">
             <Link
+              to="/about"
+              className="rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              About
+            </Link>
+            <Link
               to="/benchmarks"
               className="rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >

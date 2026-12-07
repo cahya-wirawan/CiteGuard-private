@@ -130,6 +130,21 @@
   --radius-lg: calc(var(--radius) + 2px);
   --radius-xl: calc(var(--radius) + 6px);
 
+  /* The landing page's one moment: the example claim is underlined, then its
+     margin note appears (src/pages/LandingPage.tsx; motion-safe only). */
+  --animate-claim-mark: claim-mark 700ms ease-out 300ms both;
+  --animate-note-in: note-in 500ms ease-out 900ms both;
+  @keyframes claim-mark {
+    from {
+      text-decoration-color: transparent;
+    }
+  }
+  @keyframes note-in {
+    from {
+      opacity: 0;
+      transform: translateX(-0.5rem);
+    }
+  }
   /* An indeterminate progress bar (the corpus view's ingestion progress). */
   --animate-indeterminate: indeterminate 1.6s ease-in-out infinite;
   @keyframes indeterminate {

@@ -33,7 +33,12 @@ export function AuthLayout({ title, children }: { title?: string; children: Reac
         </p>
       </div>
       <div className="w-full max-w-sm">{children}</div>
-      <p className="text-xs text-muted-foreground">Version {__APP_VERSION__}</p>
+      <p className="flex gap-4 text-xs text-muted-foreground">
+        <Link to="/" className="rounded-sm underline underline-offset-4 hover:text-foreground">
+          What CiteGuard does
+        </Link>
+        <span>Version {__APP_VERSION__}</span>
+      </p>
     </main>
   );
 }
