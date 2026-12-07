@@ -129,6 +129,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Fixed
 
+- Under Podman (podman-compose), `adk-worker` now starts. It stayed `Created`, because it waits for the three MCP servers to be healthy and they never were: their health checks were only `HEALTHCHECK` lines in the Dockerfiles, which Podman drops when it builds an image in the OCI format. `docker-compose.yml` now declares the three health checks itself, and a test checks that every service another one waits for has one (W4-09).
 - The frontend image now works under Podman (podman-compose) as well as Docker. Its nginx resolved `backend-api` through Docker's DNS address, 127.0.0.11, which doesn't exist under Podman, so every `/api` request failed with "Connection refused while resolving". nginx now uses the container's own DNS servers from `/etc/resolv.conf`, filled in when the container starts (W4-09).
 - On the corpus page, a paper with a long title no longer pushes its **Indexing**, **Indexed** or **Failed** badge out of the card; the title is shortened with an ellipsis instead (W4-01).
 - The **Chapter** and **Bibliography** fields under **Audit a chapter** line up again when **Delete this upload** is shown under one of them (W4-01).

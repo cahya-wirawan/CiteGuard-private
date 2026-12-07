@@ -1096,7 +1096,7 @@ EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
-The file is `backend/Dockerfile` (added in W1-04). The image was built and run in W1-04: it runs as UID 10001, `uvicorn` serves `/api/v1/health`, `alembic current` reaches the database, and `python -m app.tracing_check` runs inside it. The MCP server images (`mcp-servers/<server>/Dockerfile`, task W1-11) follow the same pattern with `--package latex-mcp` and so on, and were built and run: they copy `contracts/citeguard_contracts` and `mcp-servers/mcp-common/citeguard_mcp` besides their own module, run `python -m <module>`, and declare a `HEALTHCHECK` on `/health`.
+The file is `backend/Dockerfile` (added in W1-04). The image was built and run in W1-04: it runs as UID 10001, `uvicorn` serves `/api/v1/health`, `alembic current` reaches the database, and `python -m app.tracing_check` runs inside it. The MCP server images (`mcp-servers/<server>/Dockerfile`, task W1-11) follow the same pattern with `--package latex-mcp` and so on, and were built and run: they copy `contracts/citeguard_contracts` and `mcp-servers/mcp-common/citeguard_mcp` besides their own module, run `python -m <module>`, and declare a `HEALTHCHECK` on `/health`. The compose file declares the same checks (§11.3), because Podman builds OCI images, which drop `HEALTHCHECK`, and `adk-worker` waits for the three servers to be healthy.
 
 The PDF parsers live in an optional dependency group, `[project.optional-dependencies] ingest`, in `backend/pyproject.toml`. Docling brings a deep-learning runtime and model files, so only the ingest worker's image installs it; the API and audit worker images stay small. No image contains a language or embedding model: all model calls go to the LiteLLM server (§6.3).
 
@@ -1259,7 +1259,9 @@ services:
     networks: [internal]
 
   # The three MCP servers are on the internal network only and publish no port.
-  # Their images run as a non-root user and carry a /health check.
+  # Their images run as a non-root user. The /health checks are here and not only
+  # in the Dockerfiles: Podman builds OCI images, which drop HEALTHCHECK, and
+  # adk-worker waits for the three to be healthy.
   latex-mcp:
     build:
       context: .
@@ -1274,6 +1276,12 @@ services:
     volumes:
       - ${PROJECTS_DIR:-./projects}:/data/projects:ro
       - thesis_uploads:/data/uploads:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [internal]
 
   corpus-rag-mcp:
@@ -1289,6 +1297,12 @@ services:
       postgres: { condition: service_healthy }
       neo4j: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [internal]
 
   academic-search-mcp:
@@ -1301,6 +1315,12 @@ services:
       MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [internal]
 
   backend-api:

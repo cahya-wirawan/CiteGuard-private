@@ -137,7 +137,9 @@ services:
     networks: [internal]
 
   # The three MCP servers are on the internal network only and publish no port.
-  # Their images run as a non-root user and carry a /health check.
+  # Their images run as a non-root user. The /health checks are here and not only
+  # in the Dockerfiles: Podman builds OCI images, which drop HEALTHCHECK, and
+  # adk-worker waits for the three to be healthy.
   latex-mcp:
     build:
       context: .
@@ -152,6 +154,12 @@ services:
     volumes:
       - ${PROJECTS_DIR:-./projects}:/data/projects:ro
       - thesis_uploads:/data/uploads:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [internal]
 
   corpus-rag-mcp:
@@ -167,6 +175,12 @@ services:
       postgres: { condition: service_healthy }
       neo4j: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [internal]
 
   academic-search-mcp:
@@ -179,6 +193,12 @@ services:
       MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [internal]
 
   backend-api:
