@@ -6,6 +6,7 @@ import { useCurrentUser } from "@/auth/session";
 import { PageTitle, SkipLink } from "@/components/AppShell";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
+import { Walkthrough } from "@/landing/Walkthrough";
 
 /* What CiteGuard is, for a visitor who has not logged in (and at /about for one who
    has). The page is laid out like an annotated manuscript: the explanation runs in
@@ -225,6 +226,15 @@ export function LandingPage() {
             </div>
           </dl>
         </Section>
+
+        <section className="mt-24" aria-labelledby="how-you-use-it">
+          <h2 id="how-you-use-it" className="font-serif text-2xl font-medium tracking-tight">
+            How you use it
+          </h2>
+          <div className="mt-6">
+            <Walkthrough />
+          </div>
+        </section>
 
         <Section
           title="How one claim is checked"

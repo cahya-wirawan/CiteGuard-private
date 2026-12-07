@@ -7,6 +7,8 @@ import { expect, test, vi } from "vitest";
 import { createQueryClient } from "@/App";
 import type { AuditRunListItem } from "@/lib/api";
 import { ProjectPage } from "@/pages/ProjectPage";
+import { AUDIT_FORM_ID } from "@/projects/GettingStarted";
+import fixture from "@/test/fixtures/audit-report.json";
 import { installFakeApi, json, problem } from "@/test/fakeApi";
 
 const PROJECT = {
@@ -112,6 +114,8 @@ test("without a file listing the chapter's path is typed, and refusals are expla
   expect(await screen.findByText("No such file in the project: chapters/x.tex")).toBeInTheDocument();
 });
 
+const AUDITS = /audits/i;
+
 test("the runs are listed and a running one moves on without a reload", async () => {
   const runs = [
     run(2, { status: "RUNNING", section_heading: "Background", started_at: "2026-12-03T10:00:01Z" }),
@@ -122,7 +126,7 @@ test("the runs are listed and a running one moves on without a reload", async ()
     fake.on(`GET /api/v1/projects/${PROJECT.id}/audits`, () => json(200, { items: runs }));
   });
 
-  const list = await screen.findByRole("list");
+  const list = await screen.findByRole("list", { name: AUDITS });
   const items = within(list).getAllByRole("link");
   expect(items).toHaveLength(2);
   expect(items[0]).toHaveTextContent("Running");
@@ -149,7 +153,7 @@ test("a queued audit without an audit worker says what it is waiting for", async
   });
   const notice = await screen.findByTestId("waiting-for-audit-worker");
   expect(notice).toHaveTextContent("No audit worker is running");
-  expect(within(await screen.findByRole("list")).getByRole("link")).toHaveTextContent("Queued");
+  expect(within(await screen.findByRole("list", { name: AUDITS })).getByRole("link")).toHaveTextContent("Queued");
 });
 
 test("a chapter and its .bib are uploaded and the audit form selects them", async () => {
@@ -314,4 +318,79 @@ test("deleting can be cancelled", async () => {
   await user.click(screen.getByRole("button", { name: "Keep it" }));
   expect(screen.getByRole("button", { name: "Delete this upload" })).toBeInTheDocument();
   expect(fake.calls.some((call) => call.startsWith("DELETE"))).toBe(false);
+});
+
+/* The getting-started steps (src/projects/GettingStarted.tsx). */
+
+const CHAPTER_FILES = { items: [{ path: "chapters/results.tex", size: 10 }], truncated: false };
+
+function withReport(reviewState: "PENDING" | "ACCEPTED") {
+  return {
+    ...fixture,
+    claims: fixture.claims.map((claim) =>
+      claim.patch ? { ...claim, patch: { ...claim.patch, review_state: reviewState } } : claim,
+    ),
+  };
+}
+
+test("a new project lists the first steps and starts with adding a chapter", async () => {
+  localStorage.clear();
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items: [], truncated: false }));
+  });
+
+  const steps = await screen.findByRole("region", { name: "Getting started" });
+  expect(within(steps).getByText("0 of 4 steps done")).toBeInTheDocument();
+  const current = within(steps)
+    .getAllByRole("listitem")
+    .find((item) => item.getAttribute("aria-current") === "step");
+  expect(current).toHaveTextContent("Add a chapter");
+
+  await user.click(within(steps).getByRole("button", { name: "Go to Audit a chapter" }));
+  expect(document.activeElement).toBe(document.getElementById(AUDIT_FORM_ID));
+});
+
+test("with a chapter, papers and a finished audit, the step left is the review", async () => {
+  localStorage.clear();
+  const finished = run(1, { status: "COMPLETED", claims_total: 8, completed_at: "2026-12-03T10:02:00Z" });
+  setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, CHAPTER_FILES));
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/papers`, () => json(200, { items: [{ id: "p" }] }));
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/audits`, () => json(200, { items: [finished] }));
+    fake.on(`GET /api/v1/audits/${finished.id}/report`, () => json(200, withReport("PENDING")));
+  });
+
+  const steps = await screen.findByRole("region", { name: "Getting started" });
+  expect(within(steps).getByText("3 of 4 steps done")).toBeInTheDocument();
+  expect(within(steps).getByText(/accept or dismiss the 2 patches the audit suggests/)).toBeInTheDocument();
+  expect(within(steps).getByRole("link", { name: "Open the audit" })).toHaveAttribute(
+    "href",
+    `/projects/${PROJECT.id}/audits/${finished.id}`,
+  );
+});
+
+test("the steps are gone once the finished audit has nothing left to review", async () => {
+  localStorage.clear();
+  const finished = run(1, { status: "COMPLETED", claims_total: 8, completed_at: "2026-12-03T10:02:00Z" });
+  const { fake } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, CHAPTER_FILES));
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/audits`, () => json(200, { items: [finished] }));
+    fake.on(`GET /api/v1/audits/${finished.id}/report`, () => json(200, withReport("ACCEPTED")));
+  });
+
+  await waitFor(() => expect(fake.calls).toContain(`GET /api/v1/audits/${finished.id}/report`));
+  await screen.findByRole("link", { name: /Completed/ });
+  expect(screen.queryByRole("region", { name: "Getting started" })).not.toBeInTheDocument();
+});
+
+test("hidden steps stay hidden for that project", async () => {
+  localStorage.clear();
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items: [], truncated: false }));
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Hide these steps" }));
+
+  expect(screen.queryByRole("region", { name: "Getting started" })).not.toBeInTheDocument();
+  expect(localStorage.getItem(`citeguard:getting-started-hidden:${PROJECT.id}`)).toBe("1");
 });
