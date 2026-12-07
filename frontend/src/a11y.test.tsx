@@ -79,6 +79,7 @@ const PAGES: { name: string; path: string; ready: () => Promise<unknown>; sessio
     session: "none",
     ready: () => screen.findByLabelText("Password"),
   },
+  { name: "welcome", path: "/welcome", ready: () => screen.findByRole("heading", { name: "Welcome to CiteGuard" }) },
   { name: "projects", path: "/projects", ready: () => screen.findByRole("link", { name: /Thesis/ }) },
   {
     name: "project",

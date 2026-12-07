@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 
-import { Walkthrough } from "@/landing/Walkthrough";
+import { Walkthrough } from "@/onboarding/Walkthrough";
 
 const currentStep = () =>
   within(screen.getByRole("list", { name: "Steps" }))

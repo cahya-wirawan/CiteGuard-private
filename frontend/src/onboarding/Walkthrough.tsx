@@ -1,4 +1,4 @@
-/* "How you use it" on the landing page (W4-09): the four steps of the project page's
+/* "How you use it" on the welcome page (W4-09): the four steps of the project page's
    getting-started list, each with a small drawing of the screen where it happens.
    The reader moves through them with Back and Next or the step list; nothing plays
    by itself. The drawings are built from the app's own tokens and use the labels of

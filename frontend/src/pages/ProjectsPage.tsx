@@ -1,7 +1,8 @@
 import { BookOpen, ChevronRight, Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
 
+import { useCurrentUser } from "@/auth/session";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeError, type Project } from "@/lib/api";
+import { hasSeenWelcome } from "@/onboarding/welcome";
 import { FormError } from "@/pages/LoginPage";
 import { useCreateProject, useProjects } from "@/projects/queries";
 
@@ -18,6 +20,12 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 export function ProjectsPage() {
   const projects = useProjects();
+  const { data: user } = useCurrentUser();
+
+  // A user's first visit without any project starts with the welcome page.
+  if (user && projects.data?.length === 0 && !hasSeenWelcome(user.id)) {
+    return <Navigate to="/welcome" replace />;
+  }
 
   return (
     <AppShell title="Projects">
@@ -37,7 +45,11 @@ export function ProjectsPage() {
           )}
           {projects.data?.length === 0 && (
             <EmptyState icon={BookOpen} title="No projects yet">
-              Create one for your thesis to start auditing chapters.
+              Create one for your thesis to start auditing chapters.{" "}
+              <Link to="/welcome" className="rounded-sm underline underline-offset-4 hover:text-foreground">
+                See how CiteGuard is used
+              </Link>
+              .
             </EmptyState>
           )}
           {projects.data && projects.data.length > 0 && (
@@ -73,7 +85,13 @@ function ProjectRow({ project }: { project: Project }) {
   );
 }
 
-function NewProjectForm() {
+export function NewProjectForm({
+  title: heading = "New project",
+  onCreated,
+}: {
+  title?: string;
+  onCreated?: (project: Project) => void;
+} = {}) {
   const [title, setTitle] = useState("");
   const [empty, setEmpty] = useState(false);
   const create = useCreateProject();
@@ -85,7 +103,12 @@ function NewProjectForm() {
       return;
     }
     setEmpty(false);
-    create.mutate(title.trim(), { onSuccess: () => setTitle("") });
+    create.mutate(title.trim(), {
+      onSuccess: (project) => {
+        setTitle("");
+        onCreated?.(project);
+      },
+    });
   };
 
   const error = empty ? "Give the project a title." : create.error && describeError(create.error);
@@ -94,7 +117,7 @@ function NewProjectForm() {
     <Card className="h-fit">
       <CardHeader>
         <CardTitle>
-          <h2>New project</h2>
+          <h2>{heading}</h2>
         </CardTitle>
         <CardDescription>Usually the working title of your thesis.</CardDescription>
       </CardHeader>

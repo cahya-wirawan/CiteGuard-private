@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { expect, test } from "vitest";
 
 import { App, createQueryClient } from "./App";
+import { markWelcomeSeen } from "./onboarding/welcome";
 import { DEMO, installFakeApi, PASSWORD } from "./test/fakeApi";
 
 function LocationProbe() {
@@ -86,6 +87,33 @@ test("a logged-in user finds the page under About, with a way back to the projec
   ).toHaveAttribute("href", "/projects");
 });
 
+test("a first visit without projects shows the welcome page once", async () => {
+  installFakeApi({ session: "valid", projects: [] });
+  const user = renderApp("/projects");
+
+  expect(await screen.findByRole("heading", { name: "Welcome to CiteGuard" })).toBeInTheDocument();
+  expect(location()).toBe("/welcome");
+  expect(screen.getByRole("heading", { name: "1. Add a chapter" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("link", { name: "Go to your projects" }));
+  expect(await screen.findByText("No projects yet")).toBeInTheDocument();
+  expect(location()).toBe("/projects");
+  expect(screen.getByRole("link", { name: "See how CiteGuard is used" })).toHaveAttribute(
+    "href",
+    "/welcome",
+  );
+});
+
+test("the first project created on the welcome page opens", async () => {
+  const fake = installFakeApi({ session: "valid", projects: [] });
+  const user = renderApp("/welcome");
+
+  await user.type(await screen.findByLabelText("Title"), "Citation Faithfulness in Theses");
+  await user.click(screen.getByRole("button", { name: "Create project" }));
+
+  await waitFor(() => expect(location()).toBe(`/projects/${fake.projects[0]!.id}`));
+});
+
 test("logging in in dev mode opens the page the visitor asked for", async () => {
   const fake = installFakeApi({ session: "none", projects: [PROJECT] });
   const user = renderApp(`/projects/${PROJECT.id}`);
@@ -123,7 +151,7 @@ test("prod mode offers Google login instead of a password form", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("email address is not verified");
 });
 
-test("registering creates an account and opens the project list", async () => {
+test("registering creates an account and opens the welcome page", async () => {
   const fake = installFakeApi({ session: "none" });
   const user = renderApp("/register");
 
@@ -136,8 +164,9 @@ test("registering creates an account and opens the project list", async () => {
   await user.type(screen.getByLabelText("Password"), "-but-long-enough");
   await user.click(screen.getByRole("button", { name: "Create account" }));
 
-  expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
-  expect(location()).toBe("/projects");
+  // A new account has no project yet, so it starts with the welcome page.
+  expect(await screen.findByRole("heading", { name: "Welcome to CiteGuard" })).toBeInTheDocument();
+  expect(location()).toBe("/welcome");
 });
 
 test("registering an existing email says so", async () => {
@@ -166,6 +195,7 @@ test("the project list shows the user's projects, oldest first", async () => {
 
 test("creating a project adds it to the list", async () => {
   const fake = installFakeApi({ session: "valid", projects: [] });
+  markWelcomeSeen(DEMO.id);
   const user = renderApp("/projects");
 
   expect(await screen.findByText("No projects yet")).toBeInTheDocument();

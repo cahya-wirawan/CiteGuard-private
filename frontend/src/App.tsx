@@ -12,6 +12,7 @@ import { LoginPage } from "@/pages/LoginPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
 import { RegisterPage } from "@/pages/RegisterPage";
+import { WelcomePage } from "@/pages/WelcomePage";
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -56,6 +57,14 @@ export function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route
+        path="/welcome"
+        element={
+          <RequireAuth>
+            <WelcomePage />
+          </RequireAuth>
+        }
+      />
       <Route
         path="/projects"
         element={

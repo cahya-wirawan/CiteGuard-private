@@ -10,6 +10,8 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 afterEach(() => {
   cleanup();
+  // Each test starts without remembered choices (theme, hidden steps, welcome seen).
+  localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
