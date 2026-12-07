@@ -61,6 +61,13 @@ function renderAt(path: string) {
 
 const PAGES: { name: string; path: string; ready: () => Promise<unknown>; session?: "none" }[] = [
   {
+    name: "landing",
+    path: "/",
+    session: "none",
+    ready: () => screen.findByRole("heading", { level: 1 }),
+  },
+  { name: "about", path: "/about", ready: () => screen.findAllByRole("link", { name: "Open your projects" }) },
+  {
     name: "login",
     path: "/login",
     session: "none",

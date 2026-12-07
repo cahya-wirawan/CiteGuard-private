@@ -52,6 +52,40 @@ test("a logged-out visitor is sent to the login page", async () => {
   expect(location()).toBe("/login");
 });
 
+test("a visitor at the site's root reads what CiteGuard does and can log in", async () => {
+  installFakeApi({ session: "none" });
+  const user = renderApp("/");
+
+  expect(
+    await screen.findByRole("heading", { level: 1, name: /checked against the paper it cites/ }),
+  ).toBeInTheDocument();
+  expect(location()).toBe("/");
+  await user.click(screen.getAllByRole("link", { name: "Log in" })[0]!);
+  expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
+});
+
+test("a logged-in user at the site's root goes on to the projects", async () => {
+  installFakeApi({ session: "valid", projects: [PROJECT] });
+
+  renderApp("/");
+
+  expect(await screen.findByRole("link", { name: new RegExp(PROJECT.title) })).toBeInTheDocument();
+  expect(location()).toBe("/projects");
+});
+
+test("a logged-in user finds the page under About, with a way back to the projects", async () => {
+  installFakeApi({ session: "valid", projects: [PROJECT] });
+  const user = renderApp("/projects");
+
+  await user.click(await screen.findByRole("link", { name: "About" }));
+
+  expect(location()).toBe("/about");
+  expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+  expect(
+    (await screen.findAllByRole("link", { name: "Open your projects" }))[0],
+  ).toHaveAttribute("href", "/projects");
+});
+
 test("logging in in dev mode opens the page the visitor asked for", async () => {
   const fake = installFakeApi({ session: "none", projects: [PROJECT] });
   const user = renderApp(`/projects/${PROJECT.id}`);

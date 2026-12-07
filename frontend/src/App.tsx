@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router";
 
-import { RequireAuth } from "@/auth/session";
+import { RequireAuth, useCurrentUser } from "@/auth/session";
 import { PageTitle } from "@/components/AppShell";
 import { LoadingState } from "@/components/states";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ApiError } from "@/lib/api";
+import { LandingPage } from "@/pages/LandingPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
@@ -131,10 +132,19 @@ export function AppRoutes() {
           }
         />
       )}
-      <Route path="/" element={<Navigate to="/projects" replace />} />
+      <Route path="/" element={<Home />} />
+      <Route path="/about" element={<LandingPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
+}
+
+/** What CiteGuard is, for a visitor; a logged-in user goes on to the projects, as the
+ * Google login's redirect to the site's root expects. */
+function Home() {
+  const { data: user, isPending } = useCurrentUser();
+  if (isPending) return pageFallback;
+  return user ? <Navigate to="/projects" replace /> : <LandingPage />;
 }
 
 function NotFound() {
