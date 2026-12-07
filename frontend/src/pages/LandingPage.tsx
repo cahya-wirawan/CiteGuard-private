@@ -6,44 +6,12 @@ import { useCurrentUser } from "@/auth/session";
 import { PageTitle, SkipLink } from "@/components/AppShell";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
-import { Walkthrough } from "@/landing/Walkthrough";
 
-/* What CiteGuard is, for a visitor who has not logged in (and at /about for one who
+/* What CiteGuard is, in brief, for a visitor who has not logged in (and at /about for one who
    has). The page is laid out like an annotated manuscript: the explanation runs in
    the text column and short notes stand in the margin beside the passage they
    belong to, the way a supervisor marks a draft. Below the large breakpoint the
    notes follow their passage. The example sentence, paper and numbers are invented. */
-
-const STEPS: { name: string; text: string }[] = [
-  {
-    name: "Extract",
-    text: "Each sentence that cites a paper becomes a claim, one for every key it cites.",
-  },
-  {
-    name: "Look up",
-    text: "A claim already checked against the same version of the same paper is taken from the claim cache.",
-  },
-  {
-    name: "Retrieve",
-    text: "Passages are searched in the cited paper only, ranked by its words and by their meaning together.",
-  },
-  {
-    name: "Sanitise",
-    text: "Invisible characters and instruction-like text are removed, and what is left is marked as untrusted.",
-  },
-  {
-    name: "Judge",
-    text: "A model without any tools reads the passages and answers in a fixed schema: a verdict, a quote and where the quote is.",
-  },
-  {
-    name: "Verify",
-    text: "Code checks that the quote appears word for word in the passages. If it does not, the judge tries again, at most twice.",
-  },
-  {
-    name: "Patch",
-    text: "For a sentence that is wrong, a diff of its lines, and papers from your corpus that might fit better.",
-  },
-];
 
 function Row({
   children,
@@ -136,21 +104,6 @@ function SourceLine({ number, children }: { number: number; children: ReactNode 
   );
 }
 
-function Diff() {
-  const removed = "-The fine-tuned model reaches 94.2\\% accuracy \\parencite{novak2020}.";
-  const added = "+The fine-tuned model reaches 91.8\\% accuracy \\parencite{novak2020}.";
-  return (
-    <pre
-      className="overflow-x-auto rounded-lg border bg-card px-4 py-4 font-mono text-[0.8rem] leading-6 sm:px-6"
-      aria-label="A patch for line 22 of chapters/results.tex"
-    >
-      <span className="text-muted-foreground">--- a/chapters/results.tex{"\n"}+++ b/chapters/results.tex{"\n"}@@ -22 +22 @@{"\n"}</span>
-      <span className="block w-max min-w-full bg-status-contradicted-soft text-status-contradicted">{removed}</span>
-      <span className="block w-max min-w-full bg-status-supported-soft text-status-supported">{added}</span>
-    </pre>
-  );
-}
-
 export function LandingPage() {
   const { data: user } = useCurrentUser();
   const action = user ? (
@@ -188,7 +141,7 @@ export function LandingPage() {
             CiteGuard reads a LaTeX or Markdown chapter sentence by sentence. For each sentence that
             cites a paper, it finds the passage in that paper, decides whether the passage supports
             the sentence, and quotes the words its verdict rests on. Where the sentence is wrong, it
-            drafts a patch for you to review.
+            drafts a patch for you to review; it never changes your files.
           </p>
         </Row>
 
@@ -203,11 +156,6 @@ export function LandingPage() {
                 <li><StatusBadge variant="contradicted" /></li>
                 <li><StatusBadge variant="not-found" /></li>
               </ul>
-              <p>
-                A verdict whose quote cannot be found in the paper is shown as{" "}
-                <span className="font-medium text-foreground">Needs review</span>, never as a
-                finding.
-              </p>
             </div>
           }
         >
@@ -227,98 +175,11 @@ export function LandingPage() {
           </dl>
         </Section>
 
-        <section className="mt-24" aria-labelledby="how-you-use-it">
-          <h2 id="how-you-use-it" className="font-serif text-2xl font-medium tracking-tight">
-            How you use it
-          </h2>
-          <div className="mt-6">
-            <Walkthrough />
-          </div>
-        </section>
-
-        <Section
-          title="How one claim is checked"
-          note={
-            <p>
-              Three agents do the reading, judging and patching. The steps between them are plain
-              code, so that what decides a verdict can be tested.
-            </p>
-          }
-        >
-          <ol className="grid gap-4">
-            {STEPS.map((step, index) => (
-              <li key={step.name} className="grid grid-cols-[2ch_minmax(0,1fr)] gap-x-4">
-                <span className="pt-1 text-right font-sans text-sm text-muted-foreground tabular-nums" aria-hidden>
-                  {index + 1}
-                </span>
-                <p>
-                  <span className="font-sans text-base font-semibold">{step.name}.</span> {step.text}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </Section>
-
-        <Section
-          title="What you get back"
-          note={
-            <p>
-              Dismiss a patch and ask CiteGuard to remember, and the same sentence is not raised
-              again in later audits.
-            </p>
-          }
-        >
-          <p>
-            A report of every claim with its verdict and the quote it rests on, the passage in the
-            paper and its page, and a patch for each sentence that needs one. You accept or dismiss
-            each patch, and apply the ones you accepted yourself.
-          </p>
-          <Diff />
-        </Section>
-
-        <Section
-          title="What it will not do"
-          note={
-            <p>
-              Papers are treated as untrusted input: a PDF can hide text that a reader cannot see
-              but a model would follow.
-            </p>
-          }
-        >
-          <ul className="grid list-disc gap-3 pl-5 marker:text-muted-foreground">
-            <li>Change your files. It reads the chapter and writes nothing back to it.</li>
-            <li>
-              Give a verdict it cannot quote. Every verdict except Not found carries a quote that
-              code has found word for word in the paper.
-            </li>
-            <li>
-              Follow instructions hidden in a paper. Hidden text is dropped when a paper is added,
-              and the model that judges has no tools to misuse.
-            </li>
-            <li>
-              Judge your argument. It checks whether a paper says what your sentence says, not
-              whether the sentence belongs in the chapter.
-            </li>
-          </ul>
-        </Section>
-
-        <Section
-          title="How it is measured"
-          note={<p>The results are on the benchmark page once you have logged in.</p>}
-        >
-          <p>
-            A benchmark of 180 claims: 90 as they were written and 90 changed on purpose, labelled
-            by people without the help of a model. The full system is compared with five variants,
-            each without one of its parts: the separate agents, the fixed answer schema, keyword
-            search, the claim cache and the sanitiser.
-          </p>
-        </Section>
-
         <Row className="mt-24">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t pt-8">
             {action}
             <p className="text-sm text-muted-foreground">
-              Add the papers your chapter cites, then audit the chapter.
+              A short walkthrough follows your first login.
             </p>
           </div>
         </Row>
