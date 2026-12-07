@@ -1,0 +1,339 @@
+# CiteGuard development stack (TDD §11.3).
+#
+#   docker compose up -d --wait                       # data services, MCP servers, API, frontend
+#   docker compose --profile workers up -d --wait     # also the audit and ingest workers
+#
+# The workers are behind the `workers` profile because both need the LiteLLM
+# server (LITELLM_BASE_URL and LITELLM_API_KEY in .env, no default) and the
+# audit worker refuses to start without it; the ingest image is also large
+# (Docling and CPU PyTorch). Without them the stack still serves the UI, logs in,
+# lists projects and shows past audits; a started audit stays queued until an
+# audit worker runs.
+#
+# The ":-" fallbacks are development credentials for local use only, and every
+# service refuses them when ENVIRONMENT=production. Every
+# published port binds to 127.0.0.1, so it is reachable from this machine only;
+# the MCP servers publish none. The thesis projects are the host directory
+# PROJECTS_DIR (default ./projects), one subdirectory per project ID, mounted
+# read-only into latex-mcp and backend-api.
+
+name: citeguard
+
+# Every service that runs CiteGuard code gets it: with "production" each refuses
+# to start while one of the development fallbacks below is still in use
+# (citeguard_contracts.deployment, docs/THREAT_MODEL.md).
+x-environment: &environment
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+
+x-langfuse: &langfuse
+  LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+
+# LightRAG's and the knowledge graph's connections (TDD §5.1).
+x-lightrag: &lightrag
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: citeguard_lightrag
+  POSTGRES_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
+  POSTGRES_DATABASE: citeguard
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USERNAME: neo4j
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD:-citeguard_neo4j_dev}
+  LIGHTRAG_WORKING_DIR: /tmp/citeguard-lightrag # LightRAG's anchor file; need not persist
+
+x-models: &models
+  LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
+  LITELLM_API_KEY: ${LITELLM_API_KEY:-}
+  MODEL_FAST: ${MODEL_FAST:-openai/gpt-6-luna}
+  MODEL_STRONG: ${MODEL_STRONG:-openai/gpt-6.1-terra}
+  MODEL_EMBEDDING: ${MODEL_EMBEDDING:-baai/bge-m3}
+
+x-database-url: &database-url postgresql+asyncpg://citeguard:${POSTGRES_PASSWORD:-citeguard_dev}@postgres:5432/citeguard
+x-rabbitmq-url: &rabbitmq-url amqp://${RABBITMQ_USER:-citeguard}:${RABBITMQ_PASS:-citeguard_mq_dev}@rabbitmq:5672/
+
+# The API, the audit worker and the migrations share one image.
+x-backend-build: &backend-build
+  context: .
+  dockerfile: backend/Dockerfile
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_DB: citeguard
+      POSTGRES_USER: citeguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-citeguard_dev}
+    ports:
+      # For migrations and database tests run from the host (`uv run ...`).
+      # 15432 rather than 5432, so it does not clash with a local PostgreSQL.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
+    volumes:
+      # PostgreSQL 18 images keep their data under a versioned subdirectory
+      # of /var/lib/postgresql, so the volume is mounted one level up.
+      - pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citeguard -d citeguard"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  neo4j:
+    image: neo4j:5.26-community
+    # The image's own neo4j user from the first process on; without it the
+    # entrypoint and tini stay root and only the server drops privileges.
+    user: "7474:7474"
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-citeguard_neo4j_dev}
+      # Downloaded on first start, so the first start needs internet access.
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+    ports:
+      - "127.0.0.1:${NEO4J_HOST_PORT:-7474}:7474" # browser
+      - "127.0.0.1:${NEO4J_BOLT_HOST_PORT:-7687}:7687" # bolt
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1'"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks: [internal]
+
+  rabbitmq:
+    image: rabbitmq:4.4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-citeguard}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-citeguard_mq_dev}
+    ports:
+      # AMQP for host-run tests and workers; 15673 so it does not clash with a local RabbitMQ.
+      - "127.0.0.1:${RABBITMQ_HOST_PORT:-15673}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_HOST_PORT:-15672}:15672" # management UI
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks: [internal]
+
+  # Applies the Alembic migrations, then exits; the API waits for it.
+  migrate:
+    build: *backend-build
+    image: citeguard-backend:dev
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *environment
+      DATABASE_URL: *database-url
+      LIGHTRAG_DB_PASSWORD: ${LIGHTRAG_DB_PASSWORD:-citeguard_lightrag_dev}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    networks: [internal]
+
+  # The three MCP servers are on the internal network only and publish no port.
+  # Their images run as a non-root user. The /health checks are here and not only
+  # in the Dockerfiles: Podman builds OCI images, which drop HEALTHCHECK, and
+  # adk-worker waits for the three to be healthy.
+  latex-mcp:
+    build:
+      context: .
+      dockerfile: mcp-servers/latex-mcp/Dockerfile
+    image: citeguard-latex-mcp:dev
+    environment:
+      <<: [*environment, *langfuse]
+      MCP_SERVICE_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
+      PROJECTS_ROOT: /data/projects
+      # Chapters uploaded through the API (paths under uploads/), read-only here.
+      THESIS_UPLOADS_ROOT: /data/uploads
+    volumes:
+      - ${PROJECTS_DIR:-./projects}:/data/projects:ro
+      - thesis_uploads:/data/uploads:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks: [internal]
+
+  corpus-rag-mcp:
+    build:
+      context: .
+      dockerfile: mcp-servers/corpus-rag-mcp/Dockerfile
+    image: citeguard-corpus-rag-mcp:dev
+    environment:
+      <<: [*environment, *langfuse, *lightrag, *models]
+      MCP_SERVICE_TOKEN: ${CORPUS_MCP_TOKEN:-dev_corpus_token}
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres: { condition: service_healthy }
+      neo4j: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks: [internal]
+
+  academic-search-mcp:
+    build:
+      context: .
+      dockerfile: mcp-servers/academic-search-mcp/Dockerfile
+    image: citeguard-academic-search-mcp:dev
+    environment:
+      <<: [*environment, *langfuse]
+      MCP_SERVICE_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      SEMANTIC_SCHOLAR_API_KEY: ${SEMANTIC_SCHOLAR_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks: [internal]
+
+  backend-api:
+    build: *backend-build
+    image: citeguard-backend:dev
+    ports:
+      # For the API docs (/api/v1/docs) and curl; the browser goes through the frontend.
+      - "127.0.0.1:${API_HOST_PORT:-18000}:8000"
+    environment:
+      <<: [*environment, *langfuse]
+      AUTH_MODE: ${AUTH_MODE:-dev}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      DATABASE_URL: *database-url
+      RABBITMQ_URL: *rabbitmq-url
+      # Read-only, for the knowledge-graph views; the API starts without Neo4j.
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-citeguard_neo4j_dev}
+      PAPER_STORAGE_DIR: /data/papers
+      PAPER_MAX_MB: ${PAPER_MAX_MB:-50}
+      # The chapter's text for the workbench (GET /projects/{id}/files/source).
+      PROJECTS_ROOT: /data/projects
+      # Chapters and .bib files uploaded or pasted in the browser (POST /projects/{id}/files).
+      THESIS_UPLOADS_ROOT: /data/uploads
+      # Finding a chapter's cited papers (POST /projects/{id}/papers/discover and /lookup).
+      LATEX_MCP_URL: http://latex-mcp:8001/mcp
+      LATEX_MCP_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
+      ACADEMIC_MCP_URL: http://academic-search-mcp:8003/mcp
+      ACADEMIC_MCP_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev_jwt_secret_replace_in_prod}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # The browser reaches the API through the frontend's origin.
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/api/v1/auth/google/callback}
+    volumes:
+      - ${PROJECTS_DIR:-./projects}:/data/projects:ro
+      - paper_storage:/data/papers # uploaded reference PDFs, read by ingest-worker
+      - thesis_uploads:/data/uploads # uploaded chapters and .bib files, read by latex-mcp
+    healthcheck:
+      # The slim image has no curl, so Python asks.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [internal, shared]
+
+  adk-worker:
+    profiles: [workers]
+    build: *backend-build
+    image: citeguard-backend:dev
+    command: ["python", "-m", "app.workers.audit_worker"]
+    environment:
+      <<: [*environment, *langfuse, *models]
+      DATABASE_URL: *database-url
+      RABBITMQ_URL: *rabbitmq-url
+      LATEX_MCP_URL: http://latex-mcp:8001/mcp
+      CORPUS_MCP_URL: http://corpus-rag-mcp:8002/mcp
+      ACADEMIC_MCP_URL: http://academic-search-mcp:8003/mcp
+      LATEX_MCP_TOKEN: ${LATEX_MCP_TOKEN:-dev_latex_token}
+      CORPUS_MCP_TOKEN: ${CORPUS_MCP_TOKEN:-dev_corpus_token}
+      ACADEMIC_MCP_TOKEN: ${ACADEMIC_MCP_TOKEN:-dev_academic_token}
+      AUDIT_CLAIM_CONCURRENCY: ${AUDIT_CLAIM_CONCURRENCY:-4}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      latex-mcp: { condition: service_healthy }
+      corpus-rag-mcp: { condition: service_healthy }
+      academic-search-mcp: { condition: service_healthy }
+    restart: unless-stopped
+    networks: [internal]
+
+  ingest-worker:
+    profiles: [workers]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        UV_EXTRAS: "--extra ingest" # Docling and pdfplumber, this image only
+    image: citeguard-ingest:dev
+    command: ["python", "-m", "app.workers.ingest_worker"]
+    environment:
+      <<: [*environment, *langfuse, *lightrag, *models]
+      DATABASE_URL: *database-url
+      RABBITMQ_URL: *rabbitmq-url
+      HIDDEN_TEXT_FILTER: ${HIDDEN_TEXT_FILTER:-true} # false only for the unsanitized ablation corpus
+      HIDDEN_TEXT_MIN_FONT_PT: ${HIDDEN_TEXT_MIN_FONT_PT:-2.0}
+      HIDDEN_TEXT_COLOR_TOLERANCE: ${HIDDEN_TEXT_COLOR_TOLERANCE:-0.1}
+      GRAPH_LLM_CONCURRENCY: ${GRAPH_LLM_CONCURRENCY:-4}
+      # PDFs the author approved from a chapter's bibliography, downloaded here (W4-01).
+      PAPER_DOWNLOAD_DIR: /data/downloads
+      PAPER_MAX_MB: ${PAPER_MAX_MB:-50}
+    volumes:
+      - paper_storage:/data/papers:ro
+      - paper_downloads:/data/downloads # written by this worker only
+    depends_on:
+      postgres: { condition: service_healthy }
+      neo4j: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    networks: [internal]
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: citeguard-frontend:dev
+    ports:
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      backend-api: { condition: service_healthy }
+    networks: [shared]
+
+volumes:
+  pg_data:
+  neo4j_data:
+  rabbitmq_data:
+  paper_storage:
+  thesis_uploads:
+  paper_downloads:
+
+networks:
+  internal:
+  shared:
+    external: true
+    name: shared-network
