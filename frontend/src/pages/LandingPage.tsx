@@ -51,7 +51,7 @@ function Section({ title, note, children }: { title: string; note?: ReactNode; c
 
 const idOf = (title: string) => title.toLowerCase().replace(/[^a-z]+/g, "-");
 
-/** The opening: a sentence of a chapter's LaTeX source, underlined like a contradicted
+/** The example below the heading: a sentence of a chapter's LaTeX source, underlined like a contradicted
  * claim in the workbench, with CiteGuard's note in the margin. */
 function AnnotatedExcerpt() {
   return (
@@ -131,9 +131,7 @@ export function LandingPage() {
       </header>
 
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-6 pt-12 pb-24 focus:outline-none sm:pt-20">
-        <AnnotatedExcerpt />
-
-        <Row className="mt-16">
+        <Row>
           <h1 className="max-w-[22ch] font-serif text-4xl leading-[1.15] font-medium tracking-tight text-balance sm:text-5xl">
             Every cited claim in a thesis chapter, checked against the paper it cites.
           </h1>
@@ -144,6 +142,10 @@ export function LandingPage() {
             drafts a patch for you to review; it never changes your files.
           </p>
         </Row>
+
+        <div className="mt-16 sm:mt-20">
+          <AnnotatedExcerpt />
+        </div>
 
         <Section
           title="What it looks for"
