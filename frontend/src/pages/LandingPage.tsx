@@ -131,17 +131,26 @@ export function LandingPage() {
       </header>
 
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-6 pt-12 pb-24 focus:outline-none sm:pt-20">
-        <Row>
-          <h1 className="max-w-[22ch] font-serif text-4xl leading-[1.15] font-medium tracking-tight text-balance sm:text-5xl">
-            Every cited claim in a thesis chapter, checked against the paper it cites.
-          </h1>
-          <p className="mt-6 font-serif text-xl leading-[1.65] text-pretty text-muted-foreground">
-            CiteGuard reads a LaTeX or Markdown chapter sentence by sentence. For each sentence that
-            cites a paper, it finds the passage in that paper, decides whether the passage supports
-            the sentence, and quotes the words its verdict rests on. Where the sentence is wrong, it
-            drafts a patch for you to review; it never changes your files.
-          </p>
-        </Row>
+        <div className="grid items-center gap-y-12 lg:grid-cols-[minmax(0,40rem)_minmax(0,1fr)] lg:gap-x-16">
+          <div className="min-w-0">
+            <h1 className="max-w-[22ch] font-serif text-4xl leading-[1.15] font-medium tracking-tight text-balance sm:text-5xl">
+              Every cited claim in a thesis chapter, checked against the paper it cites.
+            </h1>
+            <p className="mt-6 font-serif text-xl leading-[1.65] text-pretty text-muted-foreground">
+              CiteGuard reads a LaTeX or Markdown chapter sentence by sentence. For each sentence that
+              cites a paper, it finds the passage in that paper, decides whether the passage supports
+              the sentence, and quotes the words its verdict rests on. Where the sentence is wrong, it
+              drafts a patch for you to review; it never changes your files.
+            </p>
+          </div>
+          <img
+            src="/hero-image.jpg"
+            width={768}
+            height={512}
+            alt="A chapter's sentence says the fine-tuned model reaches 94.2% accuracy; a line runs from that number to page 7 of the cited paper, which reports 91.8%."
+            className="h-auto w-full max-w-xl rounded-lg border shadow-sm"
+          />
+        </div>
 
         <div className="mt-16 sm:mt-20">
           <AnnotatedExcerpt />
