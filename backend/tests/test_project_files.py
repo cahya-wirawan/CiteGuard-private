@@ -3,9 +3,11 @@ chapter text the workbench shows, and uploaded chapters, against a real PostgreS
 
 import asyncio
 import hashlib
+import io
 import os
 import re
 import uuid
+import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -393,6 +395,193 @@ def test_the_number_of_versions_is_bounded(tmp_path: Path) -> None:
     second = same_second.store(project, [UploadedFile("c.tex", CHAPTER)], now)
     assert first == ["uploads/20261205-183012/c.tex"]
     assert second == ["uploads/20261205-183012-2/c.tex"]
+
+
+# --- a whole project as a zip (POST /projects/{id}/files/archive) -----------
+
+
+def zipped(entries: dict[str, bytes], **options: Any) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED, **options) as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def upload_project(api: TestClient, project_id: str, data: bytes, name: str = "thesis.zip") -> Any:
+    return api.post(
+        f"/api/v1/projects/{project_id}/files/archive",
+        files={"archive": (name, data, "application/zip")},
+    )
+
+
+def test_a_project_keeps_its_text_files_and_folders(
+    uploads_api: TestClient, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    archive = zipped({
+        "main.tex": b"\\input{chapters/related-work}\n",
+        "chapters/related-work.tex": CHAPTER,
+        "chapters/notes.md": b"# Notes\n",
+        "references.bib": BIB,
+        "figures/plot.png": b"\x89PNG",
+        "thesis.cls": b"% class\n",
+        ".git/config": b"[core]\n",
+        "__MACOSX/chapters/._related-work.tex": b"\x00\x05",
+        "chapters/latin1.tex": "Grüße".encode("latin-1"),
+        "chapters/empty.tex": b"\n",
+    })  # fmt: skip
+
+    response = upload_project(uploads_api, project_id, archive)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    paths = [item["path"] for item in body["items"]]
+    version = paths[0].rsplit("/", 1)[0]
+    assert re.fullmatch(r"uploads/\d{8}-\d{6}", version)
+    # Listing order: the version's own files, then its folders.
+    assert paths == [
+        f"{version}/main.tex",
+        f"{version}/references.bib",
+        f"{version}/chapters/notes.md",
+        f"{version}/chapters/related-work.tex",
+    ]
+    assert {(s["path"], s["reason"]) for s in body["skipped"]} == {
+        ("chapters/latin1.tex", "not_utf8"),
+        ("chapters/empty.tex", "empty"),
+    }
+    assert body["ignored"] == 4
+    stored = tmp_path / "uploads" / project_id / version / "chapters" / "related-work.tex"
+    assert stored.read_bytes() == CHAPTER
+    listing = uploads_api.get(f"/api/v1/projects/{project_id}/files").json()
+    assert [item["path"] for item in listing["items"]] == paths
+    source = uploads_api.get(
+        f"/api/v1/projects/{project_id}/files/source", params={"path": paths[3]}
+    ).json()
+    assert source["content"].encode() == CHAPTER
+
+
+def test_a_zipped_folder_loses_its_top_level_name(uploads_api: TestClient) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    archive = zipped({"My Thesis/main.tex": CHAPTER, "My Thesis/chapters/a b.tex": CHAPTER})
+    paths = [
+        item["path"] for item in upload_project(uploads_api, project_id, archive).json()["items"]
+    ]
+    assert [path.split("/", 2)[2] for path in paths] == ["main.tex", "chapters/a-b.tex"]
+
+
+def test_hostile_entry_names_are_never_used_as_paths(
+    uploads_api: TestClient, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("../../escape.tex", CHAPTER)
+        archive.writestr("/etc/absolute.tex", CHAPTER)
+        archive.writestr("C:/windows.tex", CHAPTER)
+        archive.writestr("a/../../up.tex", CHAPTER)
+        link = zipfile.ZipInfo("link.tex")
+        link.external_attr = (0o120777) << 16
+        archive.writestr(link, "/etc/passwd")
+        archive.writestr("Chapter.tex", CHAPTER)
+        archive.writestr("chapter.TEX", CHAPTER)
+        archive.writestr("ok.tex", CHAPTER)
+
+    body = upload_project(uploads_api, project_id, buffer.getvalue()).json()
+
+    assert [item["path"].split("/", 2)[2] for item in body["items"]] == ["Chapter.tex", "ok.tex"]
+    assert {(s["path"], s["reason"]) for s in body["skipped"]} == {
+        ("../../escape.tex", "unsafe_path"),
+        ("/etc/absolute.tex", "unsafe_path"),
+        ("C:/windows.tex", "unsafe_path"),
+        ("a/../../up.tex", "unsafe_path"),
+        ("link.tex", "symlink"),
+        ("chapter.TEX", "duplicate"),
+    }
+    written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.tex"))
+    assert all(path.startswith(f"uploads/{project_id}/uploads/") for path in written)
+    assert len(written) == 2
+
+
+def test_a_file_that_expands_past_the_limit_is_read_no_further(
+    uploads_api: TestClient, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    # 6 MB of one byte compresses to a few kilobytes.
+    archive = zipped({"bomb.tex": b"a" * (6 * 1024 * 1024), "ok.tex": CHAPTER})
+    assert len(archive) < 100_000
+    body = upload_project(uploads_api, project_id, archive).json()
+    assert [s["reason"] for s in body["skipped"]] == ["too_large"]
+    assert [item["path"].rsplit("/", 1)[1] for item in body["items"]] == ["ok.tex"]
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "status", "code"),
+    [
+        ("thesis.tar.gz", b"\x1f\x8b", 422, "invalid_file_type"),
+        ("thesis.zip", b"not a zip", 422, "invalid_archive"),
+        (
+            "thesis.zip",
+            zipped({"figure.png": b"\x89PNG", "notes.txt": b"x"}),
+            422,
+            "no_thesis_files",
+        ),
+        ("thesis.zip", zipped({f"f{n}.png": b"" for n in range(5001)}), 422, "too_many_files"),
+    ],
+)
+def test_bad_projects_are_refused_and_nothing_is_stored(
+    uploads_api: TestClient, tmp_path: Path, name: str, data: bytes, status: int, code: str
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    response = upload_project(uploads_api, project_id, data, name)
+    assert (response.status_code, response.json()["code"]) == (status, code), response.text
+    assert not (tmp_path / "uploads" / project_id).exists()
+
+
+def test_project_uploads_need_their_project_and_an_uploads_root(
+    uploads_api: TestClient, api: TestClient, root: Path
+) -> None:
+    archive = zipped({"main.tex": CHAPTER})
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    login(uploads_api, "bob@example.org")
+    theirs = upload_project(uploads_api, project_id, archive)
+    assert (theirs.status_code, theirs.json()["code"]) == (404, "project_not_found")
+    uploads_api.cookies.clear()
+    assert upload_project(uploads_api, project_id, archive).status_code == 401
+
+    login(api, "carol@example.org")
+    own, _ = thesis(api, root)
+    unavailable = upload_project(api, own, archive)
+    assert (unavailable.status_code, unavailable.json()["code"]) == (503, "uploads_unavailable")
+
+
+def test_deleting_a_projects_last_file_in_a_folder_removes_the_folder(
+    uploads_api: TestClient, tmp_path: Path
+) -> None:
+    login(uploads_api, "alice@example.org")
+    project_id = new_project(uploads_api)
+    archive = zipped({"main.tex": CHAPTER, "chapters/a.tex": CHAPTER})
+    paths = [
+        item["path"] for item in upload_project(uploads_api, project_id, archive).json()["items"]
+    ]
+    version = tmp_path / "uploads" / project_id / paths[0].rsplit("/", 1)[0]
+
+    assert delete(uploads_api, project_id, paths[1]).status_code == 204
+    assert not (version / "chapters").exists() and (version / "main.tex").is_file()
+    assert delete(uploads_api, project_id, paths[0]).status_code == 204
+    assert not version.exists()
+
+
+def test_unsafe_upload_names_are_refused_by_the_store() -> None:
+    for name in ("../x.tex", "a//b.tex", ".hidden/x.tex", "a b.tex", "/x.tex"):
+        with pytest.raises(ValueError, match="unsafe upload name"):
+            UploadedFile(name, CHAPTER)
 
 
 # --- deleting uploads (DELETE /projects/{id}/files) --------------------------

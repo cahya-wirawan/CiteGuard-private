@@ -7,7 +7,9 @@ upload is stored as a new version that is never changed afterwards:
     <THESIS_UPLOADS_ROOT>/<project_id>/uploads/<YYYYMMDD-HHMMSS>/<name>
 
 The project-relative path (`uploads/20261205-183012/related-work.tex`) is the one
-latex-mcp and the API's file routes use (`citeguard_contracts.thesis`). A new
+latex-mcp and the API's file routes use (`citeguard_contracts.thesis`). A project
+uploaded as a zip (`app.thesis.archive`) keeps its folders inside the version
+(`uploads/20261205-183012/chapters/intro.tex`). A new
 version instead of an overwrite keeps an earlier audit's workbench showing the
 text its verdicts were made on. Files are written under a hidden temporary name
 and renamed into place, so a listing never shows a partly written file. An
@@ -45,10 +47,16 @@ class UploadRejected(ValueError):
 
 @dataclass(frozen=True)
 class UploadedFile:
-    """One file of an upload: its safe name and its bytes, checked."""
+    """One file of an upload: its safe name and its bytes, checked. The name may
+    hold folders (`chapters/intro.tex`), each component already made safe."""
 
     name: str
     data: bytes
+
+    def __post_init__(self) -> None:
+        parts = self.name.split("/")
+        if any(not part or part.startswith(".") or _UNSAFE.search(part) for part in parts):
+            raise ValueError(f"unsafe upload name {self.name!r}")
 
 
 def safe_name(filename: str | None, default: str, suffix: str) -> str:
@@ -100,7 +108,9 @@ class ThesisUploads:
         version = self._new_version(uploads, stamp)
         paths = []
         for file in files:
-            descriptor, temporary = tempfile.mkstemp(dir=version, prefix=".upload-")
+            folder = (version / file.name).parent
+            folder.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(dir=folder, prefix=".upload-")
             with os.fdopen(descriptor, "wb") as target:
                 target.write(file.data)
             os.replace(temporary, version / file.name)
@@ -109,7 +119,8 @@ class ThesisUploads:
 
     def delete(self, project_id: uuid.UUID, relative: str) -> bool:
         """Deletes one uploaded file, by its project-relative path under `uploads/`,
-        and its version directory once empty. False when there is no such file."""
+        and the folders it leaves empty, up to its version directory. False when
+        there is no such file."""
         directory = self.project_dir(project_id)
         uploads = directory / UPLOADS_DIR
         try:
@@ -120,9 +131,10 @@ class ThesisUploads:
         if not path.is_relative_to(base) or path == base or not path.is_file():
             return False
         path.unlink()
-        version = path.parent
-        if version != base and not any(version.iterdir()):
-            version.rmdir()
+        folder = path.parent
+        while folder != base and folder.is_relative_to(base) and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
         return True
 
     @staticmethod

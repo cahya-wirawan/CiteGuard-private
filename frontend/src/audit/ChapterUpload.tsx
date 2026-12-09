@@ -1,24 +1,34 @@
 /* Upload or paste a chapter (W4-01): for an author who cannot put the thesis
    into the project directory on the server. The chapter (.tex) and optionally its
    .bib are sent to POST /projects/{id}/files, as files chosen here or as the text
-   pasted into the two boxes; the API keeps each upload as a new version under
+   pasted into the two boxes; or the whole LaTeX project as a .zip goes to
+   POST /projects/{id}/files/archive, which keeps its .tex, .md and .bib files
+   with their folders. The API keeps each upload as a new version under
    `uploads/`, and the audit form then selects the new paths. `DeleteUpload`
    deletes one uploaded file again. */
 
 import { Loader2, Trash2, Upload } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import { useDeleteThesisFile, useUploadThesisFiles } from "@/audit/runs";
+import { useDeleteThesisFile, useUploadThesisFiles, useUploadThesisProject } from "@/audit/runs";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { ApiError, describeError, type UploadedFiles } from "@/lib/api";
+import { ApiError, describeError, type UploadedFiles, type UploadedProject } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { FormError } from "@/pages/LoginPage";
 
-type Mode = "upload" | "paste";
+type Mode = "upload" | "project" | "paste";
+
+const MODE_LABEL: Record<Mode, string> = {
+  upload: "Upload files",
+  project: "Upload a project",
+  paste: "Paste text",
+};
 
 // latex-mcp reads files up to 5 MB, and the API refuses larger ones.
 const MAX_BYTES = 5 * 1024 * 1024;
+// The API's limit for a project archive.
+const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
 
 const fileClass =
   "block w-full text-sm text-muted-foreground file:mr-3 file:rounded-md file:border file:border-input file:bg-card file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground hover:file:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring rounded-md";
@@ -36,6 +46,11 @@ function uploadError(error: unknown): string {
       case "empty_file":
       case "invalid_file_type":
       case "too_many_uploads":
+      case "invalid_archive":
+      case "no_thesis_files":
+      case "too_many_files":
+      case "archive_too_large":
+      case "body_too_large":
         return error.detail ?? describeError(error);
     }
   }
@@ -47,13 +62,17 @@ const pasted = (text: string, name: string) => new File([text], name, { type: "t
 export function ChapterUpload({
   projectId,
   onUploaded,
+  onProjectUploaded,
 }: {
   projectId: string;
   onUploaded: (uploaded: UploadedFiles) => void;
+  onProjectUploaded: (uploaded: UploadedProject) => void;
 }) {
   const id = useId();
   const upload = useUploadThesisFiles(projectId);
+  const uploadProject = useUploadThesisProject(projectId);
   const [mode, setMode] = useState<Mode>("upload");
+  const [archive, setArchive] = useState<File | null>(null);
   const [chapterFile, setChapterFile] = useState<File | null>(null);
   const [bibFile, setBibFile] = useState<File | null>(null);
   const [chapterText, setChapterText] = useState("");
@@ -64,8 +83,20 @@ export function ChapterUpload({
   const bibliography =
     mode === "upload" ? bibFile : bibText.trim() ? pasted(bibText, "references.bib") : null;
 
+  const sending = mode === "project" ? uploadProject : upload;
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (mode === "project") {
+      if (!archive) return;
+      if (archive.size > MAX_ARCHIVE_BYTES) {
+        setProblem(`${archive.name} is larger than 50 MB. Leave the figures out of the .zip.`);
+        return;
+      }
+      setProblem(null);
+      uploadProject.mutate(archive, { onSuccess: (uploaded) => onProjectUploaded(uploaded) });
+      return;
+    }
     if (!chapter) return;
     const tooLarge = [chapter, bibliography].find((file) => file && file.size > MAX_BYTES);
     if (tooLarge) {
@@ -90,7 +121,7 @@ export function ChapterUpload({
           Upload or paste a chapter
         </h3>
         <div role="radiogroup" aria-label="How to add the chapter" className="inline-flex rounded-md border bg-card p-0.5">
-          {(["upload", "paste"] as const).map((value) => (
+          {(["upload", "project", "paste"] as const).map((value) => (
             <button
               key={value}
               type="button"
@@ -102,13 +133,30 @@ export function ChapterUpload({
                 mode === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {value === "upload" ? "Upload files" : "Paste text"}
+              {MODE_LABEL[value]}
             </button>
           ))}
         </div>
       </div>
 
-      {mode === "upload" ? (
+      {mode === "project" ? (
+        <div className="grid gap-2">
+          <Label htmlFor={`${id}-archive`}>LaTeX project (.zip)</Label>
+          <input
+            id={`${id}-archive`}
+            type="file"
+            accept=".zip,application/zip"
+            onChange={(event) => setArchive(event.target.files?.[0] ?? null)}
+            className={fileClass}
+            aria-describedby={`${id}-archive-help`}
+          />
+          <p id={`${id}-archive-help`} className="text-xs text-muted-foreground">
+            The whole project as one .zip, for example from Overleaf’s Download → Source. Its .tex, .md
+            and .bib files are kept with their folders; figures and other files are left out. Each chapter
+            file is then audited on its own: choose it below.
+          </p>
+        </div>
+      ) : mode === "upload" ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-2">
             <Label htmlFor={`${id}-chapter-file`}>Chapter (.tex)</Label>
@@ -160,16 +208,21 @@ export function ChapterUpload({
 
       <p className="text-xs text-muted-foreground">
         Each upload is kept as a new version under <span className="font-mono">uploads/</span>; CiteGuard
-        never changes it. A chapter split over several files with <span className="font-mono">\input</span>{" "}
-        has to be sent as one file. The bibliography is optional: papers are matched to citations by cite key
-        either way.
+        never changes it. An audit reads one file and does not follow{" "}
+        <span className="font-mono">\input</span>, so a thesis split over several files is best sent as a
+        project. The bibliography is optional: papers are matched to citations by cite key either way.
       </p>
-      {(problem ?? (upload.isError ? uploadError(upload.error) : null)) && (
-        <FormError message={problem ?? uploadError(upload.error)} />
+      {(problem ?? (sending.isError ? uploadError(sending.error) : null)) && (
+        <FormError message={problem ?? uploadError(sending.error)} />
       )}
-      <Button type="submit" variant="outline" disabled={!chapter || upload.isPending} className="self-start">
-        {upload.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}
-        Add the chapter
+      <Button
+        type="submit"
+        variant="outline"
+        disabled={(mode === "project" ? !archive : !chapter) || sending.isPending}
+        className="self-start"
+      >
+        {sending.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}
+        {mode === "project" ? "Add the project" : "Add the chapter"}
       </Button>
     </form>
   );

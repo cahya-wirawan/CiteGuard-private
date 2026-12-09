@@ -3,8 +3,9 @@
 
    The chapter is chosen from the project's files when the API can list them
    (GET /projects/{id}/files): the project directory's and the uploaded ones.
-   "Upload or paste a chapter" adds one (src/audit/ChapterUpload.tsx) and selects
-   it; without a listing the path is typed. Every audit started here runs the
+   "Upload or paste a chapter" adds one, or a whole project from a .zip
+   (src/audit/ChapterUpload.tsx), and selects it; without a listing the path is
+   typed. Every audit started here runs the
    full system (the API allows no other profile). */
 
 import { CircleAlert, CircleCheck, FilePlus2, FileSearch, Loader2, Play } from "lucide-react";
@@ -20,13 +21,57 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WorkerNotice } from "@/components/WorkerNotice";
-import { ApiError, type AuditRunListItem, describeError } from "@/lib/api";
+import { ApiError, type AuditRunListItem, describeError, type SkippedFile, type UploadedProject } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useWaitingForWorker } from "@/lib/workers";
 import { FormError } from "@/pages/LoginPage";
 
 const isChapter = (path: string) => /\.(tex|md)$/i.test(path);
 const isBib = (path: string) => /\.bib$/i.test(path);
+
+const SKIP_REASON: Record<SkippedFile["reason"], string> = {
+  not_utf8: "not UTF-8 text",
+  empty: "empty",
+  too_large: "larger than 5 MB",
+  duplicate: "same name as another file",
+  unsafe_path: "its path cannot be kept",
+  symlink: "a link",
+  encrypted: "encrypted",
+  unsupported_compression: "compressed in a way the server cannot read",
+};
+
+/** The chapter to select after a project upload: the first one inside a folder,
+ * where a thesis usually keeps its chapters (the top-level file is mostly
+ * \input lines), else the first one. */
+export function projectChapter(uploaded: UploadedProject): string | undefined {
+  const chapters = uploaded.items.map((file) => file.path).filter(isChapter);
+  return chapters.find((path) => path.split("/").length > 3) ?? chapters[0];
+}
+
+function ProjectSummary({ uploaded }: { uploaded: UploadedProject }) {
+  const kept = uploaded.items.length;
+  return (
+    <div role="status" className="grid gap-1 rounded-md border bg-muted/30 p-3 text-sm">
+      <p>
+        Added {kept} {kept === 1 ? "file" : "files"} from the project
+        {uploaded.ignored > 0 && `; ${uploaded.ignored} other ${uploaded.ignored === 1 ? "entry was" : "entries were"} left out`}
+        . Choose the chapter to audit below.
+      </p>
+      {uploaded.skipped.length > 0 && (
+        <>
+          <p className="text-muted-foreground">Not added:</p>
+          <ul className="grid gap-0.5 text-muted-foreground">
+            {uploaded.skipped.map((file) => (
+              <li key={`${file.path}:${file.reason}`}>
+                <span className="font-mono text-xs break-all">{file.path}</span>, {SKIP_REASON[file.reason]}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
 
 const selectClass =
   "flex h-9 w-full min-w-0 rounded-md border border-input bg-card px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring";
@@ -59,6 +104,7 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
   const [section, setSection] = useState("");
   // Open by default when there is no chapter to choose yet; null until toggled.
   const [adding, setAdding] = useState<boolean | null>(null);
+  const [project, setProject] = useState<UploadedProject | null>(null);
   const showUpload = adding ?? (files.isSuccess && chapters.length === 0);
   const chosenChapter = typed ? chapter : chapter || (chapters[0]?.path ?? "");
   const defaultBib = bibs.find((file) => file.path.endsWith("references.bib")) ?? bibs[0];
@@ -104,10 +150,21 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
             onUploaded={(uploaded) => {
               setChapter(uploaded.chapter.path);
               if (uploaded.bibliography) setBib(uploaded.bibliography.path);
+              setProject(null);
+              setAdding(false);
+            }}
+            onProjectUploaded={(uploaded) => {
+              const chosen = projectChapter(uploaded);
+              if (chosen) setChapter(chosen);
+              const bibs = uploaded.items.map((file) => file.path).filter(isBib);
+              const projectBib = bibs.find((path) => path.endsWith("/references.bib")) ?? bibs[0];
+              if (projectBib) setBib(projectBib);
+              setProject(uploaded);
               setAdding(false);
             }}
           />
         )}
+        {project && !showUpload && <ProjectSummary uploaded={project} />}
         <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
           <div className="grid content-start gap-2">
             <Label htmlFor={`${id}-chapter`}>Chapter</Label>

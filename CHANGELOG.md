@@ -6,6 +6,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- Upload a whole LaTeX project as a `.zip` (W4-01). Under **Audit a chapter**, **Upload or paste a chapter** has a third choice, **Upload a project**, for a thesis split over several files with `\input`, for example Overleaf's **Download → Source**. The new `POST /projects/{id}/files/archive` keeps the project's `.tex`, `.md` and `.bib` files with their folders as one upload version and leaves out figures and other files. A text file it cannot keep (not UTF-8, empty, over 5 MB, an unsafe path) is listed with the reason. The audit form then selects the first chapter inside a folder and the project's `.bib`. Each chapter file is audited on its own, as before, because an audit does not follow `\input`. Archives are limited to 50 MB, 5,000 entries and 500 text files.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

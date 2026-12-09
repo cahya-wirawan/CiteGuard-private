@@ -12,6 +12,7 @@ import {
   type ProjectFile,
   type ThesisUpload,
   type UploadedFiles,
+  type UploadedProject,
 } from "@/lib/api";
 
 export const auditsKey = (projectId: string) => ["audits", projectId] as const;
@@ -51,6 +52,25 @@ export function useUploadThesisFiles(projectId: string) {
         filesKey(projectId),
         (listing) => ({
           items: [...added, ...(listing?.items ?? [])],
+          truncated: listing?.truncated ?? false,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: filesKey(projectId) });
+    },
+  });
+}
+
+/** Uploads a LaTeX project (.zip) and puts its files at the top of the cached
+ * listing at once, as the listing will show them. */
+export function useUploadThesisProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (archive: File) => api.uploadThesisProject(projectId, archive),
+    onSuccess: (uploaded: UploadedProject) => {
+      queryClient.setQueryData<{ items: ProjectFile[]; truncated: boolean }>(
+        filesKey(projectId),
+        (listing) => ({
+          items: [...uploaded.items, ...(listing?.items ?? [])],
           truncated: listing?.truncated ?? false,
         }),
       );

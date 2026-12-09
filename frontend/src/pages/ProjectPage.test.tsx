@@ -264,6 +264,63 @@ test("a server that keeps no uploads says so", async () => {
   expect(await within(panel).findByText(/does not accept uploaded chapters/)).toBeInTheDocument();
 });
 
+test("a LaTeX project is uploaded as a .zip, a chapter in a folder is selected and skipped files are listed", async () => {
+  let form: FormData | null = null;
+  const version = "uploads/20261209-160000";
+  const uploaded = {
+    items: [
+      { path: `${version}/main.tex`, size: 40 },
+      { path: `${version}/references.bib`, size: 900 },
+      { path: `${version}/chapters/introduction.tex`, size: 2000 },
+      { path: `${version}/chapters/related-work.tex`, size: 4000 },
+    ],
+    skipped: [{ path: "chapters/appendix.tex", reason: "not_utf8" }],
+    ignored: 7,
+  };
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, { items: form ? uploaded.items : [], truncated: false }),
+    );
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/files/archive`, (body) => {
+      form = body as FormData;
+      return json(201, uploaded);
+    });
+  });
+
+  const panel = await screen.findByRole("form", { name: "Upload or paste a chapter" });
+  await user.click(within(panel).getByRole("radio", { name: "Upload a project" }));
+  const add = within(panel).getByRole("button", { name: "Add the project" });
+  expect(add).toBeDisabled();
+  await user.upload(
+    within(panel).getByLabelText("LaTeX project (.zip)"),
+    new File(["PK"], "thesis.zip", { type: "application/zip" }),
+  );
+  await user.click(add);
+
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Upload or paste a chapter" })).toBeNull());
+  expect((form!.get("archive") as File).name).toBe("thesis.zip");
+  // The first chapter inside a folder, not main.tex, which mostly holds \input lines.
+  expect(screen.getByLabelText("Chapter")).toHaveValue(`${version}/chapters/introduction.tex`);
+  expect(screen.getByLabelText("Bibliography")).toHaveValue(`${version}/references.bib`);
+  const summary = screen.getByRole("status");
+  expect(summary).toHaveTextContent("Added 4 files from the project; 7 other entries were left out.");
+  expect(summary).toHaveTextContent("chapters/appendix.tex, not UTF-8 text");
+});
+
+test("a project archive the server refuses is explained", async () => {
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items: [], truncated: false }));
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/files/archive`, () =>
+      problem(422, "no_thesis_files", "The archive has no .tex, .md or .bib file that can be audited."),
+    );
+  });
+  const panel = await screen.findByRole("form", { name: "Upload or paste a chapter" });
+  await user.click(within(panel).getByRole("radio", { name: "Upload a project" }));
+  await user.upload(within(panel).getByLabelText("LaTeX project (.zip)"), new File(["PK"], "figures.zip"));
+  await user.click(within(panel).getByRole("button", { name: "Add the project" }));
+  expect(await within(panel).findByText(/has no .tex, .md or .bib file/)).toBeInTheDocument();
+});
+
 test("an uploaded chapter is deleted after a confirmation, and a file in use is kept", async () => {
   const older = { path: "uploads/20261205-100000/chapter.tex", size: 10 };
   const newer = { path: "uploads/20261205-183012/related-work.tex", size: 30 };
