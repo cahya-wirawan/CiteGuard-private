@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - Onboarding for new users (W4-09).
@@ -119,7 +121,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - The claim cache now also keeps the verdicts of claims whose cited paper is not indexed, under an empty document hash: they are no longer audited again on every run, and are re-audited once the paper is indexed. A paper re-ingested from another PDF changes the key of every claim citing it (W2-13).
 - `latex-mcp` refuses a tool call whose `project_id` differs from the request's `X-CiteGuard-Project-Id` header, as `corpus-rag-mcp` already did (W2-07).
 - `corpus-rag-mcp` refuses a tool call whose `X-CiteGuard-Ablation-Profile` header names an unknown profile, instead of running it as `full`, so a misspelt benchmark run cannot silently measure the full system (W2-06).
-- `OPENALEX_API_KEY` replaces `OPENALEX_MAILTO`, which OpenAlex has ignored since February 2026. The key is optional: without it, OpenAlex allows about 100 searches a day.
+- **Breaking:** `OPENALEX_API_KEY` replaces `OPENALEX_MAILTO`, which OpenAlex has ignored since February 2026. The key is optional: without it, OpenAlex allows about 100 searches a day.
 - TDD §11.3: RabbitMQ 4.4 instead of 4.0, published ports bound to `127.0.0.1`, PostgreSQL published on host port 15432, and start periods for the Neo4j and RabbitMQ health checks.
 - Technical Design Document baseline v1.6: the Python projects form one uv workspace with a single lock file, and every image is built with the repository root as its build context. The Dockerfile templates and the `build` entries of the compose file changed accordingly.
 - **New models, all served by the group's LiteLLM server, replace Gemini** (ADR 0001 accepted, TDD baseline v1.5). The fast tier is `gpt-6-luna`, the strong tier `gpt-6.1-terra`, and embeddings come from `bge-m3`, so vector columns are `vector(1024)` instead of `vector(768)`. `LITELLM_BASE_URL` and `LITELLM_API_KEY` replace `GOOGLE_API_KEY`, and `MODEL_FAST`, `MODEL_STRONG` and `MODEL_EMBEDDING` are new.
@@ -162,5 +164,6 @@ Design baseline. No runnable code yet.
 - `README.md` with a project overview based on the design.
 - Semantic versioning policy (`docs/VERSIONING.md`), `VERSION` file, this changelog and the release helper `scripts/bump-version.sh`.
 
-[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/FHTW-AI25/CiteGuard/releases/tag/v0.1.0
