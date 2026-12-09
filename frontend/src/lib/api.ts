@@ -189,6 +189,29 @@ export interface UploadedFiles {
   bibliography: ProjectFile | null;
 }
 
+/** A text file of an uploaded project that was not kept, and why. */
+export interface SkippedFile {
+  path: string;
+  reason:
+    | "not_utf8"
+    | "empty"
+    | "too_large"
+    | "duplicate"
+    | "unsafe_path"
+    | "symlink"
+    | "encrypted"
+    | "unsupported_compression";
+}
+
+/** A LaTeX project stored from a .zip (POST /projects/{id}/files/archive): its
+ * kept .tex, .md and .bib files in listing order, the text files left out, and
+ * how many other entries (figures, classes, folders) the archive had. */
+export interface UploadedProject {
+  items: ProjectFile[];
+  skipped: SkippedFile[];
+  ignored: number;
+}
+
 /** A file's text exactly as stored (GET /projects/{id}/files/source). */
 export interface FileSource {
   path: string;
@@ -361,6 +384,17 @@ export const api = {
     form.set("chapter", upload.chapter, upload.chapter.name);
     if (upload.bibliography) form.set("bibliography", upload.bibliography, upload.bibliography.name);
     return request<UploadedFiles>(`/projects/${encodeURIComponent(projectId)}/files`, {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  /** Stores a whole LaTeX project, sent as a .zip, as one new upload; only its
+   * .tex, .md and .bib files are kept, with their folders. */
+  uploadThesisProject: (projectId: string, archive: File) => {
+    const form = new FormData();
+    form.set("archive", archive, archive.name);
+    return request<UploadedProject>(`/projects/${encodeURIComponent(projectId)}/files/archive`, {
       method: "POST",
       body: form,
     });

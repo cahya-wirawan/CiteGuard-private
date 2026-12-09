@@ -4,9 +4,11 @@ The thesis comes from two places, which latex-mcp reads for the audit:
 
 - the project directory `<PROJECTS_ROOT>/<project_id>/`, a checkout that Compose
   mounts read-only into the API as well;
-- the files uploaded through `POST /projects/{id}/files`, stored by
-  `app.thesis.uploads` under `<THESIS_UPLOADS_ROOT>/<project_id>/`, whose paths
-  start with `uploads/` (`citeguard_contracts.thesis`).
+- the files uploaded through `POST /projects/{id}/files` (a chapter and its
+  `.bib`) or `POST /projects/{id}/files/archive` (a whole LaTeX project as a
+  zip, `app.thesis.archive`), stored by `app.thesis.uploads` under
+  `<THESIS_UPLOADS_ROOT>/<project_id>/`, whose paths start with `uploads/`
+  (`citeguard_contracts.thesis`).
 
 The API never parses a chapter (latex-mcp stays the one parser the audit trusts);
 it lists the files an audit can start from, returns a chapter's text, byte for
@@ -37,6 +39,7 @@ from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, proje
 from app.auth.deps import OwnedProject
 from app.db.models import AuditRun
 from app.settings import Settings
+from app.thesis.archive import MAX_ARCHIVE_BYTES, read_project_archive
 from app.thesis.uploads import ThesisUploads, UploadedFile, UploadRejected, checked, safe_name
 
 router = APIRouter(tags=["files"])
@@ -66,6 +69,25 @@ class FileSource(BaseModel):
 class UploadedFiles(BaseModel):
     chapter: ProjectFile
     bibliography: ProjectFile | None
+
+
+class SkippedFile(BaseModel):
+    """A text file of an uploaded project that was not kept. `reason` is one of
+    `not_utf8`, `empty`, `too_large`, `duplicate`, `unsafe_path`, `symlink`,
+    `encrypted` and `unsupported_compression`."""
+
+    path: str
+    reason: str
+
+
+class UploadedProject(BaseModel):
+    """The kept files of an uploaded project, in listing order; the text files
+    that were not kept; and how many other entries (figures, classes, folders)
+    the archive had."""
+
+    items: list[ProjectFile]
+    skipped: list[SkippedFile]
+    ignored: int
 
 
 UNAVAILABLE: Final = "The API is not configured to read thesis files."
@@ -105,8 +127,11 @@ def _listing(
     for current, dirs, files in os.walk(root):
         # Hidden directories (.git, .venv) hold no chapters, and walking them is slow.
         top = Path(current) == root
+        # Only the top level is reversed: the versions, newest first, each
+        # listed in its own order.
         dirs[:] = sorted(
-            (d for d in dirs if not d.startswith(".") and not (top and d in skip)), reverse=newest
+            (d for d in dirs if not d.startswith(".") and not (top and d in skip)),
+            reverse=newest and top,
         )
         for name in sorted(files):
             if name.startswith(".") or PurePosixPath(name).suffix.lower() not in SUFFIXES:
@@ -205,6 +230,61 @@ async def upload_thesis_files(
         ProjectFile(path=path, size=len(file.data)) for path, file in zip(paths, files, strict=True)
     ]
     return UploadedFiles(chapter=stored[0], bibliography=stored[1] if len(stored) > 1 else None)
+
+
+@router.post(
+    "/projects/{project_id}/files/archive",
+    status_code=201,
+    responses={
+        409: {"description": "The project has as many uploads as it may keep"},
+        413: {"description": "The archive, or its text files together, exceed 50 MB"},
+        503: {"description": "THESIS_UPLOADS_ROOT is not configured"},
+    },
+)
+async def upload_thesis_project(
+    project: OwnedProject,
+    settings: SettingsDep,
+    archive: Annotated[UploadFile, File(description="The LaTeX project, a .zip archive")],
+) -> UploadedProject:
+    """Stores a whole LaTeX project, sent as a zip (Overleaf's Download → Source),
+    as one new upload: its `.tex`, `.md` and `.bib` files with their folders.
+    Everything else is left out, and a text file that cannot be audited is listed
+    under `skipped`."""
+    if settings.thesis_uploads_root is None:
+        raise ApiError(503, "uploads_unavailable", "This server does not accept thesis uploads.")
+    if not (archive.filename or "").lower().endswith(".zip"):
+        raise ApiError(422, "invalid_file_type", "The project must be sent as a .zip archive.")
+    if archive.size is not None and archive.size > MAX_ARCHIVE_BYTES:
+        raise ApiError(
+            413,
+            "archive_too_large",
+            f"The archive is larger than {MAX_ARCHIVE_BYTES // 1024 // 1024} MB.",
+        )
+    uploads = ThesisUploads(settings.thesis_uploads_root)
+
+    def store() -> UploadedProject:
+        contents = read_project_archive(archive.file)
+        paths = uploads.store(project.id, contents.files)
+        sized = sorted(
+            zip(paths, contents.files, strict=True), key=lambda pair: _listing_order(pair[0])
+        )
+        return UploadedProject(
+            items=[ProjectFile(path=path, size=len(file.data)) for path, file in sized],
+            skipped=[SkippedFile(path=s.path, reason=s.reason) for s in contents.skipped],
+            ignored=contents.ignored,
+        )
+
+    try:
+        return await asyncio.to_thread(store)
+    except UploadRejected as error:
+        raise _upload_error(error) from None
+
+
+def _listing_order(path: str) -> tuple[tuple[int, str], ...]:
+    """Sorts paths as the listing walks a directory: a folder's own files first,
+    by name, then its subfolders, by name."""
+    parts = PurePosixPath(path).parts
+    return tuple((0 if index == len(parts) - 1 else 1, part) for index, part in enumerate(parts))
 
 
 def resolve_file(directory: Path, relative: str) -> Path:
